@@ -34,8 +34,8 @@ const safePage = (value: unknown, fallback: number, max: number) => {
 const safeSearch = (value: unknown) => String(value || '').trim().slice(0, 120);
 const csvCell = (value: unknown) => {
   let text = String(value ?? '');
-  if (/^[=+\-@\t\r]/.test(text)) text = \`'\${text}\`;
-  return \`"\${text.replaceAll('"', '""')}"\`;
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
 };
 const getLead = async (id: string) => {
   if (!/^[A-Za-z0-9]{10,20}$/.test(id)) return null;
