@@ -10,5 +10,6 @@ export default [
 	route('robots.txt', 'routes/robots.txt.ts'),
 	route('api/health', 'routes/api.health.ts'),
 	route('api/request-password-reset', 'routes/api.request-password-reset.ts'),
+	route('api/auth', 'routes/api.auth.ts'),
 	route('api/*', 'routes/api.$.ts'),
 ] satisfies RouteConfig;

@@ -12,7 +12,6 @@ import buildGuardPlugin from './plugins/vite-plugin-build-guard.js';
 import devHeadersPlugin from './plugins/vite-plugin-dev-headers.js';
 import horizonsLoggerPlugin from './plugins/vite-plugin-horizons-logger.js';
 import iframeRouteRestorationPlugin from './plugins/vite-plugin-iframe-route-restoration.js';
-import pocketbaseAuthPlugin from './plugins/vite-plugin-pocketbase-auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const monorepoRoot = path.resolve(__dirname, '../..');
@@ -95,7 +94,6 @@ export default defineConfig({
 				inlineEditPlugin(),
 				editModeDevPlugin(),
 				iframeRouteRestorationPlugin(),
-				pocketbaseAuthPlugin(),
 				sessionJournalPlugin(),
 				buildGuardPlugin(),
 			]
