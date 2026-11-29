@@ -131,7 +131,7 @@ export const action = withApi(async ({ request }) => {
     if (!active) return apiError(401, 'Sign in required.');
     if (!validateCsrf(request, active.session)) return apiError(403, 'Security validation failed.');
     const phone = String((body as Body & { phone?: string }).phone || '').trim();
-    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) return apiError(400, 'Enter a valid international mobile number.');
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return apiError(400, 'Enter a valid international mobile number.');
     try {
       // Changing the number immediately removes the previous number's verified status.
       await pocketbaseAdmin.updateRecord('users', active.user.id, { phone, phone_verified: false });
