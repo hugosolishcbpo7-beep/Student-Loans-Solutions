@@ -1,8 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { FileText, Plus, Send, Ban, Trash2, CheckCircle2, X } from 'lucide-react';
 import { usePocketbaseRecords } from '@/hooks/use-pocketbase-records';
-import { useAuth } from '@/hooks/use-auth';
-import pb from '@/lib/pocketbase-client';
 
 type Template = { label: string; title: string; body: string };
 
@@ -48,9 +46,8 @@ const formatDate = (value: string | null | undefined) =>
 		: '—';
 
 export function AgreementsPanel({ leadId, leadName }: { leadId: string; leadName: string }) {
-	const { user } = useAuth();
 	const agreements = usePocketbaseRecords('agreements', {
-		filter: pb.filter('lead = {:leadId}', { leadId }),
+		leadId,
 		sort: '-created',
 		realtime: true,
 	});
@@ -70,16 +67,11 @@ export function AgreementsPanel({ leadId, leadName }: { leadId: string; leadName
 		setBusy(true);
 		setError('');
 		try {
-			const token = crypto.randomUUID().replaceAll('-', '');
-			const now = new Date().toISOString();
 			await agreements.create({
 				title,
 				body,
 				lead: leadId,
 				status: send ? 'sent' : 'draft',
-				token,
-				created_by: user?.id ?? '',
-				sent_at: send ? now : '',
 			});
 			setCreating(false);
 		} catch {

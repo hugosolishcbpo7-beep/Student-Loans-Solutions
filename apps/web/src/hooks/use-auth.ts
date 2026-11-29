@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { RecordModel } from 'pocketbase';
 
 export type AuthUser = { id: string; email: string; name: string; role: string };
 type AuthResponse = {
   ok?: boolean; authenticated?: boolean; user?: AuthUser; csrfToken?: string;
   challengeId?: string; channel?: 'email' | 'sms'; totpRequired?: boolean;
-  recoveryCodes?: string[]; error?: string;
+  recoveryCodes?: string[]; error?: string; csv?: string; items?: RecordModel[]; item?: RecordModel; page?: number; perPage?: number; totalItems?: number; totalPages?: number;
 };
 
 let csrfToken = '';
 
-const authRequest = async (body: Record<string, unknown>): Promise<AuthResponse> => {
+export const authRequest = async (body: Record<string, unknown>): Promise<AuthResponse> => {
   const response = await fetch('/api/auth', {
     method: 'POST',
     credentials: 'same-origin',

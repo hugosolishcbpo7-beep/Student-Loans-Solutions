@@ -11,7 +11,7 @@
  * Requires PocketBase to be running, with `PB_SUPERUSER_EMAIL` and
  * `PB_SUPERUSER_PASSWORD` present in the environment.
  */
-import type { ListResult, SendOptions } from 'pocketbase';
+import type { ListResult, RecordSubscription, SendOptions } from 'pocketbase';
 import PocketBase, { ClientResponseError } from 'pocketbase';
 import logger from '@/lib/logger.server';
 
@@ -148,6 +148,9 @@ export const pocketbaseAdmin = {
 
 	/** Short-lived token that grants read access to files in protected collections. */
 	getFileToken: () => withFreshToken(() => pb.files.getToken()),
+
+	subscribe: <T>(collection: string, callback: (event: RecordSubscription<T>) => void) =>
+		withFreshToken(() => pb.collection(collection).subscribe('*', callback)),
 
 	/**
 	 * Escape hatch for endpoints the SDK has no method for — a custom route added

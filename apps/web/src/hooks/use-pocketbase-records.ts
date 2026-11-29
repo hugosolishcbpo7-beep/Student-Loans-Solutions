@@ -1,164 +1,82 @@
-import type { RecordModel, RecordSubscription } from 'pocketbase';
+import type { RecordModel } from 'pocketbase';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import pb from '@/lib/pocketbase-client';
+import { authRequest } from '@/hooks/use-auth';
+import { connectRealtime } from '@/lib/realtime-client';
 
-type RecordsOptions = {
-	/** PocketBase sort, e.g. `'-created'`. */
-	sort?: string;
-	/** PocketBase filter; build it with `pb.filter()` when it contains user input. */
-	filter?: string;
-	/** Relation fields to expand, e.g. `'owner'`. */
-	expand?: string;
-	/** Page the list with `page` / `setPage` instead of loading every record. */
-	perPage?: number;
-	/** Apply creates, updates and deletes from other visitors as they happen. */
-	realtime?: boolean;
-	/** `false` skips loading, e.g. until `useAuth().isAuthed` for an owner-scoped collection. */
-	enabled?: boolean;
-};
+type RecordsOptions = { sort?: string; leadId?: string; perPage?: number; realtime?: boolean; enabled?: boolean };
+type RecordData = Record<string, unknown>;
+type CollectionName = 'leads' | 'agreements';
 
-/** `FormData` keeps file uploads multipart; a plain object is sent as JSON. */
-type RecordData = FormData | Record<string, unknown>;
-
-// Auto-cancellation is for repeated reads; a write must never be dropped because another one started.
-const NO_CANCEL = { requestKey: null };
-
-/**
- * One collection on the page: its records with loading and error state, and
- * `create` / `update` / `remove` that keep the list in step. It holds no markup:
- * the table, the cards, the form and the empty state are the site's to design.
- *
- *   const tasks = usePocketbaseRecords<Task>('tasks', { sort: '-created', realtime: true });
- *   await tasks.create({ title, owner: user.id });
- *   await tasks.update(task.id, { done: !task.done });
- *   await tasks.remove(task.id);
- *
- * Access rules still apply: an owner-scoped collection returns the signed-in
- * user's rows, and every `create` on it must set `owner`. Pass `enabled:
- * isAuthed` for those so nothing loads before the session is restored. After a
- * `create` the list reloads, because where the new record sorts is the
- * server's call; `update` and `remove` change the list in place. Mutations throw
- * PocketBase's `ClientResponseError` for the caller to show.
- */
+/** Authenticated CRM data hook. No browser PocketBase client or token is used. */
 export function usePocketbaseRecords<T extends RecordModel = RecordModel>(
-	collection: string,
-	{ sort, filter, expand, perPage, realtime = false, enabled = true }: RecordsOptions = {},
+  collection: CollectionName,
+  { sort, leadId, perPage, realtime = false, enabled = true }: RecordsOptions = {},
 ) {
-	const [records, setRecords] = useState<T[]>([]);
-	const [page, setPage] = useState(1);
-	const [totalPages, setTotalPages] = useState(1);
-	const [totalItems, setTotalItems] = useState(0);
-	const [isLoading, setIsLoading] = useState(enabled);
-	const [error, setError] = useState<unknown>(null);
-	const request = useRef(0);
+  const [records, setRecords] = useState<T[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
+  const [isLoading, setIsLoading] = useState(enabled);
+  const [error, setError] = useState<unknown>(null);
+  const request = useRef(0);
 
-	const load = useCallback(async () => {
-		if (!enabled) {
-			setRecords([]);
-			setIsLoading(false);
+  const listPage = useCallback((requestedPage: number, requestedPerPage: number) =>
+    authRequest({ resource: collection, operation: 'list', page: requestedPage, perPage: requestedPerPage, sort, leadId }),
+  [collection, sort, leadId]);
 
-			return;
-		}
+  const load = useCallback(async () => {
+    if (!enabled) { setRecords([]); setTotalItems(0); setIsLoading(false); return; }
+    const current = ++request.current;
+    setIsLoading(true); setError(null);
+    try {
+      if (perPage) {
+        const result = await listPage(page, perPage);
+        if (current === request.current) {
+          setRecords((result.items || []) as T[]);
+          setTotalPages(result.totalPages || 1);
+          setTotalItems(result.totalItems || 0);
+        }
+      } else {
+        const first = await listPage(1, 200);
+        const items = [...(first.items || [])] as T[];
+        const pages = Math.max(1, first.totalPages || 1);
+        for (let nextPage = 2; nextPage <= pages; nextPage += 1) {
+          const next = await listPage(nextPage, 200);
+          items.push(...((next.items || []) as T[]));
+        }
+        if (current === request.current) {
+          setRecords(items); setTotalPages(pages); setTotalItems(first.totalItems ?? items.length);
+        }
+      }
+    } catch (loadError) {
+      if (current === request.current) setError(loadError);
+    } finally {
+      if (current === request.current) setIsLoading(false);
+    }
+  }, [enabled, perPage, page, listPage]);
 
-		const current = ++request.current;
-		const query = { sort, filter, expand };
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!realtime || !enabled) return;
+    const connection = connectRealtime({
+      roomId: `crm:${collection}`,
+      onMessage: message => { if (message.type === 'record' && message.collection === collection) void load(); },
+    });
+    return () => connection.close();
+  }, [collection, realtime, enabled, load]);
 
-		setIsLoading(true);
-		setError(null);
+  const mutate = useCallback(async (operation: 'create' | 'update' | 'delete', id?: string, data?: RecordData) => {
+    const result = await authRequest({
+      resource: collection, operation, ...(id ? { id } : {}), ...(data ? { data } : {}),
+      ...(leadId ? { leadId } : {}),
+    });
+    await load();
+    return result.item as T | undefined;
+  }, [collection, leadId, load]);
 
-		try {
-			if (perPage) {
-				const result = await pb.collection<T>(collection).getList(page, perPage, query);
+  const create = useCallback((data: RecordData) => mutate('create', undefined, data), [mutate]);
+  const update = useCallback((id: string, data: RecordData) => mutate('update', id, data), [mutate]);
+  const remove = useCallback(async (id: string) => { await mutate('delete', id); }, [mutate]);
 
-				if (current === request.current) {
-					setRecords(result.items);
-					setTotalPages(result.totalPages);
-					setTotalItems(result.totalItems);
-				}
-			} else {
-				const items = await pb.collection<T>(collection).getFullList(query);
-
-				if (current === request.current) {
-					setRecords(items);
-					setTotalPages(1);
-					setTotalItems(items.length);
-				}
-			}
-		} catch (loadError) {
-			if (current === request.current) {
-				setError(loadError);
-			}
-		} finally {
-			if (current === request.current) {
-				setIsLoading(false);
-			}
-		}
-	}, [collection, sort, filter, expand, perPage, page, enabled]);
-
-	useEffect(() => {
-		void load();
-	}, [load]);
-
-	useEffect(() => {
-		if (!realtime || !enabled) {
-			return;
-		}
-
-		// Expanded the same way as the list, so a live update keeps `record.expand` intact.
-		const subscription = pb.collection<T>(collection).subscribe('*', (event: RecordSubscription<T>) => {
-			if (event.action === 'create') {
-				void load();
-			} else if (event.action === 'update') {
-				setRecords(current => current.map(record => (record.id === event.record.id ? event.record : record)));
-			} else if (event.action === 'delete') {
-				setRecords(current => current.filter(record => record.id !== event.record.id));
-			}
-		}, { expand });
-
-		subscription.catch(() => {
-			// Realtime is a nicety on top of the loaded list; the list itself already succeeded or failed above.
-		});
-
-		// Only this listener: `unsubscribe('*')` would also silence other instances on the same collection.
-		return () => {
-			void subscription.then(unsubscribe => unsubscribe()).catch(() => {});
-		};
-	}, [collection, expand, realtime, enabled, load]);
-
-	const create = useCallback(async (data: RecordData) => {
-		const record = await pb.collection<T>(collection).create(data, NO_CANCEL);
-
-		await load();
-
-		return record;
-	}, [collection, load]);
-
-	const update = useCallback(async (id: string, data: RecordData) => {
-		const record = await pb.collection<T>(collection).update(id, data, { ...NO_CANCEL, expand });
-
-		setRecords(current => current.map(item => (item.id === id ? record : item)));
-
-		return record;
-	}, [collection, expand]);
-
-	const remove = useCallback(async (id: string) => {
-		await pb.collection(collection).delete(id, NO_CANCEL);
-
-		setRecords(current => current.filter(item => item.id !== id));
-		setTotalItems(current => Math.max(0, current - 1));
-	}, [collection]);
-
-	return {
-		records,
-		isLoading,
-		error,
-		reload: load,
-		page,
-		setPage,
-		totalPages,
-		totalItems,
-		create,
-		update,
-		remove,
-	};
+  return { records, isLoading, error, reload: load, page, setPage, totalPages, totalItems, create, update, remove };
 }
