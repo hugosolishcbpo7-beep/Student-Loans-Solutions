@@ -9,10 +9,9 @@ migrate((app) => {
   };
 
   const users = app.findCollectionByNameOrId("users");
-  if (!users.fields.getByName("phone")) {
-    users.fields.add(new TextField({ name: "phone", max: 40 }));
-    app.save(users);
-  }
+  if (!users.fields.getByName("phone")) users.fields.add(new TextField({ name: "phone", max: 40 }));
+  if (!users.fields.getByName("phone_verified")) users.fields.add(new BoolField({ name: "phone_verified" }));
+  app.save(users);
 
   const definitions = [
     {
@@ -82,6 +81,6 @@ migrate((app) => {
   }
 }, (app) => {
   // Non-destructive rollback: retain sessions, challenges and MFA recovery
-  // evidence. Revoke sessions and expire challenges before an operator removes
+  // evidence. Revoke sessions and expire challenges before any operator removes
   // these collections in a separately approved maintenance operation.
 });

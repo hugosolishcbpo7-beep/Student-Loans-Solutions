@@ -46,7 +46,7 @@ export const action = withApi(async ({ request }) => {
     if (!channel) return apiError(400, 'Choose one verification method.');
     const user = await authenticatePassword(email, body.password);
     if (!user) return apiError(401, 'Unable to sign in. Check your email and password.');
-    if (channel === 'sms' && !/^\+[1-9]\d{7,14}$/.test(String(user.phone || ''))) return apiError(400, 'A mobile number is not configured for this account.');
+    if (channel === 'sms' && (!/^\+[1-9]\d{7,14}$/.test(String(user.phone || '')) || user.phone_verified !== true)) return apiError(400, 'A mobile number is not configured for this account.');
     try {
       const challenge = await issueChallenge(user, channel);
       return json({ ok: true, challengeId: challenge.challengeId, channel, totpRequired: challenge.totpRequired }, noStore);
