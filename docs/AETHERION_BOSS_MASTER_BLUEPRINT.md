@@ -347,6 +347,8 @@ Automated, monitored, encrypted backups; documented retention; tested restore pr
 Secure integration contracts, provider adapters, import/export, approved synchronization, and carefully scoped offline support. Offline changes require conflict handling, identity, authorization revalidation, and audit before synchronization.
 
 ### 7.20 Security, privacy and audit management
+Aetherion Sentinel is the mandatory shared security and information-protection subsystem described in Section 17; modules consume its common contracts rather than implementing incompatible security primitives.
+
 Identity, MFA, server-managed sessions, authorization, secrets, encryption, audit trails, retention, incident response, access reviews, and privacy controls across all modules.
 
 ## 8. System Designer and platform customization
@@ -407,7 +409,7 @@ The visual language may use performance-aware 3D and motion to communicate depth
 
 ## 12. Development roadmap and dependencies
 
-The roadmap is ordered by foundational dependencies. Milestone 02 remains the active engineering priority. Payment work must not displace it.
+The roadmap is ordered by foundational dependencies. Milestone 02 remains the active engineering priority. Payment work must not displace it. Sentinel is a cross-cutting security workstream: its design may proceed in parallel, but its implementation depends on trusted identity, tenant, and server-side authorization foundations. Apply its controls incrementally before each sensitive domain is released.
 
 | Order | Milestone / workstream | Key dependency or exit condition |
 |---:|---|---|
@@ -429,7 +431,7 @@ The roadmap is ordered by foundational dependencies. Milestone 02 remains the ac
 | 16 | Automation and analytics | Stable domain events, permissions, definitions and data lineage |
 | 17 | Backup, licensing, integrations, documentation and release | Restore-tested operations, verified entitlements, compatibility and release evidence |
 
-Payment Core is deliberately placed after the identity, tenant, authorization, and integration foundations. Its implementation sequence is: provider-independent Payment Core and registry; Stripe adapter; Mercado Pago adapter; verified webhooks; transaction/ledger records; refunds, disputes and reconciliation; recurring billing/licensing; module and System Designer integration; then additional approved providers.
+Payment Core is deliberately placed after the identity, tenant, authorization, and integration foundations, and must consume Sentinel's secrets, classification, encryption, audit, and integrity contracts. Its implementation sequence is: provider-independent Payment Core and registry; Stripe adapter; Mercado Pago adapter; verified webhooks; transaction/ledger records; refunds, disputes and reconciliation; recurring billing/licensing; module and System Designer integration; then additional approved providers.
 
 No milestone is accepted merely because documentation or a schema exists. Each milestone requires implementation evidence, relevant automated tests, security review, and explicit acceptance criteria.
 
@@ -480,6 +482,7 @@ This blueprint establishes approved requirements; it does not certify implementa
 | Secure authentication / server-managed sessions | Active Milestone 02 | Work remains active; do not mark complete without code and test evidence |
 | Multi-company / tenant architecture | Required; roadmap item | Not claimed implemented by this blueprint |
 | Payment Core | Mandatory; planned | Stripe and Mercado Pago are planned providers; no payment implementation is claimed |
+| Aetherion Sentinel | Mandatory; designed/planned by Section 17 | No platform-wide Sentinel implementation or security certification is claimed |
 | Financial management and consolidation | Mandatory; planned | No complete accounting or consolidation implementation is claimed |
 | BPO external-client campaign management | Required; planned | No complete campaign-management implementation is claimed |
 | Workforce Assurance | Required; planned in phases | No full workforce-monitoring implementation is claimed |
@@ -495,5 +498,204 @@ This is the single authoritative product-wide blueprint. Changes must preserve p
 - Record material decisions, rationale, compatibility impact, migration safety, and acceptance evidence.
 - Preserve existing requirements unless an explicit owner-approved change supersedes them.
 - Keep implementation status factual and tied to repository/test/deployment evidence.
+
+
+## 17. Aetherion Sentinel — unified security and information protection
+
+<badge>Mandatory platform-wide subsystem — designed / planned</badge>
+
+Aetherion Sentinel is the shared security and information-protection architecture for the entire Aetherion BOSS ecosystem. It is not a second identity system and not a database-encryption toggle. Sentinel provides common security services and enforceable policies to every module, tenant, legal entity, integration, background process, and operational workflow. It complements the central Identity and Policy layer established by Milestone 02; it does not replace or fork that architecture.
+
+This blueprint establishes Sentinel as an approved architectural requirement. It does not claim that Sentinel services, a key vault, encryption migration, document vault, threat center, or audit-integrity engine have been implemented or tested.
+
+### 17.1 Service boundaries and shared interfaces
+
+Sentinel is a logical platform capability with explicit contracts. Services may initially run in-process on the trusted server and later be separated behind stable interfaces when isolation or scale requires it. Modules must use these shared services instead of inventing incompatible cryptography, key storage, authorization, or audit mechanisms.
+
+| Service | Responsibility and boundary |
+|---|---|
+| Encryption Service | Versioned authenticated encryption/decryption for fields and files, authenticated metadata, and safe format migration. It does not decide business-record authorization. |
+| Key Management Vault | Key generation, custody, wrapping, versioning, rotation, revocation, recovery, environment separation, and key-use audit. Master keys never reach browsers. |
+| Classification and Policy Service | Classification labels, handling rules, retention, export/download policy, and server-enforced controls. |
+| Identity/Authorization Integration | Reuses central sessions, MFA, membership, roles, tenant, campaign, and record authorization. No competing login or role store. |
+| Secure Document Vault | Authorized document ingestion, encryption, integrity verification, storage, download, retention, recovery, and access audit. |
+| Secrets Broker | Server-side retrieval and rotation of integration credentials, scoped to service identity and purpose. |
+| Audit Integrity Engine | Canonical event encoding, cryptographic hashes, protected sequencing, verification, checkpoints, and append-only correction evidence. |
+| Data Exposure Prevention | Redaction, export controls, download policy, logging safeguards, and controls for analytics, AI prompts, support tools, and browser errors. |
+| Threat Detection / Security Center | Security-event correlation, anomaly signals, incident records, investigation history, alerts, and human-authorized response. |
+| Backup Protection and Recovery | Backup encryption, integrity checks, key recovery coordination, versioned snapshots, restore tests, and recovery objectives. |
+
+Every service identifies the requesting principal or service identity, tenant, legal entity, campaign/record scope where relevant, requested action, and purpose. Authorization occurs before privileged reads, writes, decryption, export, key use, or document delivery. Background jobs and webhooks use narrowly scoped service identities and preserve originating tenant/entity context.
+
+### 17.2 Threat model and trust boundaries
+
+The threat model includes compromised browser sessions, malicious or compromised tenant users, compromised application processes, database-only compromise, backup theft, leaked integration credentials, malicious insiders, compromised service credentials, accidental exports, replayed events, ransomware, and loss or compromise of cryptographic keys.
+
+Encryption at rest helps protect stolen disks, database files, and backups when keys remain separate. It does not protect plaintext while an authorized application process is using it, nor prevent a compromised application process with legitimate decrypt permissions from reading data. Tenant isolation requires authorization and cryptographic controls together; attaching a company ID to a shared key is not cryptographic isolation.
+
+Trust boundaries include browser-to-server, tenant-to-tenant, campaign-to-campaign, legal-entity-to-legal-entity, application-to-PocketBase, application-to-key-vault, application-to-provider, primary storage-to-backup, and operational administrator-to-production. Each requires authentication, authorization, least privilege, audit, and documented data flows.
+
+### 17.3 Encryption Engine and ciphertext format
+
+Use established cryptographic implementations and standards; never invent ciphers, modes, key derivation schemes, or proprietary algorithms. Node.js built-in `crypto` is an acceptable initial server-side implementation where it meets operational requirements; maintained, reviewed libraries may be selected for specific integrations.
+
+Mandatory sensitive-data baseline:
+
+- AES-256-GCM authenticated encryption.
+- A fresh cryptographically random 96-bit nonce for each encryption under a key. Enforce nonce uniqueness operationally and define GCM usage limits and key rotation thresholds; random generation alone is not a complete nonce-management policy.
+- A versioned ciphertext envelope containing format version, algorithm, key identifier/version, nonce, ciphertext, authentication tag, and only necessary metadata.
+- Authenticated additional data (AAD) binding immutable context such as record type, field name, tenant/legal-entity scope, and envelope version where appropriate. Verify AAD during decryption to prevent ciphertext transplantation across contexts.
+- Randomness from the operating-system cryptographic source. Never use timestamps, `Math.random`, user input, or counters without durable uniqueness guarantees.
+- Decryption only inside trusted server-side services after authorization. Do not expose plaintext to unauthorized clients or logs, and minimize plaintext lifetime.
+- Versioned envelopes and key identifiers to permit controlled rotation and migration.
+
+Use field-level encryption for selected high-sensitivity fields where plaintext search/sort is not required. Searchable sensitive attributes need a separately reviewed design (for example, keyed blind indexes with explicit leakage analysis); never silently retain plaintext copies. Database-volume encryption is useful defense in depth but does not replace field-level protection where required. Files use per-object or per-version DEKs, authenticated metadata, integrity verification, and encrypted storage. Encrypt sensitive backups before they leave the protected backup boundary.
+
+### 17.4 Key Management Vault and envelope encryption
+
+Use envelope encryption: a randomly generated data-encryption key (DEK) encrypts a data object or bounded group of fields; a key-encryption key (KEK) wraps the DEK. Wrapped DEKs and key identifiers may accompany ciphertext, but KEKs and root custody material remain separate from business data.
+
+Requirements:
+
+- Separate development, test, staging, and production key hierarchies. Never reuse production keys in development or tests.
+- Generate independent keys using approved cryptographic randomness. Track key IDs, versions, creation time, intended use, algorithm, status, owner/scope, and rotation metadata.
+- Enforce legal-entity and, where required by risk/contract, tenant key separation through independently generated KEKs or independently wrapped DEK hierarchies with policy-enforced access separation. A tenant ID in metadata alone is insufficient.
+- Keep KEKs in an independently protected vault or key-custody facility. Evaluate self-hostable established options such as OpenBao, OS-protected secret facilities, or an appropriately managed HSM. Selection requires threat, operational, licensing, recovery, and availability review; no external service is mandated here.
+- Never store root wrapping keys in PocketBase, the same backup archive, source code, committed environment files, or beside ciphertext. Runtime injection is acceptable only from protected secret custody with restricted host access, rotation, and audit.
+- Restrict key operations by service identity and purpose. Prefer vault-side wrapping/unwrapping without exporting KEKs to application processes.
+- Rotate in stages: create a new version, use it for new writes, rewrap DEKs or re-encrypt data in bounded batches, verify integrity/decryptability, retain old versions for an approved recovery period, and revoke only after verification.
+- Support emergency revocation, impact assessment, and re-encryption after suspected compromise. Audit generation, use, unwrap, rotation, revocation, recovery, and administration without logging key material.
+
+Recovery is a first-class requirement. Define split administrative duties or equivalent dual control for critical recovery, protected offline recovery material where appropriate, documented custody, periodic drills, and independently secured key metadata. A backup is not recoverable until both ciphertext and its authorized key-recovery path are tested. KEK loss can make intact data permanently unreadable; key loss and key compromise require different response procedures.
+
+### 17.5 Information classification and handling
+
+Every data domain and sensitive field/document receives a classification or inherits a documented domain default. Classification is enforced server-side, not merely displayed.
+
+| Classification | Examples | Minimum handling |
+|---|---|---|
+| Public | Approved website content and published marketing material | Approved publication and change control. |
+| Internal | Routine operational notes, non-sensitive configuration, internal procedures | Authenticated access, least privilege, controlled sharing, normal audit. |
+| Confidential | Customer contact details, business records, employee information, BPO operational data, ordinary contracts | Tenant/entity authorization, protected transport, restricted exports, retention, access audit. |
+| Restricted | Financial details, identity documents, banking information, signed agreements, sensitive employee records, provider credentials | Strong role/purpose restrictions, field/object encryption where appropriate, audited decryption/download/export, redaction, enhanced retention controls. |
+| Highly restricted | Authentication secrets, private cryptographic keys, recovery material, privileged service credentials, security incident evidence | Dedicated custody, narrow service identities, no browser exposure or ordinary logs, dual control for critical operations, heightened monitoring. |
+
+Classification must support jurisdictional and contractual requirements without allowing tenant administrators to weaken platform minimums. Classification changes, bulk reclassification, retention overrides, exports, and deletion require authorization and audit. Data owners and qualified privacy/legal reviewers define rules for regulated or contractually restricted categories.
+
+### 17.6 Identity, authorization and privileged operations
+
+Sentinel reuses the single central Identity and Policy layer and Milestone 02: server-managed sessions, MFA, session revocation, CSRF/Origin checks, user status, explicit membership, legal-entity and campaign scope, roles, module permissions, and record authorization. Sentinel creates no competing authentication system.
+
+Sensitive actions may require step-up verification using the established MFA mechanism—for example, changing key custody settings, revealing a secret to an approved server-side integration, exporting restricted records, downloading identity documents, changing retention, publishing security policy, or making financial adjustments. Step-up verification never replaces role/scope authorization. Privileged access is attributable, audited, and time-bounded where feasible.
+
+Platform Super Admin, company administrators, managers, members, clients, accountants, and service identities receive only explicitly assigned scope. Cross-company/campaign access is denied unless an explicit approved relationship and permission authorizes it. Browser-supplied tenant, entity, campaign, role, or permission values are never authority.
+
+### 17.7 Secure Document Vault
+
+The shared Document Vault protects CRM attachments, identity documents, contracts, Agreement Center packets and signed evidence, employee files, BPO client material, financial attachments, and supporting records.
+
+- Store sensitive files in a protected server-side boundary; public PocketBase file URLs or hidden browser links are not authorization.
+- Authorize every upload, metadata change, preview, download, share, retention change, and deletion against session, tenant, legal entity, campaign, record, classification, and action.
+- Encrypt file content with envelope encryption and authenticated metadata, using fresh DEKs/nonces under the approved policy.
+- Verify file integrity. Validate file type, size, and content; filenames and MIME types are untrusted.
+- Use short-lived, narrowly scoped download grants or server-proxied streaming after authorization. Grants are unguessable, expire quickly, and bind to the object and operation; never expose reusable storage credentials.
+- Audit restricted/highly restricted document access without copying document contents into logs.
+- Define retention, legal hold, authorized deletion, key destruction, backup retention, and recovery. Primary deletion does not imply immediate deletion from retained backups.
+
+### 17.8 Secrets Management
+
+All provider/integration credentials use a server-side Secrets Broker backed by the Key Management Vault or approved independent custody facility. This includes payment, email/SMS/voice, database/service, internal authentication, and future integration credentials.
+
+Secrets are encrypted at rest, scoped by environment and service identity, retrieved only for a documented purpose, rotatable/revocable, and access-audited. Prefer handles/references over copying plaintext secrets through domain modules. Never expose credentials in browser code/storage, URLs, analytics, ordinary logs, test fixtures, screenshots, or source control. Redact secret-bearing headers and provider error payloads. Rotation includes any required credential overlap and verified revocation of old credentials.
+
+### 17.9 Payment and financial integrity protection
+
+Sentinel protects Payment Core and financial domains without replacing accounting controls. Provider secrets and merchant configuration use the Secrets Broker/Key Vault. Transaction events, refunds, disputes, settlements, payout references, reconciliation results, and financial audit history receive classification, access controls, integrity checks, and immutable correction history.
+
+Use provider-hosted checkout or provider-approved tokenized components. Aetherion BOSS never collects or stores raw card numbers or CVV. Verify webhook signatures using the provider's documented method, correct raw request body, and correct secret; processing is durable, idempotent, replay-aware where supported, and reconciled against provider state. A browser redirect or client-submitted success flag is never proof of payment.
+
+Keep distinct event types and timestamps for: (1) payment authorization, (2) capture, (3) provider settlement, (4) merchant bank payout, and (5) internal reconciliation. Provider transaction status is not proof of settlement or bank receipt. Record fees, gross amount, net settlement, payout references, currency, and discrepancy resolution independently.
+
+The financial ledger must be a transactional double-entry ledger with balanced debit/credit postings, account and legal-entity boundaries, currency-specific balancing, posting rules, period controls, and reconciliation. Encryption, hashes, and hash chains do not establish accounting correctness and never replace ledger controls. Correct posted history with documented reversing/adjustment entries linked to the original; never silently rewrite historical entries.
+
+### 17.10 Tamper-evident Audit and Integrity Engine
+
+Sensitive access, authentication/authorization decisions, key use, document access, configuration publication, exports, security events, and financial state changes generate canonical audit events. Capture stable event ID/type, actor or service identity, tenant/legal entity, campaign/record references where relevant, action/outcome, timestamp, correlation/causation IDs, and privacy-safe description.
+
+Serialize events canonically and link them using cryptographic hashes and protected sequence numbers. Verification detects missing, duplicated, reordered, or modified events within the verified chain. Financial event history additionally relies on ledger constraints and compensating entries; the audit chain is supporting evidence, not the ledger.
+
+A hash chain is not tamper-proof if an attacker can rewrite the database and recompute the entire chain. Strengthen it with separate append-only write identities, restrictive database permissions, independently controlled signing/checkpoint keys, signed periodic checkpoints, and external/offline retention of checkpoint digests. Where the threat model requires stronger non-repudiation, evaluate digital signatures and independently administered timestamp/checkpoint anchoring. Signing-key custody is separate from ordinary database administration.
+
+Integrity verification must be repeatable, alert on broken sequences, preserve evidence, and record verifier version/checkpoint provenance. Audit payloads exclude unnecessary personal data, secrets, PINs, access tokens, document contents, and card data. Corrections are new attributable events, not silent edits.
+
+### 17.11 Data Exposure Prevention and privacy controls
+
+Provide structured redaction, sensitive-field masking, controlled exports, download restrictions, access anomaly signals, retention, deletion, and authorized portability. Logs/telemetry use allowlisted fields and redact passwords, PINs, session IDs, cookies, authorization headers, provider secrets, encryption material, and sensitive document contents. Browser errors never disclose stack traces, database details, secrets, or cross-tenant record existence.
+
+Analytics, AI prompts, support tools, and diagnostics receive only minimum authorized data. Restricted data is not forwarded to an AI or third-party processor unless an approved integration, purpose, data-processing arrangement, and policy permit it. Prefer local processing for sensitive workloads where feasible. Export jobs authorize scope before generation, classify outputs, protect temporary files, expire downloads, and audit requester, filters, row counts, and outcome without logging contents.
+
+Retention/deletion accounts for legal holds, contracts, backup expiry, key destruction, and jurisdictional requirements. Data portability is authenticated, scoped, logged, and delivered through protected channels.
+
+### 17.12 Threat Detection and Sentinel Security Center
+
+The Security Center consolidates signals and incident workflows: suspicious logins, excessive failed authentication, unusual access volume, unexpected tenant/campaign access, privileged activity, key/secret anomalies, bulk exports, repeated denied downloads, webhook integrity failures, audit-chain failures, and backup/restore anomalies.
+
+Use deterministic rules and optionally AI-assisted anomaly analysis. An anomaly is a review signal, not proof of misconduct. AI must not independently accuse employees/users, impose punitive action, or bypass human review. Automated containment is limited to pre-approved proportionate controls (such as temporary rate limiting or policy-based session revocation), with audit and recovery path.
+
+Incident records cover severity, affected entities/tenants, timeline, indicators, evidence references, investigator/owner, containment, remediation, notifications, approvals, lessons, and closure. Preserve evidence chain of custody. Runbooks define credential revocation, session invalidation, key rotation, impact assessment, restoration, legal/privacy escalation, and post-incident review.
+
+### 17.13 Encrypted Backup and Recovery
+
+Encrypt backups before transfer to a separate protected boundary; integrity-verify, version, restrict access, retain by policy, and monitor. Coverage includes PocketBase data, required files/documents, configuration, audit checkpoints, and metadata needed to recover key versions and wrapped DEKs. Root KEKs/recovery material are never in the same backup archive as ciphertext.
+
+Define RPO/RTO by service tier, backup frequency, retention, immutable/offline copies where feasible, restore roles, dual-control approvals, and escalation. Scheduled restore drills must verify both restored encrypted data and the authorized key-recovery path. An archive/checksum alone is not proof of recoverability.
+
+### 17.14 Integration contract for every BOSS module
+
+CRM, Portfolio Management, System Designer, Payment Core, Financial Management, Agreement Center, Client Portal, Workforce Assurance, BPO operations, Contact Center, Communications, Analytics, Licensing, Backup/Recovery, and future modules use shared Sentinel contracts for applicable encryption, key access, classification, secrets, document handling, audit, and exposure prevention.
+
+Each module must declare classification and ownership for collections, fields, files, events, and exports; call central authorization before reads, mutations, decryption, export, and delivery; use shared Encryption/Key Vault contracts; use Secrets Broker references; protect documents through Document Vault; emit canonical audit events; preserve tenant/entity/campaign context across jobs, webhooks, and exports; apply redaction/retention before data reaches logs, analytics, AI, or support; and include Sentinel in threat models, tests, backups, and incident procedures.
+
+### 17.15 Dependencies and implementation sequence
+
+Milestone 02 remains the active engineering priority: server-managed identity, sessions, MFA integration, central authorization, and migration of all CRM data access—including files and realtime. Sentinel must not displace it.
+
+Milestone 02 establishes the trusted identity/authorization contracts Sentinel consumes. Before Sentinel-controlled decryption or privileged data services are enabled for a module, that module's server-side authorization and tenant boundaries must be implemented and tested. Milestone 02 may adopt narrowly scoped immediate safeguards (such as server-only MFA key protection and authentication-secret redaction) without expanding into a platform-wide Sentinel rollout.
+
+Future implementation sequence after relevant identity/tenant foundations:
+
+1. Define Sentinel threat model, data inventory, classification policy, service contracts, key custody, and operational ownership.
+2. Establish Key Management Vault integration and environment-separated key hierarchy, including recovery/rotation drills.
+3. Implement versioned Encryption Service and migrate selected high-sensitivity fields through additive, reversible, verified migrations.
+4. Implement Document Vault and protected file delivery; migrate sensitive documents without breaking legacy references.
+5. Implement Secrets Broker and migrate provider/integration credentials out of module-specific configuration.
+6. Implement canonical audit events, hash-linked sequencing, signed checkpoints, and integrity verification.
+7. Integrate Payment Core and double-entry ledger controls, verified webhook integrity, and settlement/reconciliation evidence.
+8. Add Data Exposure Prevention, security monitoring, incident workflows, encrypted backups, and recovery drills.
+9. Integrate remaining modules incrementally with security tests and documented residual risks.
+
+Do not perform bulk encryption migration, key rotation, production key provisioning, production backup changes, or production schema changes without a separately approved rollout, tested recovery, and explicit production authorization.
+
+### 17.16 Sentinel acceptance criteria
+
+Sentinel is not accepted as implemented until evidence demonstrates:
+
+- Documented threat model, data inventory, classification owners, and approved handling policy.
+- Versioned AES-256-GCM envelopes with unique nonce handling, authenticated metadata, test vectors, and key-version support.
+- Separate KEK custody and tenant/legal-entity key separation with tested cross-scope denial.
+- Verified key generation, rotation, revocation, backup, and recovery, including successful decrypt/restore drills.
+- Server-side authorization before sensitive decryption, key operations, document actions, exports, and secret retrieval.
+- No master keys, provider secrets, session secrets, PINs, raw card numbers, or CVV in browser storage, source control, or ordinary logs.
+- Encrypted/access-controlled documents with integrity checks, short-lived authorized downloads, retention, and audit.
+- Canonical audit events, chain verification, protected checkpoints, and demonstrated detection of event modification, deletion, and reordering within the threat model.
+- Double-entry ledger with balanced postings, immutable correction history, and distinct authorization, capture, settlement, payout, and reconciliation records.
+- Verified webhook signatures, idempotency, replay handling where supported, and provider-to-ledger reconciliation.
+- Redaction/export controls tested against sensitive fields, browser errors, logs, analytics, AI prompts, and support workflows.
+- Security Center alerts and incident workflows with human oversight for consequential actions.
+- Encrypted backup restoration proving data integrity and key recoverability.
+- Module-by-module integration evidence, automated security tests, operational runbooks, and documented residual risks.
+
+Until these criteria are implemented and tested, Sentinel remains a mandatory designed/planned subsystem—not an operational security certification or a claim that the platform is fully encrypted or tamper-proof.
+
 
 **End of canonical master blueprint.**

@@ -4,7 +4,7 @@
 
 **Aetherion BOSS — Business Operating System Superplatform** is a unified, extensible business operating system developed by **Solis Software Development**. Founded and architected by **Hugo Solis**, the platform is intended to support a growing portfolio of businesses, external software customers, and external BPO operations through secure, configurable workspaces.
 
-Aetherion BOSS extends beyond CRM to bring together customer and account management, multi-company operations, BPO campaigns, agreements, client portals, workforce assurance, communications, payment processing, financial management, automation, analytics, licensing, and integrations.
+Aetherion BOSS extends beyond CRM to bring together customer and account management, multi-company operations, BPO campaigns, agreements, client portals, workforce assurance, communications, payment processing, financial management, shared security and information protection through Aetherion Sentinel, automation, analytics, licensing, and integrations.
 
 ## Architecture and product requirements
 
@@ -17,7 +17,7 @@ Supporting technical specifications:
 - [Agreement Center backend foundation](docs/agreement-center-backend.md)
 - [System Designer foundation](docs/system-designer-foundation.md)
 
-The master blueprint defines product vision, organization and tenant boundaries, independent legal-entity financial management, the planned provider-independent Payment Gateway (initial planned providers: Stripe and Mercado Pago), module catalog, security constraints, roadmap, and implementation-status principles. The supporting specifications retain their detailed subsystem requirements.
+The master blueprint defines product vision, organization and tenant boundaries, independent legal-entity financial management, the planned provider-independent Payment Gateway (initial planned providers: Stripe and Mercado Pago), Aetherion Sentinel security architecture, module catalog, security constraints, roadmap, and implementation-status principles. The supporting specifications retain their detailed subsystem requirements.
 
 ## Technology and security principles
 
