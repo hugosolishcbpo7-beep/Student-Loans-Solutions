@@ -38,8 +38,6 @@ migrate((app) => {
         { name: "user", type: "relation", required: true, maxSelect: 1, collectionId: users.id, cascadeDelete: false },
         { name: "pin_hash", type: "text", required: true, max: 64 },
         { name: "channel", type: "select", required: true, maxSelect: 1, values: ["email", "sms"] },
-        { name: "purpose", type: "select", maxSelect: 1, values: ["sign_in", "phone"] },
-        { name: "target_phone", type: "text", max: 40 },
         { name: "expires_at", type: "date", required: true },
         { name: "attempts", type: "number", min: 0, max: 5 },
         { name: "pin_verified_at", type: "date" },
