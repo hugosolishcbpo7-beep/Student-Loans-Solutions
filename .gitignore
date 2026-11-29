@@ -1,0 +1,8 @@
+
+# Private configuration
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
