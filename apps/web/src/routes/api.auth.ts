@@ -6,7 +6,7 @@ import {
   createSession, createTotpSecret, createTotpUri, decryptTotpSecret, encryptTotpSecret,
   getActiveSession, getChallenge, getMfaRecord, hashRecoveryCode, issueChallenge,
   MAX_CHALLENGE_ATTEMPTS, revokeAllUserSessions, revokeSession, safeUser,
-  verifyPinHash, verifyTotp, validateCsrf,
+  verifyPinHash, verifyTotp, validateCsrf, issuePhoneVerificationChallenge,
 } from '@/lib/auth-session.server';
 import type { RecordModel } from 'pocketbase';
 
@@ -122,6 +122,45 @@ export const action = withApi(async ({ request }) => {
     const response = json({ ok: true }, noStore);
     for (const cookie of clearAuthCookies()) response.headers.append('Set-Cookie', cookie);
     return response;
+  }
+
+
+  if (body.mode === 'phone-start') {
+    const active = await getActiveSession(request);
+    if (!active) return apiError(401, 'Sign in required.');
+    if (!validateCsrf(request, active.session)) return apiError(403, 'Security validation failed.');
+    const phone = String((body as Body & { phone?: string }).phone || '').trim();
+    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) return apiError(400, 'Enter a valid international mobile number.');
+    try {
+      // Changing the number immediately removes the previous number's verified status.
+      await pocketbaseAdmin.updateRecord('users', active.user.id, { phone, phone_verified: false });
+      const challenge = await issuePhoneVerificationChallenge(active.user, phone);
+      return json({ ok: true, challengeId: challenge.challengeId, expiresInSeconds: 180 }, noStore);
+    } catch {
+      return apiError(503, 'SMS verification is unavailable. The new number remains unverified.');
+    }
+  }
+
+  if (body.mode === 'phone-confirm') {
+    const active = await getActiveSession(request);
+    if (!active) return apiError(401, 'Sign in required.');
+    if (!validateCsrf(request, active.session)) return apiError(403, 'Security validation failed.');
+    const challengeId = String(body.challengeId || '');
+    if (!/^[A-Za-z0-9_-]{40,60}$/.test(challengeId)) return apiError(400, 'Invalid or expired verification challenge.');
+    const challenge = await getChallenge(challengeId);
+    if (!challenge || challenge.user !== active.user.id || challenge.purpose !== 'phone' ||
+        challenge.consumed_at || Date.parse(String(challenge.expires_at)) <= Date.now() ||
+        Number(challenge.attempts || 0) >= MAX_CHALLENGE_ATTEMPTS ||
+        challenge.target_phone !== active.user.phone || active.user.phone_verified === true) {
+      return apiError(401, 'Invalid or expired verification challenge.');
+    }
+    if (!verifyPinHash(String(body.pin || ''), String(challenge.pin_hash))) {
+      await consumeAttempt(challenge);
+      return apiError(401, 'The verification code is incorrect or expired.');
+    }
+    await pocketbaseAdmin.updateRecord('auth_challenges', challenge.id, { consumed_at: new Date().toISOString() });
+    await pocketbaseAdmin.updateRecord('users', active.user.id, { phone_verified: true });
+    return json({ ok: true, phoneVerified: true }, noStore);
   }
 
   if (body.mode === 'totp-enroll') {

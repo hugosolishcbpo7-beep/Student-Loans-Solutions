@@ -76,6 +76,7 @@ export const authenticatePassword = async (email: string, password: string): Pro
     const result = await client.collection('users').authWithPassword(email, password);
     const user = result.record as RecordModel;
     client.authStore.clear();
+    if (user.status === 'disabled' || user.active === false) return null;
     return user;
   } catch {
     client.authStore.clear();
@@ -166,6 +167,8 @@ export const issueChallenge = async (user: RecordModel, channel: 'email' | 'sms'
     user: user.id,
     pin_hash: keyedHash(pin),
     channel,
+    purpose: 'sign_in',
+    target_phone: '',
     expires_at: new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000).toISOString(),
     attempts: 0,
     pin_verified_at: '',
@@ -187,7 +190,7 @@ export const issueChallenge = async (user: RecordModel, channel: 'email' | 'sms'
   return { challengeId: id, totpRequired: Boolean(mfa?.totp_enabled) };
 };
 
-const sendSmsPin = async (phone: string, pin: string) => {
+export const sendSmsPin = async (phone: string, pin: string) => {
   const sid = process.env.TWILIO_ACCOUNT_SID || '';
   const token = process.env.TWILIO_AUTH_TOKEN || '';
   const from = process.env.TWILIO_FROM_NUMBER || '';
@@ -204,11 +207,36 @@ const sendSmsPin = async (phone: string, pin: string) => {
   if (!response.ok) throw new Error('SMS delivery failed');
 };
 
+
+export const issuePhoneVerificationChallenge = async (user: RecordModel, phone: string) => {
+  const id = randomBytes(32).toString('base64url');
+  const pin = String(randomInt(0, 1000000)).padStart(6, '0');
+  const existing = await pocketbaseAdmin.listRecords<RecordModel>('auth_challenges', {
+    filter: filter('user = {:user} && purpose = "phone" && consumed_at = ""', { user: user.id }),
+    perPage: 100,
+  });
+  for (const item of existing.items) await pocketbaseAdmin.updateRecord('auth_challenges', item.id, { consumed_at: nowIso() });
+  const challenge = await pocketbaseAdmin.createRecord<RecordModel>('auth_challenges', {
+    challenge_hash: sha256(id), user: user.id, pin_hash: keyedHash(pin), channel: 'sms',
+    purpose: 'phone', target_phone: phone,
+    expires_at: new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000).toISOString(),
+    attempts: 0, pin_verified_at: '', consumed_at: '',
+  });
+  try { await sendSmsPin(phone, pin); }
+  catch {
+    await pocketbaseAdmin.updateRecord('auth_challenges', challenge.id, { consumed_at: nowIso() });
+    throw new Error('Phone verification delivery failed');
+  }
+  return { challengeId: id };
+};
+
 export const getActiveSession = async (request: Request): Promise<AuthSession | null> => {
   const raw = readCookie(request, COOKIE_SESSION);
   if (!raw) return null;
   const session = await findOne('app_sessions', 'session_hash = {:hash}', { hash: sha256(raw) });
   if (!session || session.revoked_at || Date.parse(String(session.expires_at)) <= Date.now()) return null;
+  if (Date.now() - Date.parse(String(session.last_seen_at)) > 30 * 60 * 1000) { await revokeSession(session); return null; }
+  if (Date.now() - Date.parse(String(session.last_seen_at)) > 60 * 1000) await pocketbaseAdmin.updateRecord('app_sessions', session.id, { last_seen_at: nowIso() });
   const userId = String(session.user || '');
   if (!userId) return null;
   let user: RecordModel;
