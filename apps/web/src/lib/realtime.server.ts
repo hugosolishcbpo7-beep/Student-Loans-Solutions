@@ -93,6 +93,10 @@ export interface RealtimeServerLimits {
 }
 
 export interface RealtimeHandlers<State = Record<string, never>> {
+	/** Authenticate and authorize before completing the WebSocket handshake. */
+	authorizeJoin?(request: IncomingMessage, roomId: string): Promise<Record<string, unknown> | null>;
+	/** Revalidate a joined client's server-managed identity periodically. */
+	validateClient?(client: RealtimeClient): Promise<boolean>;
 	/** State for a room when its first client joins; a plain object the handlers mutate. */
 	createState?(room: { id: string; channel: string | null }): State;
 	onJoin?(room: RealtimeRoom<State>, client: RealtimeClient): void | Promise<void>;
@@ -140,6 +144,7 @@ interface Connection {
 	pendingPing: Buffer | null;
 	messageWindowStartedAt: number;
 	messagesInWindow: number;
+	authCheckRunning: boolean;
 }
 
 interface Room extends RealtimeRoom<unknown> {
@@ -455,7 +460,7 @@ export const createRealtimeServer = ({ definition }: { definition: RealtimeDefin
 		broadcast(room, { ...message, from: connection.client.id }, connection.client.id);
 	};
 
-	const acceptConnection = (socket: WebSocket, room: Room, address: string, addressKey: string) => {
+	const acceptConnection = (socket: WebSocket, room: Room, address: string, addressKey: string, authContext: Record<string, unknown> = {}) => {
 		socket.on('error', logSocketError);
 
 		if (room.clients.size >= room.limits.maxClientsPerRoom) {
@@ -471,7 +476,7 @@ export const createRealtimeServer = ({ definition }: { definition: RealtimeDefin
 		const client: RealtimeClient = {
 			id: randomUUID(),
 			address,
-			data: {},
+			data: { ...authContext },
 			send: message => sendTo(socket, message),
 			close: (code, reason) => socket.close(code, reason),
 		};
@@ -483,6 +488,7 @@ export const createRealtimeServer = ({ definition }: { definition: RealtimeDefin
 			pendingPing: null,
 			messageWindowStartedAt: Date.now(),
 			messagesInWindow: 0,
+			authCheckRunning: false,
 		};
 
 		connections.set(socket, connection);
@@ -514,6 +520,20 @@ export const createRealtimeServer = ({ definition }: { definition: RealtimeDefin
 
 	// A socket that misses one ping is gone: the proxy chain drops idle
 	// connections well before a TCP timeout would tell us.
+	const authCheckTimer = setInterval(() => {
+		for (const [socket, connection] of connections) {
+			const validate = rooms.get(connection.roomId)?.handlers.validateClient;
+			if (!validate || connection.authCheckRunning) continue;
+			connection.authCheckRunning = true;
+			void validate(connection.client).then(valid => {
+				if (!valid && socket.readyState === WebSocket.OPEN) socket.close(4005, 'Session expired or revoked');
+			}).catch(error => {
+				logHandlerFailure('validateClient', error);
+				if (socket.readyState === WebSocket.OPEN) socket.close(4005, 'Session validation unavailable');
+			}).finally(() => { connection.authCheckRunning = false; });
+		}
+	}, 15 * 1000);
+
 	const keepaliveTimer = setInterval(() => {
 		for (const [socket, connection] of connections) {
 			if (connection.pendingPing) {
@@ -590,25 +610,39 @@ export const createRealtimeServer = ({ definition }: { definition: RealtimeDefin
 			return true;
 		}
 
-		// `ws` aborts a bad handshake without calling back, so the room only exists once a socket is in it.
-		webSocketServer.handleUpgrade(request, socket, head, webSocket => {
-			const room = getOrCreateRoom(roomId, resolved.channel, resolved.handlers);
-
-			if (!room) {
-				webSocket.on('error', logSocketError);
-				webSocket.close(ROOM_UNAVAILABLE_CLOSE_CODE, 'Room unavailable');
-
-				return;
-			}
-
-			acceptConnection(webSocket, room, address, addressKey);
-		});
-
+		// Authenticate before completing the handshake; room IDs are selectors, never authorization.
+		const accept = (authContext: Record<string, unknown> = {}) => {
+			if (socket.destroyed) return;
+			webSocketServer.handleUpgrade(request, socket, head, webSocket => {
+				const room = getOrCreateRoom(roomId, resolved.channel, resolved.handlers);
+				if (!room) {
+					webSocket.on('error', logSocketError);
+					webSocket.close(ROOM_UNAVAILABLE_CLOSE_CODE, 'Room unavailable');
+					return;
+				}
+				acceptConnection(webSocket, room, address, addressKey, authContext);
+			});
+		};
+		if (resolved.handlers.authorizeJoin) {
+			void resolved.handlers.authorizeJoin(request, roomId).then(context => {
+				if (!context) {
+					if (!socket.destroyed) rejectUpgrade(socket, 401, 'Unauthorized');
+					return;
+				}
+				accept(context);
+			}).catch(error => {
+				logHandlerFailure('authorizeJoin', error);
+				if (!socket.destroyed) rejectUpgrade(socket, 503, 'Service Unavailable');
+			});
+		} else {
+			accept();
+		}
 		return true;
 	};
 
 	const close: RealtimeServer['close'] = ({ reason }) => {
 		clearInterval(keepaliveTimer);
+		clearInterval(authCheckTimer);
 
 		const code = CLOSE_CODE_BY_REASON[reason];
 

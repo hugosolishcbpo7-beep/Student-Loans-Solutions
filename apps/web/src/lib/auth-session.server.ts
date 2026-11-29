@@ -308,3 +308,19 @@ export const encryptTotpSecret = encryptSecret;
 export const hashRecoveryCode = (code: string) => keyedHash(code.trim().toUpperCase());
 
 export const createRecoveryCodes = () => Array.from({ length: 10 }, () => randomBytes(6).toString('hex').toUpperCase());
+
+
+/** Validate a WebSocket's server-held session hash without retaining the raw cookie. */
+export const validateSessionHash = async (sessionHash: string, userId: string): Promise<boolean> => {
+  if (!/^[a-f0-9]{64}$/i.test(sessionHash) || !userId) return false;
+  const session = await findOne('app_sessions', 'session_hash = {:hash} && user = {:user}', { hash: sessionHash, user: userId });
+  if (!session || session.revoked_at || Date.parse(String(session.expires_at)) <= Date.now()) return false;
+  if (Date.now() - Date.parse(String(session.last_seen_at)) > 30 * 60 * 1000) return false;
+  let user: RecordModel;
+  try { user = await pocketbaseAdmin.getRecord<RecordModel>('users', userId); } catch { return false; }
+  if (user.status === 'disabled' || user.active === false || String(user.role || '') !== 'admin') return false;
+  if (Date.now() - Date.parse(String(session.last_seen_at)) > 60 * 1000) {
+    await pocketbaseAdmin.updateRecord('app_sessions', session.id, { last_seen_at: nowIso() });
+  }
+  return true;
+};
