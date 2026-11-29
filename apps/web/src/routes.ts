@@ -11,5 +11,6 @@ export default [
 	route('api/health', 'routes/api.health.ts'),
 	route('api/request-password-reset', 'routes/api.request-password-reset.ts'),
 	route('api/auth', 'routes/api.auth.ts'),
+	route('api/inquiries', 'routes/api.inquiries.ts'),
 	route('api/*', 'routes/api.$.ts'),
 ] satisfies RouteConfig;

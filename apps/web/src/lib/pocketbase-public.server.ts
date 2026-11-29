@@ -6,10 +6,8 @@
  * - `pocketbasePublic(request)` acts as an anonymous visitor: it sees exactly
  *   what the collection's guest rules allow, including guest creates such as a
  *   contact form. Use it in loaders and actions.
- * - `pocketbaseAsUser(request, token)` acts as the signed-in user whose token
- *   the browser sent, so owner rules apply. Use it in actions only: published
- *   sites edge-cache every GET response for all visitors, so a loader must
- *   never render per-user data (see `require-auth.ts`).
+ * Authenticated user access is provided by the server-managed Aetherion session
+ * and authorized domain actions. Browser-supplied PocketBase tokens are not accepted.
  *
  * Both take the incoming request so PocketBase sees each visitor's own IP
  * (`X-Real-IP`, a trusted proxy header in its settings). Without it every
@@ -18,8 +16,8 @@
  *
  * Requires PocketBase to be running.
  */
-import type { ListResult, RecordModel } from 'pocketbase';
-import PocketBase, { ClientResponseError } from 'pocketbase';
+import type { ListResult } from 'pocketbase';
+import PocketBase from 'pocketbase';
 import { clientAddress } from '@/lib/rate-limit.server';
 
 const pocketbaseUrl = () => process.env.POCKETBASE_URL || 'http://localhost:8090';
@@ -40,7 +38,7 @@ const splitListQuery = ({ page, perPage, ...options }: ListQuery) => ({
 
 // A fresh SDK client per request: its authStore and forwarded address must
 // never carry one visitor's identity into another request.
-const createSdkClient = (request: Request, token?: string) => {
+const createSdkClient = (request: Request) => {
 	const pb = new PocketBase(pocketbaseUrl());
 	const address = clientAddress(request);
 
@@ -55,15 +53,11 @@ const createSdkClient = (request: Request, token?: string) => {
 		});
 	}
 
-	if (token) {
-		pb.authStore.save(token, null);
-	}
-
 	return pb;
 };
 
-const createClient = (request: Request, token?: string) => {
-	const pb = createSdkClient(request, token);
+const createClient = (request: Request) => {
+	const pb = createSdkClient(request);
 
 	return {
 		/**
@@ -109,38 +103,5 @@ export type PocketbaseRulesClient = ReturnType<typeof createClient>;
 
 /** Anonymous visitor access for this request: guest list/view/create rules apply. */
 export const pocketbasePublic = (request: Request): PocketbaseRulesClient => createClient(request);
-
-/**
- * Access as the user whose PocketBase token the browser sent in the request
- * body or `Authorization` header. Returns `null` when the token is missing,
- * expired or invalid; otherwise the verified user record and a client whose
- * calls run under that user's access rules. Throws when PocketBase can't be
- * reached, so an outage isn't reported to the user as "sign in again".
- */
-export const pocketbaseAsUser = async (
-	request: Request,
-	token: string | null | undefined,
-	authCollection = 'users',
-): Promise<{ user: RecordModel; pocketbase: PocketbaseRulesClient } | null> => {
-	if (!token) {
-		return null;
-	}
-
-	const verifier = createSdkClient(request, token);
-
-	const refreshed = await verifier.collection(authCollection).authRefresh().catch((error: unknown) => {
-		if (error instanceof ClientResponseError && [400, 401, 403, 404].includes(error.status)) {
-			return null;
-		}
-
-		throw error;
-	});
-
-	if (!refreshed) {
-		return null;
-	}
-
-	return { user: refreshed.record, pocketbase: createClient(request, refreshed.token) };
-};
 
 export default pocketbasePublic;
