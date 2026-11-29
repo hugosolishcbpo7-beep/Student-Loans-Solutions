@@ -65,6 +65,7 @@ export const action = withApi(async ({ request }) => {
       return apiError(401, 'Invalid or expired verification challenge.');
     }
     const user = await pocketbaseAdmin.getRecord<RecordModel>('users', String(challenge.user));
+    if (user.status === 'disabled' || user.active === false) return apiError(401, 'Account is disabled.');
     const mfa = await getMfaRecord(user.id);
 
     if (body.mode === 'verify-pin') {
@@ -145,6 +146,8 @@ export const action = withApi(async ({ request }) => {
     const active = await getActiveSession(request);
     if (!active) return apiError(401, 'Sign in required.');
     if (!validateCsrf(request, active.session)) return apiError(403, 'Security validation failed.');
+    const ip = clientIdentifier(request);
+    if (!(await allowVerifyIp(ip))) return apiError(429, 'Too many verification attempts. Try again later.');
     const challengeId = String(body.challengeId || '');
     if (!/^[A-Za-z0-9_-]{40,60}$/.test(challengeId)) return apiError(400, 'Invalid or expired verification challenge.');
     const challenge = await getChallenge(challengeId);

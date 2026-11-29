@@ -60,12 +60,16 @@ export function useAuth() {
     return result;
   }, []);
 
+  const startPhoneVerification = useCallback(async (phone: string) => authRequest({ mode: 'phone-start', phone }), []);
+
+  const confirmPhoneVerification = useCallback(async (challengeId: string, pin: string) => authRequest({ mode: 'phone-confirm', challengeId, pin }), []);
+
   const logout = useCallback(async () => {
     try { await authRequest({ mode: 'logout' }); }
     finally { csrfToken = ''; setUser(null); }
   }, []);
 
-  return { user, isAuthed: Boolean(user), isLoading, refresh, login, verifyPin, verifyTotp, logout };
+  return { user, isAuthed: Boolean(user), isLoading, refresh, login, verifyPin, verifyTotp, startPhoneVerification, confirmPhoneVerification, logout };
 }
 
 export default useAuth;
