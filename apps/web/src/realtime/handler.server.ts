@@ -38,9 +38,14 @@ export const realtime: RealtimeDefinition = defineRealtimeChannels({
       const unsubscribe = await pocketbaseAdmin.subscribe<RecordModel>(resource, event => {
         client.send({ type: 'record', collection: resource, action: event.action, id: event.record.id });
       });
+      if (client.data.disconnected) {
+        await unsubscribe();
+        return;
+      }
       client.data.unsubscribe = unsubscribe;
     },
     onLeave: async (_room, client) => {
+      client.data.disconnected = true;
       const unsubscribe = client.data.unsubscribe;
       if (typeof unsubscribe === 'function') await (unsubscribe as () => Promise<void> | void)();
     },
