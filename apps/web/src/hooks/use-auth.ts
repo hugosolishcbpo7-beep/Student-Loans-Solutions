@@ -1,52 +1,71 @@
-import { useEffect, useMemo, useState } from 'react';
-import pb from '@/lib/pocketbase-client';
+import { useCallback, useEffect, useState } from 'react';
 
-/**
- * Session state for the signed-in PocketBase user: user, isAuthed, isLoading,
- * login, signup, logout. No provider to mount — every caller reads the same
- * `pb.authStore`.
- *
- * The JWT is persisted in localStorage, which the server cannot read, so the
- * session is filled in after hydration. Render on `isLoading` (a spinner, a
- * skeleton) instead of the signed-out state, or a signed-in visitor sees a
- * "Sign in" button flash on every page load.
- */
+export type AuthUser = { id: string; email: string; name: string; role: string };
+type AuthResponse = {
+  ok?: boolean; authenticated?: boolean; user?: AuthUser; csrfToken?: string;
+  challengeId?: string; channel?: 'email' | 'sms'; totpRequired?: boolean;
+  recoveryCodes?: string[]; error?: string;
+};
+
+let csrfToken = '';
+
+const authRequest = async (body: Record<string, unknown>): Promise<AuthResponse> => {
+  const response = await fetch('/api/auth', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({})) as AuthResponse;
+  if (!response.ok) throw new Error(result.error || 'Authentication request failed.');
+  if (result.csrfToken) csrfToken = result.csrfToken;
+  return result;
+};
+
+/** Browser state mirrors the server session; no PocketBase token or session secret is persisted. */
 export function useAuth() {
-	const [user, setUser] = useState<typeof pb.authStore.record>(null);
-	const [isLoading, setIsLoading] = useState(true);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-	useEffect(() => {
-		setUser(pb.authStore.record);
-		setIsLoading(false);
+  const refresh = useCallback(async () => {
+    try {
+      const result = await authRequest({ mode: 'session' });
+      setUser(result.authenticated && result.user ? result.user : null);
+    } catch {
+      setUser(null);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-		return pb.authStore.onChange((_token, record) => setUser(record));
-	}, []);
+  useEffect(() => { void refresh(); }, [refresh]);
 
-	return useMemo(
-		() => ({
-			user,
-			isAuthed: Boolean(user),
-			isLoading,
-			login: (email: string, password: string) =>
-				pb.collection('users').authWithPassword(email, password),
-			signup: async (
-				email: string,
-				password: string,
-				extraFields: Record<string, unknown> = {},
-			) => {
-				await pb.collection('users').create({
-					email,
-					password,
-					passwordConfirm: password,
-					...extraFields,
-				});
+  const login = useCallback(async (email: string, password: string, channel: 'email' | 'sms') => {
+    return authRequest({ mode: 'login', email, password, channel });
+  }, []);
 
-				return pb.collection('users').authWithPassword(email, password);
-			},
-			logout: () => pb.authStore.clear(),
-		}),
-		[user, isLoading],
-	);
+  const verifyPin = useCallback(async (challengeId: string, pin: string) => {
+    const result = await authRequest({ mode: 'verify-pin', challengeId, pin });
+    if (result.user) setUser(result.user);
+    return result;
+  }, []);
+
+  const verifyTotp = useCallback(async (challengeId: string, totpCode?: string, recoveryCode?: string) => {
+    const result = await authRequest({ mode: 'verify-totp', challengeId, totpCode, recoveryCode });
+    if (result.user) setUser(result.user);
+    return result;
+  }, []);
+
+  const logout = useCallback(async () => {
+    try { await authRequest({ mode: 'logout' }); }
+    finally { csrfToken = ''; setUser(null); }
+  }, []);
+
+  return { user, isAuthed: Boolean(user), isLoading, refresh, login, verifyPin, verifyTotp, logout };
 }
 
 export default useAuth;
