@@ -21,7 +21,7 @@ export function usePocketbaseRecords<T extends RecordModel = RecordModel>(
   const request = useRef(0);
 
   const listPage = useCallback((requestedPage: number, requestedPerPage: number) =>
-    authRequest({ resource: collection, operation: 'list', page: requestedPage, perPage: requestedPerPage, sort, leadId }),
+    authRequest({ resource: collection, operation: 'list', page: requestedPage, perPage: requestedPerPage, sort, leadId }, '/api/crm'),
   [collection, sort, leadId]);
 
   const load = useCallback(async () => {
@@ -69,7 +69,7 @@ export function usePocketbaseRecords<T extends RecordModel = RecordModel>(
     const result = await authRequest({
       resource: collection, operation, ...(id ? { id } : {}), ...(data ? { data } : {}),
       ...(leadId ? { leadId } : {}),
-    });
+    }, '/api/crm');
     await load();
     return result.item as T | undefined;
   }, [collection, leadId, load]);

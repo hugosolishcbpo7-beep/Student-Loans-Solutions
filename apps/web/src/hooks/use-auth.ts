@@ -10,8 +10,8 @@ type AuthResponse = {
 
 let csrfToken = '';
 
-export const authRequest = async (body: Record<string, unknown>): Promise<AuthResponse> => {
-  const response = await fetch('/api/auth', {
+export const authRequest = async (body: Record<string, unknown>, endpoint = '/api/auth'): Promise<AuthResponse> => {
+  const response = await fetch(endpoint, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
