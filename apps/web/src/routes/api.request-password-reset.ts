@@ -1,75 +1,67 @@
 import type { Route } from './+types/api.request-password-reset';
-import { ClientResponseError } from 'pocketbase';
 import { withApi, apiError, readJsonBody } from '@/lib/api.server';
 import { pocketbaseAdmin } from '@/lib/pocketbase-client.server';
+import { clientIdentifier, createRateLimiter } from '@/lib/rate-limit.server';
 import logger from '@/lib/logger.server';
 
-type ResetResponse = { status: 'sent' | 'not_found' | 'error'; message: string };
+const GENERIC_RESPONSE = {
+	message: 'If an account exists for that email address, password-reset instructions will be sent.',
+};
+
+// Password-reset requests are more expensive than ordinary API reads. This
+// endpoint-specific limit is applied in addition to the shared withApi limit.
+const allowPasswordReset = createRateLimiter({
+	maxRequests: 5,
+	windowSeconds: 15 * 60,
+});
+
+const isValidEmail = (value: string): boolean =>
+	value.length <= 254 &&
+	/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
 /**
- * Triggers a password-reset email for an advisor account. Unlike the browser
- * SDK call (which always returns 204 to prevent email enumeration), this action
- * first verifies the account exists as a superuser, then requests the reset and
- * reports the real outcome — account not found, send failure, or success — so
- * the initial super-admin can tell whether the setup email actually went out.
+ * Requests a reset through PocketBase's built-in endpoint. PocketBase and the
+ * existing onMailerRecordPasswordResetSend hook remain responsible for
+ * generating the token and delivering the branded email.
  *
- * It is a POST action (never cached) and is reachable from the public internet,
- * but it only ever sends a reset email to an existing advisor account; it never
- * exposes or invents a password.
+ * Every syntactically valid address receives the same public response. In
+ * particular, there is no superuser account lookup and provider failures are
+ * recorded without including request data or provider error details.
  */
 export const action = withApi(async ({ request }) => {
-	let email: string;
+	if (request.method !== 'POST') {
+		return apiError(405, 'Method not allowed.');
+	}
+
+	let body: { email?: unknown };
 	try {
-		const body = await readJsonBody<{ email?: unknown }>(request);
-		email = String(body?.email ?? '').trim().toLowerCase();
+		body = await readJsonBody<{ email?: unknown }>(request);
 	} catch {
 		return apiError(400, 'Invalid request.');
 	}
 
-	if (!email || !email.includes('@')) {
+	const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+	if (!isValidEmail(email)) {
 		return apiError(422, 'Please enter a valid email address.');
 	}
 
-	// Confirm an advisor account exists before requesting the reset, so we can
-	// report "no account" instead of a silent 204. Superuser bypasses rules.
-	let userId: string | null = null;
-	try {
-		const { items } = await pocketbaseAdmin.listRecords<{ id: string }>('users', {
-			filter: pocketbaseAdmin.filter('email = {:email}', { email }),
-			perPage: 1,
-			skipTotal: true,
-		});
-		userId = items[0]?.id ?? null;
-	} catch (error) {
-		logger.error('password-reset user lookup failed', error instanceof Error ? error.message : String(error));
-		return apiError(500, 'We could not verify the account right now. Please try again in a moment.');
+	const allowed = await allowPasswordReset(clientIdentifier(request)).catch(() => false);
+	if (!allowed) {
+		return apiError(429, 'Too many reset requests. Please try again later.');
 	}
 
-	if (!userId) {
-		return apiError(404, 'No advisor account was found for this email. Contact the site owner if you believe this is an error.');
-	}
-
-	// Request the reset as superuser. PocketBase returns 204 on success (and on
-	// its built-in per-record cooldown, which only fires after a prior send — so
-	// a 204 here means a reset email has been sent). A mailer failure throws.
 	try {
 		await pocketbaseAdmin.send('/api/collections/users/request-password-reset', {
 			method: 'POST',
 			body: { email },
 		});
-	} catch (error) {
-		const message =
-			error instanceof ClientResponseError && error.status === 429
-				? 'Too many reset requests. Please wait a few minutes and try again.'
-				: 'We could not send the reset email right now. Please try again in a few minutes.';
-		logger.error('password-reset send failed', error instanceof Error ? error.message : String(error));
-		return apiError(error instanceof ClientResponseError && error.status === 429 ? 429 : 502, message);
+	} catch {
+		// Do not log the email, PocketBase response, exception, or reset token.
+		// The public response deliberately remains indistinguishable.
+		logger.error('Password-reset provider request failed.');
 	}
 
-	const response: ResetResponse = {
-		status: 'sent',
-		message: `Your password reset request was processed. A reset link is being delivered to ${email} — it can take a few minutes to arrive, so please also check your spam or junk folder. The link is valid for 2 hours. If it still hasn't arrived after 10 minutes, request it again.`,
-	};
-
-	return response;
+	return Response.json(GENERIC_RESPONSE, {
+		headers: { 'Cache-Control': 'no-store' },
+	});
 });
