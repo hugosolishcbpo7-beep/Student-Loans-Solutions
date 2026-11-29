@@ -1,8 +1,21 @@
-
-# Private configuration
-.env
-.env.*
-!.env.example
+# Files matched here are not saved with the project and are not published with the site.
+# The platform ignores node_modules, build output, PocketBase data and its own archives even if
+# their lines are removed. Add only what can be regenerated: tool installs, caches, test reports, logs.
 node_modules/
 dist/
-build/
+apps/pocketbase/pb_data/
+apps/pocketbase/pocketbase
+vault/sessions/
+vault/temp/SESSION_JOURNAL.md
+export.zip
+app.tar.gz
+dist.tar.gz
+.*.upload-tmp
+.cache/
+.lh-tools/
+**/ms-playwright/
+**/pw-browsers/
+playwright-report/
+test-results/
+coverage/
+*.log

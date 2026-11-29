@@ -1,0 +1,6 @@
+import { Link } from 'react-router';
+import { ArrowUpRight } from 'lucide-react';
+import { logoUrl } from '@/data/brand';
+export function SiteFooter() {
+ return <footer className="site-footer"><div className="footer-top"><Link className="brand" to="/"><span className="brand-mark"><img src={logoUrl} alt="" width="43" height="43"/><span>Student Loans Solutions</span></span><span className="brand-slogan">Your path to financial freedom</span></Link><a href="https://studentaid.gov" target="_blank" rel="noreferrer">Visit StudentAid.gov <ArrowUpRight size={16}/></a></div><p className="disclaimer">Student Loans Solutions is an independent educational and inquiry service, not a government agency, loan servicer, or legal advisor. We are not affiliated with the U.S. Department of Education. Forgiveness is not guaranteed. Federal assistance and applications are available for free at StudentAid.gov. Never share your FSA ID or pay for a promise of forgiveness.</p><div className="footer-bottom"><span>© 2015 Student Loans Solutions. All rights reserved.</span><div><Link to="/privacy">Privacy policy</Link><a href="/#questions">Questions</a><Link to="/login">Advisor login</Link></div></div></footer>;
+}
