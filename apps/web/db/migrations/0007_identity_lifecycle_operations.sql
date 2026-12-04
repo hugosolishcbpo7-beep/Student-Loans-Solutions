@@ -252,10 +252,10 @@ BEGIN
   END IF;
   IF p_recovery_code_hashes IS NULL OR cardinality(p_recovery_code_hashes) <> 10
      OR EXISTS (
-       SELECT 1 FROM unnest(p_recovery_code_hashes) AS code_hash
+       SELECT 1 FROM unnest(p_recovery_code_hashes) AS hashes(code_hash)
         WHERE code_hash !~ '^[a-f0-9]{64}$'
      )
-     OR (SELECT count(DISTINCT code_hash) FROM unnest(p_recovery_code_hashes) AS code_hash) <> 10 THEN
+     OR (SELECT count(DISTINCT code_hash) FROM unnest(p_recovery_code_hashes) AS hashes(code_hash)) <> 10 THEN
     RAISE EXCEPTION 'Exactly ten unique SHA-256 recovery-code hashes are required';
   END IF;
 
