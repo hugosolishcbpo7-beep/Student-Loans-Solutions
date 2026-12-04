@@ -185,7 +185,7 @@ Payment processing is a first-class platform capability. Aetherion owns a provid
 
 **Platform payments:** Solis Software Development receives payments for Aetherion BOSS subscriptions, monthly/annual plans, software licenses, modules and add-ons, service fees, invoices, onboarding, implementation, professional services, and other authorized charges. These belong to the appropriate Solis Software Development legal entity and platform merchant account.
 
-**Tenant payments:** each authorized tenant company may connect its own provider account where the provider supports the required account model and the merchant is eligible. Company A's Stripe account and Company B's Mercado Pago account are separate merchant relationships. Credentials, transactions, customers, configuration, refunds, disputes, reports, and settlement records remain isolated.
+**Tenant payments:** each authorized tenant company maintains its own independently configured merchant, bank, and settlement relationships wherever external financial rails are used. Credentials, transactions, customers, configuration, refunds, disputes, reports, and settlement records remain isolated by tenant and legal entity. Manual and cash recording, invoicing, and reconciliation remain available without an external processor.
 
 Do not assume that all providers support connected accounts, marketplace payouts, split payments, or the same merchant onboarding model. Verify official provider documentation, country availability, account eligibility, currency and settlement support, fees, legal terms, and regional restrictions before implementing a capability.
 
@@ -394,12 +394,12 @@ These are permanent constraints across the platform:
 
 ## 10. Technology baseline and version verification
 
-- PocketBase remains the authoritative backend.
-- The repository file `apps/pocketbase/.pocketbase-version` declares **0.42.3**.
-- This repository declaration is not proof of the version of a currently running development or production binary.
-- Verify actual binaries in each environment and confirm compatibility with the installed PocketBase JavaScript SDK before deployment or schema/API changes.
+- **Primary database:** self-hosted PostgreSQL, with Aetherion-owned schemas, checksummed SQL migrations, server-side data access, and row-level security.
+- **Server runtime:** Node.js for the existing React Router/Express application. Record the supported Node.js runtime and package-manager versions in release evidence.
+- **Open-source dependencies:** permitted only after license, maintenance, security, and transitive dependency review. Database drivers and protocols are infrastructure libraries, not hosted database services.
+- **Legacy PocketBase:** the repository's historical marker declares server version **0.42.3** and the web app previously depended on the PocketBase JavaScript SDK. These are source-system facts only; neither is the target architecture for new features.
+- Verify the local PostgreSQL server version, migration checksums, least-privilege runtime role, and integration-test results in each environment before accepting a release.
 - Record verified runtime versions and compatibility test results in release evidence.
-- Do not infer server version from the JavaScript SDK package version.
 
 ## 11. Shared experience and design system
 
@@ -431,7 +431,7 @@ The roadmap is ordered by foundational dependencies. Milestone 02 remains the ac
 | 16 | Automation and analytics | Stable domain events, permissions, definitions and data lineage |
 | 17 | Backup, licensing, integrations, documentation and release | Restore-tested operations, verified entitlements, compatibility and release evidence |
 
-Payment Core is deliberately placed after the identity, tenant, authorization, and integration foundations, and must consume Sentinel's secrets, classification, encryption, audit, and integrity contracts. Its implementation sequence is: provider-independent Payment Core and registry; Stripe adapter; Mercado Pago adapter; verified webhooks; transaction/ledger records; refunds, disputes and reconciliation; recurring billing/licensing; module and System Designer integration; then additional approved providers.
+Payment Core is deliberately placed after the identity, tenant, authorization, and integration foundations, and must consume Sentinel's secrets, classification, encryption, audit, and integrity contracts. Its implementation sequence is: first-party local Payment Core and internal ledger; invoices and receipts; cash/manual payment recording and reconciliation; optional adapter contracts for external financial rails; verified external events only where an adapter is approved; refunds, disputes and reconciliation; recurring billing/licensing; then module and System Designer integration.
 
 No milestone is accepted merely because documentation or a schema exists. Each milestone requires implementation evidence, relevant automated tests, security review, and explicit acceptance criteria.
 
@@ -481,13 +481,13 @@ This blueprint establishes approved requirements; it does not certify implementa
 | System Designer | Supporting foundation specification exists | The supporting document explicitly describes a persistent schema foundation and lists unimplemented components |
 | Secure authentication / server-managed sessions | Active Milestone 02 | Work remains active; do not mark complete without code and test evidence |
 | Multi-company / tenant architecture | Required; roadmap item | Not claimed implemented by this blueprint |
-| Payment Core | Mandatory; planned | Stripe and Mercado Pago are planned providers; no payment implementation is claimed |
+| Payment Core | Mandatory; planned | Aetherion-owned internal core is planned; no external processor or payment rail is pre-approved or claimed as implemented |
 | Aetherion Sentinel | Mandatory; designed/planned by Section 17 | No platform-wide Sentinel implementation or security certification is claimed |
 | Financial management and consolidation | Mandatory; planned | No complete accounting or consolidation implementation is claimed |
 | BPO external-client campaign management | Required; planned | No complete campaign-management implementation is claimed |
 | Workforce Assurance | Required; planned in phases | No full workforce-monitoring implementation is claimed |
 
-The repository-declared PocketBase version is 0.42.3; actual runtime binaries remain to be verified. No provider capability is considered available until verified against current official documentation and the relevant merchant account.
+PocketBase 0.42.3 is the historical source-system version marker, not the runtime target. PostgreSQL runtime, migrations, import, and cutover still require verification. No external financial or communications rail is pre-approved or considered available until explicitly approved and tested.
 
 ## 16. Change control
 

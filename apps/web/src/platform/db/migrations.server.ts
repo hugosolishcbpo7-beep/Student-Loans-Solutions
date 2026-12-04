@@ -5,6 +5,7 @@ import { withTransaction, type SqlConnectionPool } from './tenant-transaction.se
 export type PlatformMigration = { version: string; fileUrl: URL };
 const defaultMigrations: readonly PlatformMigration[] = [
   { version: '0001_platform_core', fileUrl: new URL('../../../db/migrations/0001_platform_core.sql', import.meta.url) },
+  { version: '0002_platform_authorization_guards', fileUrl: new URL('../../../db/migrations/0002_platform_authorization_guards.sql', import.meta.url) },
 ];
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 

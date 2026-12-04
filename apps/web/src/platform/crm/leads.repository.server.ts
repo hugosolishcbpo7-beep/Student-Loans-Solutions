@@ -25,7 +25,7 @@ export type LeadListOptions = { page?: number; pageSize?: number; status?: LeadS
 
 const validateNewLead = (input: NewLead): void => {
   if (!input.fullName.trim() || input.fullName.length > 160) throw new TypeError('A valid lead name is required.');
-  if (input.email && (input.email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(input.email))) {
+  if (input.email && (input.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email))) {
     throw new TypeError('A valid email address is required.');
   }
   if (input.phone && input.phone.length > 40) throw new TypeError('Phone number is too long.');
