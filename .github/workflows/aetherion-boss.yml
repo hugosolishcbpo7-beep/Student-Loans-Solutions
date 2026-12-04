@@ -1,0 +1,95 @@
+name: Aetherion BOSS first-party application
+
+on:
+  push:
+    branches:
+      - aetherion/boss-sunstudio-postgres
+  pull_request:
+    branches:
+      - main
+      - feature/aetherion-first-party-core
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: PostgreSQL, security, tests, typecheck, lint, build and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: aetherion-ci-only-not-for-production
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: aetherion-boss/package-lock.json
+
+      - name: Install Aetherion dependencies
+        working-directory: aetherion-boss
+        run: npm ci --no-audit --no-fund
+
+      - name: Create isolated CI databases and credentials
+        working-directory: aetherion-boss
+        run: node scripts/setup.mjs "postgres://postgres:aetherion-ci-only-not-for-production@127.0.0.1:5432/postgres"
+
+      - name: Apply development migrations
+        working-directory: aetherion-boss
+        run: npm run migrate
+
+      - name: Seed clean development fixtures
+        working-directory: aetherion-boss
+        run: npm run seed
+
+      - name: Run PostgreSQL-backed automated tests
+        working-directory: aetherion-boss
+        run: npm test
+
+      - name: Type-check server and client
+        working-directory: aetherion-boss
+        run: npm run typecheck
+
+      - name: Lint
+        working-directory: aetherion-boss
+        run: npm run lint
+
+      - name: Build production client
+        working-directory: aetherion-boss
+        run: npm run build
+
+      - name: Smoke-test the running application
+        working-directory: aetherion-boss
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm start > /tmp/aetherion-boss.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4100/api/health > /tmp/aetherion-health.json; then
+              cat /tmp/aetherion-health.json
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/aetherion-boss.log
+          echo "Aetherion BOSS failed its HTTP health smoke test."
+          exit 1
