@@ -11,14 +11,14 @@ const createPool = () => {
   const records = new Map<string, string>();
   const statements: string[] = [];
   const client: SqlTransactionClient = {
-    query: async (sql, parameters = []) => {
+    query: async <Row = Record<string, unknown>>(sql: string, parameters: readonly unknown[] = []) => {
       statements.push(sql);
       if (sql.startsWith('SELECT checksum_sha256')) {
         const checksum = records.get(String(parameters[0]));
-        return { rows: checksum ? [{ checksum_sha256: checksum }] : [], rowCount: checksum ? 1 : 0 };
+        return { rows: (checksum ? [{ checksum_sha256: checksum }] : []) as Row[], rowCount: checksum ? 1 : 0 };
       }
       if (sql.startsWith('INSERT INTO platform.schema_migrations')) records.set(String(parameters[0]), String(parameters[1]));
-      return { rows: [], rowCount: 0 };
+      return { rows: [] as Row[], rowCount: 0 };
     },
     release: () => {},
   };
