@@ -37,8 +37,8 @@ try {
   const migrations = await client.query(
     'SELECT count(*)::text AS count FROM platform.schema_migrations',
   );
-  if (Number(migrations.rows[0]?.count ?? 0) < 9) {
-    fail('Expected all nine first-party platform migrations to be applied.');
+  if (Number(migrations.rows[0]?.count ?? 0) < 10) {
+    fail('Expected all ten first-party platform migrations to be applied.');
   }
 
   const rls = await client.query(`
