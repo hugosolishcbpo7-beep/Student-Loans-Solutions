@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import compression from 'compression';
 import express from 'express';
 import morgan from 'morgan';
+import { closeDatabasePools } from './src/platform/db/postgres.server.ts';
 
 // React picks its development or production build from NODE_ENV on first load,
 // so it is settled before anything that reaches React is imported.
@@ -262,6 +263,7 @@ const shutdown = async () => {
 	httpServer.close();
 	httpServer.closeAllConnections();
 	await closeDependencies();
+	await closeDatabasePools();
 };
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
