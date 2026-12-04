@@ -50,3 +50,19 @@ export const withTenantTransaction = async <Result>(
     return work(client);
   });
 };
+
+/** Sets only the authenticated actor context for identity operations that are not tenant-bound. */
+export const withActorTransaction = async <Result>(
+  pool: SqlConnectionPool,
+  actorId: string,
+  work: (client: SqlTransactionClient) => Promise<Result>,
+): Promise<Result> => {
+  if (!isPlatformUuid(actorId)) throw new TypeError('A valid authenticated actor ID is required.');
+  return withTransaction(pool, async (client) => {
+    await client.query(
+      "SELECT set_config('app.actor_id', $1, true)",
+      [actorId],
+    );
+    return work(client);
+  });
+};
