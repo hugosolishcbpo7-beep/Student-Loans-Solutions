@@ -1,0 +1,56 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { withTransaction, type SqlConnectionPool } from './tenant-transaction.server.ts';
+
+export type PlatformMigration = { version: string; fileUrl: URL };
+const defaultMigrations: readonly PlatformMigration[] = [
+  { version: '0001_platform_core', fileUrl: new URL('../../../db/migrations/0001_platform_core.sql', import.meta.url) },
+];
+const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+
+export const applyPlatformMigrations = async (
+  pool: SqlConnectionPool,
+  migrations: readonly PlatformMigration[] = defaultMigrations,
+): Promise<{ applied: string[]; alreadyApplied: string[] }> => {
+  const applied: string[] = [];
+  const alreadyApplied: string[] = [];
+  const seen = new Set<string>();
+
+  for (const migration of migrations) {
+    if (!/^[0-9]{4}_[a-z0-9_]+$/.test(migration.version) || seen.has(migration.version)) {
+      throw new TypeError('Migration versions must be unique and use the expected numeric naming format.');
+    }
+    seen.add(migration.version);
+    const sql = await readFile(migration.fileUrl, 'utf8');
+    if (!sql.trim()) throw new Error('Migration ' + migration.version + ' is empty.');
+    const checksum = digest(sql);
+
+    const result = await withTransaction(pool, async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(410234520001::bigint)');
+      await client.query('CREATE SCHEMA IF NOT EXISTS platform');
+      await client.query('CREATE TABLE IF NOT EXISTS platform.schema_migrations (' +
+        'version varchar(120) PRIMARY KEY, checksum_sha256 char(64) NOT NULL, ' +
+        'applied_at timestamptz NOT NULL DEFAULT now(), execution_ms integer)');
+      const existing = await client.query<{ checksum_sha256: string }>(
+        'SELECT checksum_sha256 FROM platform.schema_migrations WHERE version = $1',
+        [migration.version],
+      );
+      if (existing.rows.length) {
+        if (existing.rows[0].checksum_sha256 !== checksum) {
+          throw new Error('Applied migration ' + migration.version + ' has changed. Add a new migration instead of editing history.');
+        }
+        return 'already' as const;
+      }
+      const started = Date.now();
+      await client.query(sql);
+      await client.query(
+        'INSERT INTO platform.schema_migrations (version, checksum_sha256, execution_ms) VALUES ($1,$2,$3)',
+        [migration.version, checksum, Date.now() - started],
+      );
+      return 'applied' as const;
+    });
+    if (result === 'applied') applied.push(migration.version);
+    else alreadyApplied.push(migration.version);
+  }
+  return { applied, alreadyApplied };
+};
