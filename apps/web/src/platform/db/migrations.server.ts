@@ -13,6 +13,7 @@ const defaultMigrations: readonly PlatformMigration[] = [
   { version: '0007_identity_lifecycle_operations', fileUrl: new URL('../../../db/migrations/0007_identity_lifecycle_operations.sql', import.meta.url) },
   { version: '0008_auth_factor_completion', fileUrl: new URL('../../../db/migrations/0008_auth_factor_completion.sql', import.meta.url) },
   { version: '0009_auth_proof_hardening', fileUrl: new URL('../../../db/migrations/0009_auth_proof_hardening.sql', import.meta.url) },
+  { version: '0010_totp_enrollment_proof', fileUrl: new URL('../../../db/migrations/0010_totp_enrollment_proof.sql', import.meta.url) },
 ];
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
