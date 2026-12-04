@@ -358,7 +358,7 @@ BEGIN
   END LOOP;
 END $$;
 
-DO $
+DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aetherion_runtime') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON
@@ -372,7 +372,7 @@ BEGIN
       platform.configuration_audit TO aetherion_runtime;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform TO aetherion_runtime;
   END IF;
-END $;
+END $$;
 
 COMMENT ON TABLE platform.configuration_versions IS
   'Immutable published snapshots. Updates and deletes are denied to application roles by policy and repository contract.';
