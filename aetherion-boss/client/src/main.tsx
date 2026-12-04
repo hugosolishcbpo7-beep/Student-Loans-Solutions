@@ -1,0 +1,187 @@
+import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import '@fontsource/cinzel/500.css'; import '@fontsource/cinzel/700.css';
+import '@fontsource/inter/400.css'; import '@fontsource/inter/500.css'; import '@fontsource/inter/600.css';
+import '@fontsource/jetbrains-mono/400.css';
+import './styles.css';
+import { AppProvider, useApp } from './state';
+import { api, ApiError } from './api';
+import { Glyph3D, ErrorNote, Badge, statusTone } from './components/ui';
+import { Globe } from './components/Globe';
+import { webglAvailable } from './three/support';
+
+const MissionControl = lazy(() => import('./pages/MissionControl'));
+const CRM = lazy(() => import('./pages/CRM'));
+const Marketing = lazy(() => import('./pages/Marketing'));
+const Tasks = lazy(() => import('./pages/Tasks'));
+const Designer = lazy(() => import('./pages/Designer'));
+const Records = lazy(() => import('./pages/Records'));
+const SunStudio = lazy(() => import('./pages/SunStudio'));
+const Finance = lazy(() => import('./pages/Finance'));
+const Sentinel = lazy(() => import('./pages/Sentinel'));
+const Tenants = lazy(() => import('./pages/Tenants'));
+const Documents = lazy(() => import('./pages/Documents'));
+const Approvals = lazy(() => import('./pages/Approvals'));
+const Agreements = lazy(() => import('./pages/Agreements'));
+const Sign = lazy(() => import('./pages/Sign'));
+const Workforce = lazy(() => import('./pages/Workforce'));
+const BPO = lazy(() => import('./pages/BPO'));
+const Academy = lazy(() => import('./pages/Academy'));
+const P = () => import('./pages/Portals');
+const EmployeePortal = lazy(() => P().then((m) => ({ default: m.EmployeePortal })));
+const CustomerPortal = lazy(() => P().then((m) => ({ default: m.CustomerPortal })));
+const BpoClientPortal = lazy(() => P().then((m) => ({ default: m.BpoClientPortal })));
+const StudentPortal = lazy(() => P().then((m) => ({ default: m.StudentPortal })));
+const ActivatePortal = lazy(() => P().then((m) => ({ default: m.ActivatePortal })));
+const VerifyCertificate = lazy(() => P().then((m) => ({ default: m.VerifyCertificate })));
+const PortalInbox = lazy(() => P().then((m) => ({ default: m.PortalInbox })));
+
+const NAV: { group: string; items: { to: string; label: string; perm?: string; tenant?: boolean }[] }[] = [
+  { group: 'Command', items: [{ to: '/', label: 'Mission Control' }, { to: '/my', label: 'My Workspace', perm: 'portal.employee', tenant: true }, { to: '/tenants', label: 'Tenants & Businesses' }, { to: '/approvals', label: 'Approvals', tenant: true }] },
+  { group: 'Business', items: [{ to: '/crm', label: 'CRM', perm: 'crm.read', tenant: true }, { to: '/marketing', label: 'Marketing', perm: 'crm.read', tenant: true }, { to: '/tasks', label: 'Tasks', perm: 'tasks.read', tenant: true }, { to: '/portal-inbox', label: 'Client Portal Inbox', perm: 'portal.manage', tenant: true }, { to: '/agreements', label: 'Agreement Center', perm: 'agreements.read', tenant: true }, { to: '/documents', label: 'Documents', perm: 'docs.read', tenant: true }, { to: '/finance', label: 'Finance', perm: 'finance.read', tenant: true }] },
+  { group: 'Operations', items: [{ to: '/workforce', label: 'Workforce Assurance', perm: 'workforce.read', tenant: true }, { to: '/bpo', label: 'BPO Operations', perm: 'bpo.read', tenant: true }, { to: '/academy', label: 'MCA Academy', perm: 'academy.learn', tenant: true }] },
+  { group: 'Platform', items: [{ to: '/designer', label: 'System Designer', perm: 'designer.read' }, { to: '/sun-studio', label: 'Sun Studio' }, { to: '/sentinel', label: 'Sentinel', perm: 'sentinel.read' }] },
+];
+
+function Login() {
+  const { refresh, me } = useApp();
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
+  const [err, setErr] = useState<unknown>(null); const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<any>(null); const [pin, setPin] = useState('');
+  const mfaPending = me && !me.mfa_verified;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try { await api('/auth/login', { body: { email, password } }); await refresh(); } catch (x) { setErr(x); } finally { setBusy(false); }
+  };
+  const requestPin = async (channel: 'email' | 'sms') => { setErr(null); try { setChallenge(await api('/auth/pin/request', { body: { channel } })); } catch (x) { setErr(x); } };
+  const verify = async (e: React.FormEvent) => { e.preventDefault(); setErr(null); try { await api('/auth/pin/verify', { body: { challenge_id: challenge.challenge_id, pin } }); await refresh(); } catch (x) { setErr(x); } };
+  return (
+    <div className="login">
+      <div className="login-bg"><Globe nodes={[]} height="100%" /></div>
+      <img className="login-art" src="/brand/aetherion-boss-hero.webp" alt="Aetherion BOSS — Business Operating System Superplatform by Solis Software Development" />
+      <div className="login-card">
+        <Glyph3D kind="emblem" size={120} />
+        <h1 className="brand">AETHERION</h1>
+        <p className="brand-sub">Business Operating System · Solis Software Development</p>
+        {!mfaPending ? (
+          <form onSubmit={submit} className="stack">
+            <label className="field"><span>Email</span><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+            <label className="field"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+            <button className="btn btn-gold" disabled={busy}>{busy ? 'Verifying…' : 'Enter Command Center'}</button>
+          </form>
+        ) : !challenge ? (
+          <div className="stack">
+            <p>Choose where to receive your six-digit PIN. It is sent to one channel only and expires in 3 minutes.</p>
+            <div className="row"><button className="btn" onClick={() => requestPin('email')}>Email</button><button className="btn" onClick={() => requestPin('sms')}>SMS</button></div>
+          </div>
+        ) : (
+          <form onSubmit={verify} className="stack">
+            <p>PIN sent via <b>{challenge.channel}</b>. {challenge.delivery === 'held_local' && <span className="muted">External delivery is disabled on this installation; the operator retrieves it from the encrypted local outbox.</span>}</p>
+            <label className="field"><span>Six-digit PIN</span><input inputMode="numeric" pattern="\d{6}" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} autoFocus required /></label>
+            <button className="btn btn-gold">Verify</button>
+          </form>
+        )}
+        <ErrorNote error={err} />
+      </div>
+    </div>
+  );
+}
+
+function SunPill() {
+  const [s, setS] = useState<any>(null);
+  useEffect(() => { const load = () => api('/sunstudio/status').then(setS).catch(() => {}); load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, []);
+  const st = s?.sunstudio?.state ?? 'checking';
+  return <NavLink to="/sun-studio" className="sun-pill" title={s?.sunstudio?.detail}>Sun Studio <Badge tone={statusTone(st)}>{st}</Badge></NavLink>;
+}
+
+/** App-wide dimensional backdrop (own low-power WebGL layer); pulses on navigation; hidden on Mission Control (which has its own scene). */
+function HoloBackdrop() {
+  const { quality, reducedMotion } = useApp(); const loc = useLocation();
+  const ref = useRef<HTMLDivElement>(null); const bd = useRef<{ pulse(): void; dispose(): void } | null>(null);
+  const on = quality === 'high' && webglAvailable() && loc.pathname !== '/';
+  useEffect(() => {
+    if (!on || !ref.current) return; let dead = false;
+    import('./three/Backdrop').then(({ Backdrop }) => { if (!dead && ref.current) bd.current = new Backdrop(ref.current, reducedMotion); });
+    return () => { dead = true; bd.current?.dispose(); bd.current = null; };
+  }, [on, reducedMotion]);
+  useEffect(() => { bd.current?.pulse(); }, [loc.pathname]);
+  return on ? <div ref={ref} className="holo-backdrop" aria-hidden /> : null;
+}
+
+function Shell() {
+  const app = useApp(); const nav = useNavigate();
+  const { me, tenantId, setTenantId, can, quality, setQuality, reducedMotion, setReducedMotion, branding, logout } = app;
+  if (!me) return null;
+  const tenantName = me.tenants.find((t) => t.id === tenantId)?.name;
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand" onClick={() => nav('/')}><Glyph3D kind="emblem" size={44} /><div><b>{branding?.product_name ?? 'Aetherion BOSS'}</b><small>{branding?.tagline ?? 'Business Operating System'}</small></div></div>
+        <nav>{NAV.map((g) => <div key={g.group} className="nav-group"><div className="nav-group-title">{g.group}</div>
+          {g.items.filter((i) => (!i.perm || can(i.perm)) && (!i.tenant || tenantId)).map((i) => <NavLink key={i.to} to={i.to} end={i.to === '/'} className="nav-item">{i.label}</NavLink>)}</div>)}</nav>
+        <div className="sidebar-foot">
+          <label className="field compact"><span>3D</span><select value={quality} onChange={(e) => setQuality(e.target.value as any)}><option value="high">High detail</option><option value="low">Performance</option><option value="off">Off (2D)</option></select></label>
+          <label className="check"><input type="checkbox" checked={reducedMotion} onChange={(e) => setReducedMotion(e.target.checked)} /> Reduced motion</label>
+        </div>
+      </aside>
+      <div className="main">
+        <HoloBackdrop />
+        <div className="topbar">
+          {me.platform ? (
+            <label className="tenant-select">Acting in
+              <select value={tenantId ?? ''} onChange={(e) => { setTenantId(e.target.value || null); nav('/'); }}>
+                <option value="">Platform (all tenants)</option>
+                {me.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}{t.is_demo ? ' (DEMO)' : ''}</option>)}
+              </select></label>
+          ) : <span className="tenant-name">{tenantName}</span>}
+          <div className="spacer" />
+          <SunPill />
+          <span className="user">{me.user.display_name}{me.platform && <Badge tone="gold">Platform owner</Badge>}</span>
+          <button className="btn btn-ghost" onClick={logout}>Sign out</button>
+        </div>
+        <main className="content" key={tenantId ?? 'platform'}>
+          <Suspense fallback={<div className="loading"><Glyph3D kind="emblem" size={96} /></div>}>
+            <Routes>
+              <Route path="/" element={<MissionControl />} />
+              <Route path="/tenants" element={<Tenants />} />
+              <Route path="/crm" element={<CRM />} />
+              <Route path="/marketing" element={<Marketing />} />
+              <Route path="/tasks" element={<Tasks />} />
+              <Route path="/documents" element={<Documents />} />
+              <Route path="/finance" element={<Finance />} />
+              <Route path="/designer" element={<Designer />} />
+              <Route path="/records/:entity" element={<Records />} />
+              <Route path="/sun-studio" element={<SunStudio />} />
+              <Route path="/sentinel" element={<Sentinel />} />
+              <Route path="/approvals" element={<Approvals />} />
+              <Route path="/agreements" element={<Agreements />} />
+              <Route path="/workforce" element={<Workforce />} />
+              <Route path="/bpo" element={<BPO />} />
+              <Route path="/academy" element={<Academy />} />
+              <Route path="/my" element={<EmployeePortal />} />
+              <Route path="/portal-inbox" element={<PortalInbox />} />
+              <Route path="*" element={<Navigate to="/" />} />
+            </Routes>
+          </Suspense>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function Root() {
+  const { me, loading } = useApp();
+  const path = window.location.pathname;
+  if (path.startsWith('/sign/') || path.startsWith('/portal/activate/') || path.startsWith('/verify/'))
+    return <Suspense fallback={null}><Routes><Route path="/sign/:token" element={<Sign />} /><Route path="/portal/activate/:token" element={<ActivatePortal />} /><Route path="/verify/:serial" element={<VerifyCertificate />} /></Routes></Suspense>;
+  if (loading) return <div className="loading"><Glyph3D kind="emblem" size={110} /></div>;
+  if (!me || !me.mfa_verified) return <Login />;
+  const perms = new Set(me.permissions);
+  const external = !perms.has('*') && [...perms].every((p) => ['portal.customer', 'bpo.client', 'academy.learn'].includes(p));
+  if (external) return <Suspense fallback={null}>{perms.has('portal.customer') ? <CustomerPortal /> : perms.has('bpo.client') ? <BpoClientPortal /> : <StudentPortal />}</Suspense>;
+  return <Shell />;
+}
+
+window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof ApiError) e.preventDefault(); });
+createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><AppProvider><Root /></AppProvider></BrowserRouter></StrictMode>);

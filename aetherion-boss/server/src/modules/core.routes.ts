@@ -1,0 +1,171 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { ah, AppError, badRequest, forbidden } from '../lib/errors.js';
+import { externalGuard, authenticate, requirePerm, requireTenant, login, revokeSession, requestPin, verifyPin, SESSION_COOKIE, hashPassword, validatePasswordStrength } from '../auth/service.js';
+import { rateLimit } from '../auth/ratelimit.js';
+import { withPlatform, withTenant, withScope, pingDb } from '../db/pool.js';
+import { audit } from '../sentinel/audit.js';
+import { PERMISSIONS, SYSTEM_ROLES } from '../auth/permissions.js';
+import { config } from '../config.js';
+import { bootstrapTenant } from '../db/bootstrap.js';
+import { bus } from '../events/bus.js';
+
+export const coreRouter = Router();
+const started = Date.now();
+
+// ───── Health ─────
+coreRouter.get('/health', ah(async (_req, res) => {
+  const db = await pingDb();
+  res.status(db.ok ? 200 : 503).json({ status: db.ok ? 'ok' : 'degraded', service: 'aetherion-boss', version: '0.1.0', uptime_s: Math.round((Date.now() - started) / 1000), database: db });
+}));
+
+// ───── Auth ─────
+// Per source-IP + account (targeted brute force) and per source-IP overall (spraying).
+const loginLimiter = rateLimit({ windowMs: 15 * 60_000, max: 8, key: (req) => `${req.ip}|${String(req.body?.email ?? '').toLowerCase()}` });
+const loginIpLimiter = rateLimit({ windowMs: 15 * 60_000, max: config.NODE_ENV === 'test' ? 500 : 100 });
+coreRouter.post('/auth/login', loginIpLimiter, loginLimiter, ah(async (req, res) => {
+  const b = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) }).parse(req.body);
+  const s = await login(b.email, b.password, req.ip ?? '', req.get('user-agent') ?? '');
+  res.cookie(SESSION_COOKIE, s.token, { httpOnly: true, sameSite: 'strict', secure: config.NODE_ENV === 'production', expires: s.expiresAt, path: '/' });
+  res.json({ ok: true, mfa_required: s.mfaRequired, expires_at: s.expiresAt, token: req.get('x-aetherion-client') === 'api' ? s.token : undefined });
+}));
+coreRouter.post('/auth/logout', authenticate({ allowUnverifiedMfa: true }), ah(async (req, res) => {
+  await revokeSession(req.principal!.sessionId, req.principal!);
+  res.clearCookie(SESSION_COOKIE, { path: '/' }).json({ ok: true });
+}));
+const pinLimiter = rateLimit({ windowMs: 10 * 60_000, max: 10 });
+coreRouter.post('/auth/pin/request', pinLimiter, authenticate({ allowUnverifiedMfa: true }), ah(async (req, res) => {
+  const b = z.object({ channel: z.enum(['email', 'sms']) }).strict().parse(req.body);
+  const c = await requestPin(req.principal!, b.channel);
+  res.json({ challenge_id: c.challengeId, channel: c.channel, expires_at: c.expiresAt, delivery: c.delivery,
+    delivery_note: c.delivery === 'held_local' ? 'External delivery is disabled. The encrypted message is held in the local outbox (npm run outbox).' : undefined });
+}));
+coreRouter.post('/auth/pin/verify', pinLimiter, authenticate({ allowUnverifiedMfa: true }), ah(async (req, res) => {
+  const b = z.object({ challenge_id: z.string().uuid(), pin: z.string().max(10) }).parse(req.body);
+  const r = await verifyPin(req.principal!, b.challenge_id, b.pin);
+  res.status(r.ok ? 200 : 400).json(r.ok ? r : { error: { code: 'pin_incorrect', message: 'Incorrect PIN', details: { remaining: r.remaining } } });
+}));
+coreRouter.get('/auth/me', authenticate({ allowUnverifiedMfa: true }), ah(async (req, res) => {
+  const p = req.principal!;
+  const tenants = p.homeTenantId === null
+    ? await withPlatform(async (db) => (await db.query(`SELECT id, slug, name, is_demo FROM tenants WHERE status = 'active' ORDER BY name`)).rows)
+    : await withTenant(p.homeTenantId, async (db) => (await db.query(`SELECT id, slug, name, is_demo FROM tenants`)).rows);
+  res.json({ user: { id: p.userId, email: p.email, display_name: p.displayName }, home_tenant_id: p.homeTenantId, tenant_id: p.tenantId,
+    platform: p.homeTenantId === null, mfa_verified: p.mfaVerified, permissions: [...p.permissions], tenants });
+}));
+coreRouter.get('/auth/sessions', authenticate(), ah(async (req, res) => {
+  const rows = await withPlatform(async (db) => (await db.query(`SELECT id, ip, user_agent, created_at, last_seen_at, expires_at, revoked_at, id = $2 AS current FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`, [req.principal!.userId, req.principal!.sessionId])).rows);
+  res.json(rows);
+}));
+coreRouter.post('/auth/sessions/:id/revoke', authenticate(), ah(async (req, res) => {
+  const own = await withPlatform(async (db) => (await db.query(`SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2`, [req.params.id, req.principal!.userId])).rowCount);
+  if (!own) throw forbidden();
+  await revokeSession(req.params.id, req.principal!);
+  res.json({ ok: true });
+}));
+
+// Everything below requires an authenticated, PIN-verified (when required) session.
+export const authed = Router();
+authed.use(authenticate());
+authed.use(externalGuard);
+
+// ───── Platform administration ─────
+authed.get('/platform/tenants', requirePerm('platform.admin'), ah(async (_req, res) => {
+  res.json(await withPlatform(async (db) => (await db.query(
+    `SELECT t.*, (SELECT count(*)::int FROM businesses b WHERE b.tenant_id = t.id) businesses, (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id) users,
+            (SELECT count(*)::int FROM leads l WHERE l.tenant_id = t.id) leads FROM tenants t ORDER BY t.created_at`)).rows));
+}));
+authed.post('/platform/tenants', requirePerm('platform.admin'), ah(async (req, res) => {
+  const b = z.object({ slug: z.string().regex(/^[a-z0-9-]{2,60}$/), name: z.string().min(2).max(120), is_demo: z.boolean().default(false),
+    admin: z.object({ email: z.string().email(), display_name: z.string().min(1), password: z.string() }) }).parse(req.body);
+  validatePasswordStrength(b.admin.password);
+  const out = await withPlatform(async (db) => {
+    const t = (await db.query(`INSERT INTO tenants (slug, name, is_demo) VALUES ($1,$2,$3) RETURNING *`, [b.slug, b.name, b.is_demo])).rows[0];
+    const admin = await bootstrapTenant(db, t.id, b.admin.email, b.admin.display_name, await hashPassword(b.admin.password));
+    await audit(db, { tenantId: null, actorType: 'user', actorId: req.principal!.userId, action: 'platform.tenant.created', targetType: 'tenant', targetId: t.id });
+    return { tenant: t, admin_user_id: admin };
+  });
+  bus.publish({ tenantId: null, type: 'tenant.created', payload: { name: b.name } });
+  res.status(201).json(out);
+}));
+authed.get('/platform/permissions', (_req, res) => res.json({ permissions: PERMISSIONS, system_roles: SYSTEM_ROLES }));
+
+// ───── Tenant structure ─────
+authed.get('/tenant/structure', requireTenant, ah(async (req, res) => {
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => ({
+    tenant: (await db.query(`SELECT * FROM tenants`)).rows[0],
+    businesses: (await db.query(`SELECT * FROM businesses ORDER BY name`)).rows,
+    departments: (await db.query(`SELECT * FROM departments ORDER BY name`)).rows,
+    teams: (await db.query(`SELECT * FROM teams ORDER BY name`)).rows,
+  })));
+}));
+authed.post('/tenant/businesses', requireTenant, requirePerm('tenant.manage'), ah(async (req, res) => {
+  const b = z.object({ slug: z.string().regex(/^[a-z0-9-]{2,60}$/), name: z.string().min(2), vertical: z.string().min(2), disclosures: z.string().optional() }).parse(req.body);
+  const r = await withTenant(req.principal!.tenantId!, async (db) => {
+    const row = (await db.query(`INSERT INTO businesses (tenant_id, slug, name, vertical, disclosures) VALUES ($1,$2,$3,$4,$5) RETURNING *`, [req.principal!.tenantId, b.slug, b.name, b.vertical, b.disclosures ?? null])).rows[0];
+    await audit(db, { tenantId: req.principal!.tenantId, actorType: 'user', actorId: req.principal!.userId, action: 'tenant.business.created', targetType: 'business', targetId: row.id });
+    return row;
+  });
+  res.status(201).json(r);
+}));
+authed.post('/tenant/departments', requireTenant, requirePerm('tenant.manage'), ah(async (req, res) => {
+  const b = z.object({ business_id: z.string().uuid(), name: z.string().min(1) }).parse(req.body);
+  res.status(201).json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(`INSERT INTO departments (tenant_id, business_id, name) VALUES ($1,$2,$3) RETURNING *`, [req.principal!.tenantId, b.business_id, b.name])).rows[0]));
+}));
+authed.post('/tenant/teams', requireTenant, requirePerm('tenant.manage'), ah(async (req, res) => {
+  const b = z.object({ department_id: z.string().uuid(), name: z.string().min(1) }).parse(req.body);
+  res.status(201).json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(`INSERT INTO teams (tenant_id, department_id, name) VALUES ($1,$2,$3) RETURNING *`, [req.principal!.tenantId, b.department_id, b.name])).rows[0]));
+}));
+
+// ───── Users & roles (Permission Designer backend) ─────
+authed.get('/tenant/users', requireTenant, requirePerm('users.manage'), ah(async (req, res) => {
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
+    `SELECT u.id, u.email, u.display_name, u.status, u.mfa_required, u.created_at, array_remove(array_agg(r.key), NULL) roles
+       FROM users u LEFT JOIN user_roles ur ON ur.user_id = u.id LEFT JOIN roles r ON r.id = ur.role_id GROUP BY u.id ORDER BY u.created_at`)).rows));
+}));
+authed.post('/tenant/users', requireTenant, requirePerm('users.manage'), ah(async (req, res) => {
+  const b = z.object({ email: z.string().email(), display_name: z.string().min(1), password: z.string(), phone: z.string().optional(), role_key: z.string(), mfa_required: z.boolean().default(false) }).parse(req.body);
+  validatePasswordStrength(b.password);
+  const hash = await hashPassword(b.password);
+  const out = await withTenant(req.principal!.tenantId!, async (db) => {
+    const role = (await db.query(`SELECT * FROM roles WHERE key = $1 AND tenant_id = $2`, [b.role_key, req.principal!.tenantId])).rows[0];
+    if (!role) throw badRequest('Unknown role for this tenant');
+    const u = (await db.query(`INSERT INTO users (tenant_id, email, phone, display_name, password_hash, mfa_required) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, email, display_name`,
+      [req.principal!.tenantId, b.email, b.phone ?? null, b.display_name, hash, b.mfa_required])).rows[0];
+    await db.query(`INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ($1,$2,$3)`, [u.id, role.id, req.principal!.tenantId]);
+    await audit(db, { tenantId: req.principal!.tenantId, actorType: 'user', actorId: req.principal!.userId, action: 'users.created', targetType: 'user', targetId: u.id, detail: { role: b.role_key } });
+    return u;
+  });
+  res.status(201).json(out);
+}));
+authed.get('/tenant/roles', requireTenant, requirePerm('users.manage'), ah(async (req, res) => {
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(`SELECT * FROM roles WHERE tenant_id = $1 ORDER BY is_system DESC, name`, [req.principal!.tenantId])).rows));
+}));
+authed.post('/tenant/roles', requireTenant, requirePerm('users.manage'), ah(async (req, res) => {
+  const b = z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/), name: z.string().min(1), permissions: z.array(z.string()) }).parse(req.body);
+  const bad = b.permissions.filter((x) => !(x in PERMISSIONS) || x === 'platform.admin');
+  if (bad.length) throw new AppError(400, 'invalid_permissions', 'Unknown or platform-only permissions cannot be granted by a tenant', bad);
+  // A tenant administrator cannot grant permissions they do not hold themselves.
+  const p = req.principal!;
+  if (!p.permissions.has('*')) { const esc = b.permissions.filter((x) => !p.permissions.has(x)); if (esc.length) throw new AppError(403, 'privilege_escalation', 'Cannot grant permissions you do not hold', esc); }
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    const r = (await db.query(`INSERT INTO roles (tenant_id, key, name, permissions) VALUES ($1,$2,$3,$4) RETURNING *`, [p.tenantId, b.key, b.name, b.permissions])).rows[0];
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'access.role.created', targetType: 'role', targetId: r.id, detail: { permissions: b.permissions } });
+    return r;
+  }));
+}));
+
+// ───── Live events (SSE) ─────
+authed.get('/events/stream', (req, res) => {
+  const p = req.principal!;
+  res.set({ 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+  res.flushHeaders();
+  const send = (e: any) => { if ((p.platform && !p.tenantId) || e.tenantId === p.tenantId) res.write(`data: ${JSON.stringify(e)}\n\n`); };
+  bus.on('event', send);
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => { bus.off('event', send); clearInterval(ping); });
+});
+authed.get('/events/recent', ah(async (req, res) => { const p = req.principal!; res.json(bus.recentFor(p.tenantId, p.platform)); }));
+
+// Re-export for scope-aware helpers used elsewhere
+export { withScope };

@@ -1,0 +1,47 @@
+import { config as loadEnv } from 'dotenv';
+import { z } from 'zod';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+loadEnv({ path: path.join(ROOT, '.env'), quiet: true });
+
+const isTest = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4100),
+  DATABASE_OWNER_URL: z.string().url(),
+  DATABASE_APP_URL: z.string().url(),
+  AETHERION_KEY_DIR: z.string().min(1),
+  STORAGE_DIR: z.string().default(path.join(ROOT, 'var/storage')),
+  EXTERNAL_DELIVERY_ENABLED: z.string().default('false').transform((v) => v === 'true'),
+  BACKUP_DIR: z.string().default(path.join(ROOT, 'var/backups')),
+  BACKUP_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
+  BACKUP_RETENTION: z.coerce.number().int().min(1).default(14),
+  BACKUP_VERIFY: z.string().default('true').transform((v) => v === 'true'),
+  PG_BIN: z.string().default(''),
+  SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
+});
+
+const raw = {
+  ...process.env,
+  ...(isTest
+    ? {
+        NODE_ENV: 'test',
+        DATABASE_OWNER_URL: process.env.TEST_DATABASE_OWNER_URL,
+        DATABASE_APP_URL: process.env.TEST_DATABASE_APP_URL,
+        AETHERION_KEY_DIR: process.env.TEST_KEY_DIR ?? path.join(ROOT, 'var/test-keys'),
+        STORAGE_DIR: path.join(ROOT, 'var/test-storage'),
+        BACKUP_DIR: path.join(ROOT, 'var/test-backups'),
+        BACKUP_INTERVAL_HOURS: '0',
+      }
+    : {}),
+};
+
+const parsed = schema.safeParse(raw);
+if (!parsed.success) {
+  console.error('Invalid Aetherion configuration:', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+  process.exit(1);
+}
+export const config = parsed.data;

@@ -1,0 +1,116 @@
+import { z } from 'zod';
+
+const key = z.string().regex(/^[a-z][a-z0-9_]{1,60}$/, 'lowercase key: letters, digits, underscore');
+
+export const FIELD_TYPES = ['text', 'long_text', 'number', 'currency', 'percentage', 'date', 'time', 'datetime', 'boolean',
+  'dropdown', 'multi_select', 'email', 'phone', 'address', 'url', 'file', 'image', 'signature', 'user', 'reference', 'formula'] as const;
+
+export const fieldSchema = z.object({
+  key, label: z.string().min(1).max(80), type: z.enum(FIELD_TYPES),
+  required: z.boolean().default(false), unique: z.boolean().default(false), searchable: z.boolean().default(false),
+  internal_only: z.boolean().default(false),
+  options: z.array(z.string().min(1)).optional(),
+  default: z.unknown().optional(),
+  min: z.number().optional(), max: z.number().optional(), max_length: z.number().int().positive().optional(),
+  formula: z.string().max(300).optional(),
+  ref_entity: key.optional(),
+}).superRefine((f, ctx) => {
+  if ((f.type === 'dropdown' || f.type === 'multi_select') && !f.options?.length) ctx.addIssue({ code: 'custom', message: `${f.key}: options required` });
+  if (f.type === 'formula' && !f.formula) ctx.addIssue({ code: 'custom', message: `${f.key}: formula required` });
+  if (f.type === 'reference' && !f.ref_entity) ctx.addIssue({ code: 'custom', message: `${f.key}: ref_entity required` });
+});
+
+export const entityDoc = z.object({
+  label: z.string().min(1), plural: z.string().min(1),
+  title_field: key,
+  fields: z.array(fieldSchema).min(1).max(150),
+  statuses: z.array(z.string().min(1)).default([]),
+}).superRefine((e, ctx) => {
+  const keys = e.fields.map((f) => f.key);
+  if (new Set(keys).size !== keys.length) ctx.addIssue({ code: 'custom', message: 'duplicate field keys' });
+  if (!keys.includes(e.title_field)) ctx.addIssue({ code: 'custom', message: 'title_field must be one of the fields' });
+});
+
+const condition = z.object({ field: z.string(), op: z.enum(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'not_empty']), value: z.unknown().optional() });
+
+export const formDoc = z.object({
+  entity: key, title: z.string().min(1), customer_facing: z.boolean().default(false), save_and_resume: z.boolean().default(false),
+  steps: z.array(z.object({
+    title: z.string().min(1),
+    fields: z.array(z.object({ key, visible_if: condition.optional(), help: z.string().optional() })).min(1),
+  })).min(1),
+});
+
+export const workflowStep = z.discriminatedUnion('type', [
+  z.object({ id: key, type: z.literal('condition'), condition, on_false: z.enum(['stop', 'continue']).default('stop') }),
+  z.object({ id: key, type: z.literal('set_field'), field: key, value: z.unknown() }),
+  z.object({ id: key, type: z.literal('set_status'), status: z.string().min(1) }),
+  z.object({ id: key, type: z.literal('create_task'), title: z.string().min(1), due_in_hours: z.number().positive().optional() }),
+  z.object({ id: key, type: z.literal('notify'), message: z.string().min(1) }),
+  z.object({ id: key, type: z.literal('require_approval'), summary: z.string().min(1) }),
+]);
+export const workflowDoc = z.object({
+  name: z.string().min(1),
+  enabled: z.boolean().default(true),
+  trigger: z.object({ event: z.enum(['record.created', 'record.updated', 'lead.created', 'manual']), entity: key.optional() }),
+  max_retries: z.number().int().min(0).max(5).default(1),
+  steps: z.array(workflowStep).min(1).max(50),
+});
+
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+export const brandingDoc = z.object({
+  product_name: z.string().min(1).max(60), tagline: z.string().max(120).optional(),
+  colors: z.object({ gold: hex, blue: hex, cyan: hex, navy: hex, background: hex }).partial(),
+  font_display: z.enum(['Cinzel', 'Orbitron', 'Inter', 'system']).optional(),
+  animation_intensity: z.number().min(0).max(1).optional(),
+});
+
+export const navigationDoc = z.object({
+  items: z.array(z.object({ label: z.string().min(1), path: z.string().regex(/^\/[a-z0-9\-/:]*$/), group: z.string().optional() })).max(60),
+});
+
+export const sceneDoc = z.object({
+  globe: z.object({ color: hex, metalness: z.number().min(0).max(1), roughness: z.number().min(0).max(1) }).partial().optional(),
+  rings: z.array(z.object({ radius: z.number().min(1.1).max(4), tilt_deg: z.number().min(-90).max(90), speed: z.number().min(-2).max(2), color: hex })).max(8).optional(),
+  rotation_speed: z.number().min(0).max(2).optional(),
+  show_labels: z.boolean().optional(),
+  node_scale: z.number().min(0.3).max(3).optional(),
+});
+
+export const workspaceDoc = z.object({
+  name: z.string().min(1), description: z.string().optional(), icon: z.string().optional(),
+  order: z.number().int().default(0),
+  modules: z.array(key).default([]), dashboards: z.array(key).default([]),
+  default_path: z.string().regex(/^\/[a-z0-9\-/:]*$/).default('/'),
+  business_id: z.string().uuid().optional(), roles: z.array(key).default([]),
+});
+
+export const moduleDoc = z.object({
+  name: z.string().min(1), description: z.string().optional(), icon: z.string().optional(),
+  entities: z.array(key).default([]), forms: z.array(key).default([]), workflows: z.array(key).default([]), reports: z.array(key).default([]),
+  active: z.boolean().default(true),
+});
+
+export const dashboardDoc = z.object({
+  name: z.string().min(1),
+  widgets: z.array(z.object({
+    id: key, type: z.enum(['metric', 'table', 'chart', 'kanban', 'activity', 'list', 'status', 'network3d']),
+    title: z.string().min(1), source: z.enum(['leads', 'tasks', 'records', 'payments', 'ai_tasks', 'audit', 'workflow_runs']),
+    entity: key.optional(), group_by: z.string().optional(),
+    x: z.number().int().min(0).max(11), y: z.number().int().min(0), w: z.number().int().min(1).max(12), h: z.number().int().min(1).max(8),
+  })).max(40),
+});
+
+export const reportDoc = z.object({
+  name: z.string().min(1), source: z.enum(['leads', 'tasks', 'records', 'payments', 'journal_lines']),
+  entity: key.optional(), group_by: z.string().min(1), metric: z.enum(['count', 'sum']), sum_field: z.string().optional(),
+});
+
+export const DOC_SCHEMAS = {
+  entity: entityDoc, form: formDoc, workflow: workflowDoc, branding: brandingDoc, navigation: navigationDoc,
+  scene: sceneDoc, workspace: workspaceDoc, module: moduleDoc, dashboard: dashboardDoc, report: reportDoc,
+} as const;
+export type ConfigKind = keyof typeof DOC_SCHEMAS;
+export const CONFIG_KINDS = Object.keys(DOC_SCHEMAS) as ConfigKind[];
+export const SCOPE_ORDER = ['platform', 'tenant', 'business', 'department', 'team', 'role', 'user'] as const;
+export type ScopeLevel = (typeof SCOPE_ORDER)[number];

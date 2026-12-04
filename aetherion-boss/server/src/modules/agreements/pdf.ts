@@ -1,0 +1,73 @@
+/** Stamps merge values, signatures and dates onto the approved source PDF, and appends a Certificate of Completion. */
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+
+export interface Placement { page: number; x: number; y: number }
+export interface TemplateDef {
+  pages: number;
+  signature_points: { id: string; role: 'client' | 'company'; required: boolean; title: string; note?: string | null; signature_at: Placement; date_at: Placement | null }[];
+  not_signed: { id: string; page: number; title: string; reason: string }[];
+  merge_fields: { key: string; label: string; type: string; sensitive: boolean; required: boolean; placements: Placement[] }[];
+  draft_schedule: { n: number; date_at: Placement; amount_at: Placement }[];
+  excluded_fields: { label: string; page: number; reason: string }[];
+}
+export interface StampSig { name: string; image?: string | null; date: string }
+
+export const maskValue = (type: string, v: string) => {
+  if (!v) return v;
+  if (type === 'ssn') return `***-**-${v.replace(/\D/g, '').slice(-4)}`;
+  if (type === 'date') return '**/**/' + v.slice(0, 4);
+  return v.length <= 4 ? '****' : `${'*'.repeat(Math.max(4, v.length - 4))}${v.slice(-4)}`;
+};
+
+/** Standard PDF fonts use WinAnsi; replace characters it cannot encode instead of failing. */
+export const winAnsi = (t: string) => t.replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2026\u2022]/g, '?');
+
+function fit(font: PDFFont, text: string, size: number, max: number) {
+  let t = winAnsi(text);
+  while (t.length > 1 && font.widthOfTextAtSize(t, size) > max) t = t.slice(0, -1);
+  return t === text ? t : t.slice(0, -1) + '…';
+}
+
+export async function stampAgreement(source: Uint8Array, def: TemplateDef, values: Record<string, string>, opts: {
+  maskSensitive: boolean; draft?: { date: string; amount: string }[]; signatures?: Record<string, StampSig>; certificate?: string[];
+}) {
+  const pdf = await PDFDocument.load(source);
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const sigFont = await pdf.embedFont(StandardFonts.HelveticaOblique);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const pages = pdf.getPages();
+  const ink = rgb(0.05, 0.12, 0.45);
+  const put = (p: Placement, text: string, size = 9.5, f: PDFFont = font, maxW = 200) => {
+    const page = pages[p.page - 1]; if (!page || !text) return;
+    page.drawText(fit(f, text, size, maxW), { x: p.x, y: p.y, size, font: f, color: ink });
+  };
+  for (const fld of def.merge_fields) {
+    const raw = values[fld.key]; if (raw === undefined || raw === null || raw === '') continue;
+    const v = fld.sensitive && opts.maskSensitive ? maskValue(fld.type, String(raw)) : String(raw);
+    for (const pl of fld.placements) put(pl, v, 9.5, font, pl.x > 300 ? 560 - pl.x : 190);
+  }
+  (opts.draft ?? []).forEach((row, i) => { const slot = def.draft_schedule[i]; if (!slot) return; put(slot.date_at, row.date, 9, font, 80); put(slot.amount_at, row.amount ? `$${row.amount}` : '', 9, font, 80); });
+  for (const pt of def.signature_points) {
+    const s = opts.signatures?.[pt.id]; if (!s) continue;
+    const page = pages[pt.signature_at.page - 1];
+    if (s.image?.startsWith('data:image/png;base64,')) {
+      const png = await pdf.embedPng(Buffer.from(s.image.split(',')[1], 'base64'));
+      const h = 18, w = Math.min(150, (png.width / png.height) * h);
+      page.drawImage(png, { x: pt.signature_at.x, y: pt.signature_at.y - 3, width: w, height: h });
+      put({ ...pt.signature_at, x: pt.signature_at.x + w + 4 }, `/s/ ${s.name}`, 7, sigFont, 110);
+    } else put(pt.signature_at, `/s/ ${s.name}`, 11, sigFont, 220);
+    if (pt.date_at) put(pt.date_at, s.date, 9.5, font, 90);
+  }
+  if (opts.certificate?.length) {
+    let page: PDFPage = pdf.addPage([612, 792]); let y = 740;
+    page.drawText('Certificate of Completion — Aetherion Agreement Center', { x: 50, y, size: 14, font: bold, color: rgb(0.45, 0.33, 0.06) }); y -= 24;
+    for (const line of opts.certificate) {
+      if (y < 50) { page = pdf.addPage([612, 792]); y = 740; }
+      const words = winAnsi(line).split(' '); let cur = '';
+      for (const w of words) { const next = cur ? `${cur} ${w}` : w; if (font.widthOfTextAtSize(next, 8.5) > 510) { page.drawText(cur, { x: 50, y, size: 8.5, font }); y -= 12; cur = w; } else cur = next; }
+      if (cur) { page.drawText(cur, { x: 50, y, size: 8.5, font: line.endsWith(':') ? bold : font }); y -= 12; }
+    }
+  }
+  pdf.setProducer('Aetherion BOSS Agreement Center'); pdf.setCreator('Aetherion BOSS');
+  return Buffer.from(await pdf.save({ useObjectStreams: false }));
+}
