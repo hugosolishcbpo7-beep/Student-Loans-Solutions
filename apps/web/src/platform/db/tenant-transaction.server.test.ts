@@ -8,10 +8,10 @@ const harness = (failRollback = false) => {
   const calls: Array<{ statement: string; parameters?: readonly unknown[] }> = [];
   let released = false;
   const client: SqlTransactionClient = {
-    query: async (statement, parameters) => {
+    query: async <Row = Record<string, unknown>>(statement: string, parameters?: readonly unknown[]) => {
       calls.push({ statement, parameters });
       if (statement === 'ROLLBACK' && failRollback) throw new Error('synthetic rollback failure');
-      return { rows: [], rowCount: 0 };
+      return { rows: [] as Row[], rowCount: 0 };
     },
     release: () => { released = true; },
   };
