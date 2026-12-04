@@ -22,7 +22,7 @@ describe('Encrypted backups & verified restore', () => {
     expect(dump.subarray(0, 5).toString()).not.toBe('PGDMP');                 // custom-format dumps start with PGDMP when plaintext
     expect(dump.includes(Buffer.from('backup.subject@example.test'))).toBe(false);
     const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-    expect(m.db.cipher).toBe('AES-256-GCM'); expect(m.table_counts.leads).toBeGreaterThan(0); expect(m.storage.length).toBeGreaterThan(0);
+    expect(m.db.cipher).toBe('AES-256-GCM'); expect(m.pg_tools.tool_major).toBe(m.pg_tools.server_major);   // dump tools match the server major (newer pg_dump output breaks restore) expect(m.table_counts.leads).toBeGreaterThan(0); expect(m.storage.length).toBeGreaterThan(0);
     const all = fs.readdirSync(dir, { recursive: true }).map(String);
     expect(all.some((f) => f.endsWith('.key'))).toBe(false);
     for (const f of m.storage) expect(fs.readFileSync(path.join(dir, 'storage', f.path), 'utf8')).not.toContain('sensitive backup document');

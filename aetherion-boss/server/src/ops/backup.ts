@@ -24,7 +24,34 @@ import { withPlatform } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { logger } from '../lib/logger.js';
 
-const bin = (name: string) => (config.PG_BIN ? path.join(config.PG_BIN, name) : name);
+/**
+ * pg_dump/pg_restore must match the SERVER's major version: a newer pg_dump writes settings (e.g. transaction_timeout in 17+)
+ * that an older server rejects on restore, which broke CI on runners whose default client tools are newer.
+ * Resolution order: PG_BIN → version-matched install directories → PATH (only if its major matches) → clear error.
+ */
+let pgBinDir: Promise<string | null> | null = null;
+const exeName = (n: string) => (process.platform === 'win32' ? `${n}.exe` : n);
+function toolMajor(file: string): Promise<number | null> {
+  return new Promise((resolve) => { const p = spawn(file, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] }); let o = '';
+    p.stdout.on('data', (d) => (o += d)); p.on('error', () => resolve(null)); p.on('close', () => { const m = o.match(/(\d+)(?:\.\d+)?/); resolve(m ? Number(m[1]) : null); }); });
+}
+export async function resolvePgTools(): Promise<{ dir: string | null; server_major: number; tool_major: number | null }> {
+  const c = await ownerClient(); let server: number;
+  try { server = Math.floor(Number((await c.query('SHOW server_version_num')).rows[0].server_version_num) / 10000); } finally { await c.end(); }
+  pgBinDir ??= (async () => {
+    if (config.PG_BIN) return config.PG_BIN;
+    const candidates = [`/usr/lib/postgresql/${server}/bin`, `/usr/pgsql-${server}/bin`, `/opt/homebrew/opt/postgresql@${server}/bin`, `/usr/local/opt/postgresql@${server}/bin`,
+      `C:\\Program Files\\PostgreSQL\\${server}\\bin`];
+    for (const d of candidates) if (fs.existsSync(path.join(d, exeName('pg_dump'))) && fs.existsSync(path.join(d, exeName('pg_restore')))) return d;
+    const onPath = await toolMajor('pg_dump');
+    if (onPath === server) return null;
+    throw new Error(onPath === null ? `pg_dump not found. Install the PostgreSQL ${server} client tools or set PG_BIN.`
+      : `pg_dump on PATH is version ${onPath} but the database server is ${server}. Install the PostgreSQL ${server} client tools or set PG_BIN to their bin directory.`);
+  })();
+  const dir = await pgBinDir.catch((e) => { pgBinDir = null; throw e; });
+  return { dir, server_major: server, tool_major: await toolMajor(dir ? path.join(dir, exeName('pg_dump')) : 'pg_dump') };
+}
+const bin = async (name: string) => { const { dir } = await resolvePgTools(); return dir ? path.join(dir, exeName(name)) : name; };
 const ownerUrl = () => new URL(config.DATABASE_OWNER_URL);
 const dbName = () => ownerUrl().pathname.slice(1);
 function pgEnv(): NodeJS.ProcessEnv {
@@ -47,9 +74,10 @@ async function tableCounts(c: pg.Client) {
   for (const t of tables) out[t] = Number((await c.query(`SELECT count(*) n FROM "${t}"`)).rows[0].n);
   return out;
 }
-function run(cmd: string, args: string[], opts: { stdout?: NodeJS.WritableStream } = {}) {
+async function run(cmd: string, args: string[], opts: { stdout?: NodeJS.WritableStream } = {}) {
+  const exe = await bin(cmd);
   return new Promise<void>((resolve, reject) => {
-    const p = spawn(bin(cmd), args, { env: pgEnv(), stdio: ['ignore', opts.stdout ? 'pipe' : 'ignore', 'pipe'] });
+    const p = spawn(exe, args, { env: pgEnv(), stdio: ['ignore', opts.stdout ? 'pipe' : 'ignore', 'pipe'] });
     let err = '';
     p.stderr?.on('data', (d) => (err += d));
     if (opts.stdout) p.stdout!.pipe(opts.stdout);
@@ -103,7 +131,7 @@ export async function createBackup(trigger: 'scheduled' | 'manual' | 'test', act
     const manifest = {
       format: 'aetherion-backup/1', id, created_at: new Date().toISOString(), trigger, database: dbName(),
       db: { file: 'db.dump.enc', sha256: await fileSha(dumpFile), bytes: fs.statSync(dumpFile).size, cipher: 'AES-256-GCM', iv: iv.toString('base64'), tag, key_purpose: 'backup', key_version: version },
-      storage, migrations, table_counts: counts, audit_head: auditHead, audit_chain: chain,
+      storage, migrations, table_counts: counts, audit_head: auditHead, audit_chain: chain, pg_tools: await resolvePgTools(),
       note: 'Encryption keys are not included. Restore requires the key directory backed up separately.',
     };
     const mtext = JSON.stringify(manifest, null, 2);
