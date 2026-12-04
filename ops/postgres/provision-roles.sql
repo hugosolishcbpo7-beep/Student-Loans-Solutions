@@ -17,7 +17,7 @@
 \if :{?migrator_password}
 \else
   \echo 'AETHERION_MIGRATOR_DB_PASSWORD is required.'
-  \quit
+  \quit 1
 \endif
 
 SELECT length(:'runtime_password') >= 32
