@@ -10,7 +10,8 @@
     "lint": "oxlint -c .oxlintrc.json --threads=1 --format default",
     "typecheck": "react-router typegen && tsc --noEmit --singleThreaded",
     "db:migrate": "node --experimental-strip-types --disable-warning=ExperimentalWarning src/platform/db/migrate.ts",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/run-tests.mjs"
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/run-tests.mjs",
+    "db:verify": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/verify-db-role.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
