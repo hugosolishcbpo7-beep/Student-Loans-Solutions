@@ -358,16 +358,21 @@ BEGIN
   END LOOP;
 END $$;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON
-  platform.workspaces, platform.workspace_modules, platform.custom_entities,
-  platform.custom_fields, platform.record_layouts, platform.pipelines,
-  platform.pipeline_stages, platform.pipeline_transitions,
-  platform.workflow_definitions, platform.workflow_versions, platform.workflow_runs,
-  platform.dashboards, platform.dashboard_widgets, platform.saved_views,
-  platform.report_definitions, platform.content_templates,
-  platform.configuration_drafts, platform.configuration_versions,
-  platform.configuration_audit TO aetherion_runtime;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform TO aetherion_runtime;
+DO $
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aetherion_runtime') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON
+      platform.workspaces, platform.workspace_modules, platform.custom_entities,
+      platform.custom_fields, platform.record_layouts, platform.pipelines,
+      platform.pipeline_stages, platform.pipeline_transitions,
+      platform.workflow_definitions, platform.workflow_versions, platform.workflow_runs,
+      platform.dashboards, platform.dashboard_widgets, platform.saved_views,
+      platform.report_definitions, platform.content_templates,
+      platform.configuration_drafts, platform.configuration_versions,
+      platform.configuration_audit TO aetherion_runtime;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform TO aetherion_runtime;
+  END IF;
+END $;
 
 COMMENT ON TABLE platform.configuration_versions IS
   'Immutable published snapshots. Updates and deletes are denied to application roles by policy and repository contract.';
