@@ -12,7 +12,7 @@
 \if :{?runtime_password}
 \else
   \echo 'AETHERION_RUNTIME_DB_PASSWORD is required.'
-  \quit
+  \quit 1
 \endif
 \if :{?migrator_password}
 \else
@@ -67,7 +67,7 @@ ALTER SCHEMA audit OWNER TO aetherion_migrator;
 
 SELECT current_database() AS database_name \gset
 GRANT CONNECT ON DATABASE :"database_name" TO aetherion_migrator, aetherion_runtime;
-GRANT TEMP ON DATABASE :"database_name" TO aetherion_migrator;
+GRANT TEMP, CREATE ON DATABASE :"database_name" TO aetherion_migrator;
 GRANT USAGE ON SCHEMA platform, identity, crm, agreements, audit TO aetherion_runtime;
 
 -- Future objects created by the migration owner receive explicit runtime
