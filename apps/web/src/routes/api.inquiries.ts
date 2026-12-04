@@ -23,7 +23,7 @@ export const action = withApi(async ({ request }) => {
   if (!allowedLoanTypes.includes(loanType) || (balance && !allowedBalances.includes(balance)) ||
       (employment && !allowedEmployment.includes(employment))) return apiError(422, 'Please check the selected options.');
   try {
-    const record = await pocketbasePublic(request).createRecord('leads', {
+    const record = await pocketbasePublic(request).createRecord<{ id: string }>('leads', {
       name, email, phone, loan_type: loanType, balance, employment, message,
       consent: true, status: 'New', notes: '', follow_up: '',
     });
