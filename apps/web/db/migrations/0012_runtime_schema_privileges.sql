@@ -29,9 +29,3 @@ ALTER DEFAULT PRIVILEGES FOR ROLE aetherion_owner IN SCHEMA audit
 ALTER DEFAULT PRIVILEGES FOR ROLE aetherion_owner IN SCHEMA crm, agreements, audit
   GRANT USAGE, SELECT ON SEQUENCES TO aetherion_runtime;
 
-COMMENT ON ROLE aetherion_owner IS
-  'NOLOGIN owner of Aetherion first-party schemas; DDL is assumed only by aetherion_migrator.';
-COMMENT ON ROLE aetherion_migrator IS
-  'Dedicated deployment login; assumes aetherion_owner only while applying checksummed migrations.';
-COMMENT ON ROLE aetherion_runtime IS
-  'Restricted application login; never owns schemas, bypasses RLS, or reads authentication secrets.';
