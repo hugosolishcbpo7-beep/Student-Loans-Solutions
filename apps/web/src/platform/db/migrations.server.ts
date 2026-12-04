@@ -9,13 +9,11 @@ const defaultMigrations: readonly PlatformMigration[] = [
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
 export const applyPlatformMigrations = async (
-  pool: SqlConnectionPool,
-  migrations: readonly PlatformMigration[] = defaultMigrations,
+  pool: SqlConnectionPool, migrations: readonly PlatformMigration[] = defaultMigrations,
 ): Promise<{ applied: string[]; alreadyApplied: string[] }> => {
   const applied: string[] = [];
   const alreadyApplied: string[] = [];
   const seen = new Set<string>();
-
   for (const migration of migrations) {
     if (!/^[0-9]{4}_[a-z0-9_]+$/.test(migration.version) || seen.has(migration.version)) {
       throw new TypeError('Migration versions must be unique and use the expected numeric naming format.');
@@ -24,20 +22,18 @@ export const applyPlatformMigrations = async (
     const sql = await readFile(migration.fileUrl, 'utf8');
     if (!sql.trim()) throw new Error('Migration ' + migration.version + ' is empty.');
     const checksum = digest(sql);
-
-    const result = await withTransaction(pool, async (client) => {
+    const outcome = await withTransaction(pool, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(410234520001::bigint)');
       await client.query('CREATE SCHEMA IF NOT EXISTS platform');
       await client.query('CREATE TABLE IF NOT EXISTS platform.schema_migrations (' +
         'version varchar(120) PRIMARY KEY, checksum_sha256 char(64) NOT NULL, ' +
         'applied_at timestamptz NOT NULL DEFAULT now(), execution_ms integer)');
       const existing = await client.query<{ checksum_sha256: string }>(
-        'SELECT checksum_sha256 FROM platform.schema_migrations WHERE version = $1',
-        [migration.version],
+        'SELECT checksum_sha256 FROM platform.schema_migrations WHERE version = $1', [migration.version],
       );
       if (existing.rows.length) {
         if (existing.rows[0].checksum_sha256 !== checksum) {
-          throw new Error('Applied migration ' + migration.version + ' has changed. Add a new migration instead of editing history.');
+          throw new Error('Applied migration ' + migration.version + ' has changed. Add a new migration instead.');
         }
         return 'already' as const;
       }
@@ -49,7 +45,7 @@ export const applyPlatformMigrations = async (
       );
       return 'applied' as const;
     });
-    if (result === 'applied') applied.push(migration.version);
+    if (outcome === 'applied') applied.push(migration.version);
     else alreadyApplied.push(migration.version);
   }
   return { applied, alreadyApplied };

@@ -10,7 +10,7 @@
 | Canonical status | Authoritative master architecture and requirements baseline |
 | Scope | Portfolio operations, external customers, business modules, platform services and integrations |
 | Current engineering priority | Milestone 02 — Secure Authentication, Server-Managed Sessions and CRM Data Access Migration |
-| PocketBase server version declared by repository | 0.42.3 in `apps/pocketbase/.pocketbase-version`; runtime binary verification remains required |
+| Legacy source system | PocketBase 0.42.3 is retained only for controlled export and migration; it is not authoritative |
 
 This document is the single canonical master blueprint for Aetherion BOSS. It defines product-wide intent, boundaries, mandatory capabilities, security constraints, and the implementation roadmap. Detailed subsystem specifications remain in their supporting documents and are linked here rather than copied.
 
@@ -95,7 +95,7 @@ Client users must see only their own organization's permitted information and ca
 ### 4.1 Architectural principles
 
 - **One coherent platform, bounded domains:** modules integrate through stable internal services and explicit contracts rather than duplicating business rules.
-- **Authoritative backend:** PocketBase remains the authoritative application and CRM backend.
+- **Authoritative backend:** Aetherion first-party domain services backed by self-hosted PostgreSQL are authoritative. PocketBase is a legacy source system only.
 - **Server-side trust:** authentication, authorization, tenant scoping, financial actions, provider credentials, webhook validation, and privileged configuration are enforced server-side.
 - **Configuration over forks:** business-specific variation should be expressed through validated configuration, permissions, workflows, and versioned schemas where appropriate.
 - **Additive evolution:** migrations are additive and reversible; existing data and legacy collections are preserved unless a separately approved migration explicitly defines safe transformation.
@@ -109,7 +109,7 @@ Client users must see only their own organization's permitted information and ca
 2. **Identity and policy layer** — server-managed sessions, MFA, membership, roles, module permissions, record-level authorization, and audit.
 3. **Domain services layer** — CRM, agreements, workforce, BPO, communications, payments, licensing, automation, and reporting services.
 4. **Integration layer** — provider adapters, email/SMS/voice integrations, storage, approved exports, and external APIs.
-5. **Persistence layer** — PocketBase collections and files, additive migrations, indexes, backups, and recovery.
+5. **Persistence layer** — Aetherion-owned PostgreSQL schemas and checksummed migrations, a protected local object store, indexes, backups, and recovery.
 6. **Operations layer** — monitoring, structured logs, job execution, health checks, deployment configuration, and incident response.
 
 The diagram is conceptual; it does not claim that every layer or service is already implemented.
@@ -118,7 +118,7 @@ The diagram is conceptual; it does not claim that every layer or service is alre
 
 | Domain | Primary responsibility | Mandatory boundary |
 |---|---|---|
-| Identity | Users, sessions, MFA, membership | Server-managed; no browser-held PocketBase auth token |
+| Identity | Users, sessions, MFA, membership | Server-managed opaque sessions; no browser-held bearer tokens |
 | Organization | Legal entities, brands, units, tenants, campaigns | Explicit relationships and tenant scoping |
 | CRM | Accounts, contacts, leads, activities | Tenant- and record-level authorization |
 | Agreements | Templates, packets, signatures, audit | Immutable signing evidence and secure token handling |
@@ -179,7 +179,7 @@ A payment must be associated with the appropriate legal entity, tenant/company, 
 
 <badge>Mandatory core subsystem — planned</badge>
 
-Payment processing is a first-class platform capability. The Payment Core is provider-independent and must support both platform-owned merchant accounts and independently connected tenant merchant accounts. The initial planned providers are **Stripe** and **Mercado Pago**. Additional providers may be approved after due diligence.
+Payment processing is a first-class platform capability. Aetherion owns a provider-independent Payment Core, internal transaction model, invoice/ledger services, reconciliation, permissions, and audit. The local platform must operate without a mandatory payment processor. Card networks, banks, acquiring, settlement, and regulated transfer rails remain external financial infrastructure; optional adapters may be added only after explicit approval and eligibility review.
 
 ### 6.1 Business models
 
@@ -196,7 +196,7 @@ The logical subsystem comprises:
 - **Provider Registry:** approved adapters, capabilities, versions, health, and availability.
 - **Provider Configuration:** validated platform- or tenant-scoped settings.
 - **Merchant Account Management:** ownership, authorization, connection status, and credential references.
-- **Provider Adapters:** separate Stripe, Mercado Pago, and future provider implementations.
+- **External Rail Adapters:** optional, separately approved connectors to regulated card, bank, and payment networks; no adapter is a prerequisite for the local Payment Core.
 - **Payment Orchestration:** selects an explicitly authorized provider/account and coordinates payment requests.
 - **Checkout and Payment Requests:** provider-hosted or provider-approved tokenized flows.
 - **Webhook Processing:** signature verification, durable event intake, idempotency, ordering tolerance, and reconciliation.
@@ -205,7 +205,7 @@ The logical subsystem comprises:
 - **Reconciliation and Reporting:** provider-to-platform matching, settlement and fee tracking, and exception review.
 - **Recurring Billing and Licensing:** subscription lifecycle and verified entitlement updates.
 
-CRM, Client Portal, Agreement Center, invoicing, MCA, and other modules must use the internal Payment Core contract. They must not call Stripe or Mercado Pago directly or embed provider-specific assumptions into business logic.
+CRM, Client Portal, Agreement Center, invoicing, MCA, and other modules must use the internal Payment Core contract. They must not call external processors directly or embed provider-specific assumptions into business logic.
 
 Provider selection must be explicit and visible in the authorized checkout flow. Never silently switch a payment to another provider. A fallback requires a clearly disclosed, authorized new payment flow and must not duplicate or charge an existing payment unintentionally.
 
@@ -281,7 +281,7 @@ Payment Core integrates with CRM, Client Portal, Agreement Center, licensing/sub
 
 ### 6.10 Provider approval gates
 
-Stripe and Mercado Pago are the initial planned adapters, not claims of implementation. Before enabling either provider, verify official current documentation for supported countries, merchant eligibility, currencies, payment methods, connected-account/marketplace features, recurring billing, refunds, disputes, settlement, fees, webhook security, and compliance obligations. Future candidates such as PayPal, regional gateways, and bank integrations require the same review and explicit approval. An API existing is not sufficient reason to adopt a provider.
+No external payment processor is pre-approved or required by the first-party architecture. Any future adapter requires owner approval and verification of country availability, merchant eligibility, currencies, payment methods, refunds, disputes, settlement, fees, webhook security, and compliance obligations. An available API is not sufficient reason to adopt a provider.
 
 ## 7. Core module catalog
 
@@ -341,7 +341,7 @@ Plans, entitlements, limits, trials, renewals, add-ons, billing status, and acce
 A core configuration capability for actual business behavior and interface composition, described in Section 8.
 
 ### 7.18 Backup and recovery
-Automated, monitored, encrypted backups; documented retention; tested restore procedures; recovery objectives; and protection against accidental deletion, corruption, and ransomware. Backups must include required PocketBase data and file assets with integrity verification.
+Automated, monitored, encrypted backups; documented retention; tested restore procedures; recovery objectives; and protection against accidental deletion, corruption, and ransomware. Backups must include required legacy database data and file assets with integrity verification.
 
 ### 7.19 Integrations and offline capabilities
 Secure integration contracts, provider adapters, import/export, approved synchronization, and carefully scoped offline support. Offline changes require conflict handling, identity, authorization revalidation, and audit before synchronization.
@@ -377,9 +377,9 @@ Configuration lifecycle must support **draft → validation → preview → publ
 
 These are permanent constraints across the platform:
 
-1. **PocketBase is authoritative.** PocketBase remains the authoritative CRM and application backend. No Supabase, Firebase, AWS, DocuSign, or mandatory paid hosted database is to be introduced as a replacement or required foundation.
+1. **First-party backend is authoritative.** Aetherion-owned server services and self-hosted PostgreSQL are the authoritative application and CRM foundation. PocketBase is a legacy source system only; no new product feature may depend on it. No mandatory paid hosted database or hosted SaaS business platform is permitted.
 2. **Self-hosted and local-first support.** Preserve the ability to develop and deploy in self-hosted environments and avoid unnecessary hosted-service dependencies.
-3. **Server-managed authentication.** Replace browser-persisted PocketBase authentication with secure server-managed sessions. No PocketBase auth token in localStorage, sessionStorage, IndexedDB, or browser caches. Use secure opaque session identifiers, server-side validation, expiration, revocation, HttpOnly/Secure/SameSite cookies, CSRF and Origin protections, and MFA-ready flows.
+3. **Server-managed authentication.** Use secure opaque session identifiers, server-side validation, expiration, revocation, HttpOnly/Secure/SameSite cookies, CSRF and Origin protections, and MFA-ready flows. No bearer session token in localStorage, sessionStorage, or IndexedDB.
 4. **Server-side authorization.** Enforce active session, user status, membership, legal entity/tenant, role, module permissions, record ownership/assignment, and requested operation on every protected server action.
 5. **Tenant isolation.** Enforce company and campaign scoping in backend queries, mutations, files, realtime subscriptions, exports, background tasks, webhooks, and reports. Client-supplied tenant identifiers are not trusted authorization.
 6. **Least privilege and audit.** Separate platform-level, entity-level, tenant-level, campaign-level, and client-portal permissions. Audit privileged changes, access to sensitive data, and financial actions.
@@ -388,7 +388,7 @@ These are permanent constraints across the platform:
 9. **Data protection in development.** No real customer data, passwords, tokens, payment credentials, or secrets in source control, test fixtures, logs, or screenshots. Use synthetic test data.
 10. **Backup and recovery.** Backups must be automated, encrypted, access-controlled, retained, and restore-tested.
 11. **No production deployment without explicit authorization.** Engineering approval to change a feature branch is not production deployment approval.
-12. **Approved Google tools.** Google Apps Script and Google Sheets may support authorized backup, export, or synchronization workflows. They must not silently replace PocketBase as the authoritative CRM database.
+12. **Local-first operations.** Local databases, encrypted local object storage, local job execution, and self-hosted communications services are the default. Optional external connectors are not required for core platform operation and require explicit approval.
 13. **No card data storage.** Aetherion BOSS must not store raw card numbers or CVV values; use provider-hosted or provider-approved tokenized collection.
 14. **Privacy and workforce monitoring.** Employee monitoring, call recording, screenshots, and speech processing must be disclosed, policy-governed, access-controlled, and reviewed for applicable law.
 
@@ -533,7 +533,7 @@ The threat model includes compromised browser sessions, malicious or compromised
 
 Encryption at rest helps protect stolen disks, database files, and backups when keys remain separate. It does not protect plaintext while an authorized application process is using it, nor prevent a compromised application process with legitimate decrypt permissions from reading data. Tenant isolation requires authorization and cryptographic controls together; attaching a company ID to a shared key is not cryptographic isolation.
 
-Trust boundaries include browser-to-server, tenant-to-tenant, campaign-to-campaign, legal-entity-to-legal-entity, application-to-PocketBase, application-to-key-vault, application-to-provider, primary storage-to-backup, and operational administrator-to-production. Each requires authentication, authorization, least privilege, audit, and documented data flows.
+Trust boundaries include browser-to-server, tenant-to-tenant, campaign-to-campaign, legal-entity-to-legal-entity, application-to-PostgreSQL, application-to-key-vault, application-to-provider, primary storage-to-backup, and operational administrator-to-production. Each requires authentication, authorization, least privilege, audit, and documented data flows.
 
 ### 17.3 Encryption Engine and ciphertext format
 
@@ -561,7 +561,7 @@ Requirements:
 - Generate independent keys using approved cryptographic randomness. Track key IDs, versions, creation time, intended use, algorithm, status, owner/scope, and rotation metadata.
 - Enforce legal-entity and, where required by risk/contract, tenant key separation through independently generated KEKs or independently wrapped DEK hierarchies with policy-enforced access separation. A tenant ID in metadata alone is insufficient.
 - Keep KEKs in an independently protected vault or key-custody facility. Evaluate self-hostable established options such as OpenBao, OS-protected secret facilities, or an appropriately managed HSM. Selection requires threat, operational, licensing, recovery, and availability review; no external service is mandated here.
-- Never store root wrapping keys in PocketBase, the same backup archive, source code, committed environment files, or beside ciphertext. Runtime injection is acceptable only from protected secret custody with restricted host access, rotation, and audit.
+- Never store root wrapping keys in PostgreSQL, the same backup archive, source code, committed environment files, or beside ciphertext. Runtime injection is acceptable only from protected secret custody with restricted host access, rotation, and audit.
 - Restrict key operations by service identity and purpose. Prefer vault-side wrapping/unwrapping without exporting KEKs to application processes.
 - Rotate in stages: create a new version, use it for new writes, rewrap DEKs or re-encrypt data in bounded batches, verify integrity/decryptability, retain old versions for an approved recovery period, and revoke only after verification.
 - Support emergency revocation, impact assessment, and re-encryption after suspected compromise. Audit generation, use, unwrap, rotation, revocation, recovery, and administration without logging key material.
@@ -594,7 +594,7 @@ Platform Super Admin, company administrators, managers, members, clients, accoun
 
 The shared Document Vault protects CRM attachments, identity documents, contracts, Agreement Center packets and signed evidence, employee files, BPO client material, financial attachments, and supporting records.
 
-- Store sensitive files in a protected server-side boundary; public PocketBase file URLs or hidden browser links are not authorization.
+- Store sensitive files in a protected server-side boundary; public legacy file URLs or hidden browser links are not authorization.
 - Authorize every upload, metadata change, preview, download, share, retention change, and deletion against session, tenant, legal entity, campaign, record, classification, and action.
 - Encrypt file content with envelope encryption and authenticated metadata, using fresh DEKs/nonces under the approved policy.
 - Verify file integrity. Validate file type, size, and content; filenames and MIME types are untrusted.
@@ -646,7 +646,7 @@ Incident records cover severity, affected entities/tenants, timeline, indicators
 
 ### 17.13 Encrypted Backup and Recovery
 
-Encrypt backups before transfer to a separate protected boundary; integrity-verify, version, restrict access, retain by policy, and monitor. Coverage includes PocketBase data, required files/documents, configuration, audit checkpoints, and metadata needed to recover key versions and wrapped DEKs. Root KEKs/recovery material are never in the same backup archive as ciphertext.
+Encrypt backups before transfer to a separate protected boundary; integrity-verify, version, restrict access, retain by policy, and monitor. Coverage includes legacy database data, required files/documents, configuration, audit checkpoints, and metadata needed to recover key versions and wrapped DEKs. Root KEKs/recovery material are never in the same backup archive as ciphertext.
 
 Define RPO/RTO by service tier, backup frequency, retention, immutable/offline copies where feasible, restore roles, dual-control approvals, and escalation. Scheduled restore drills must verify both restored encrypted data and the authorized key-recovery path. An archive/checksum alone is not proof of recoverability.
 
