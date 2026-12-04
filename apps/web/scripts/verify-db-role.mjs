@@ -34,7 +34,7 @@ try {
     fail('Runtime role must not be superuser, create databases, create roles, or bypass row-level security.');
   }
 
-  const migrations = await client.query<{ count: string }>(
+  const migrations = await client.query(
     'SELECT count(*)::text AS count FROM platform.schema_migrations',
   );
   if (Number(migrations.rows[0]?.count ?? 0) < 5) {
