@@ -63,7 +63,7 @@ export const verifyDatabaseReadiness = async (): Promise<void> => {
             (SELECT count(*)::text FROM platform.schema_migrations) AS migration_count`,
   );
   const row = result.rows[0];
-  if (!row || Number(row.migration_count) < 10) {
+  if (!row || Number(row.migration_count) < 11) {
     throw new Error('Aetherion database schema is not ready. Apply all first-party migrations with the dedicated migrator connection.');
   }
   if (row.current_role !== 'aetherion_runtime') {
