@@ -10,7 +10,7 @@ const harness = (responses: Array<{ rows: unknown[]; rowCount: number }>) => {
   const client: SqlTransactionClient = {
     query: async (sql, values) => {
       calls.push({ sql, values });
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.startsWith("SELECT set_config('app.tenant_id'")) return { rows: [], rowCount: 0 };
       return responses.shift() ?? { rows: [], rowCount: 0 };
     },
     release: () => {},
@@ -40,9 +40,12 @@ test('lead list scopes every query by tenant and uses bound search input', async
   ]);
   const result = await listTenantLeads(h.pool, { tenantId, actorId }, { search: "x%' OR true --", page: 1 });
   assert.equal(result.total, 1);
-  assert.ok(h.calls.every((call) => call.values?.[0] === tenantId));
-  assert.ok(h.calls[0].sql.includes('ILIKE $2'));
-  assert.equal(h.calls[0].values?.[1], "%x%' OR true --%");
+  const queries = h.calls.filter((call) => call.sql.startsWith('SELECT count(*)') || call.sql.startsWith('SELECT id, tenant_id'));
+  assert.equal(queries.length, 2);
+  assert.ok(queries.every((call) => call.values?.[0] === tenantId));
+  assert.ok(queries.every((call) => call.sql.includes('ILIKE $2')));
+  assert.equal(queries[0].values?.[1], "%x%' OR true --%");
+  assert.equal(queries[1].values?.[1], "%x%' OR true --%");
 });
 
 test('lead create requires a consent timestamp when the borrower grants consent', async () => {
