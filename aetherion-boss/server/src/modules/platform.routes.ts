@@ -305,6 +305,64 @@ platformRouter.post('/sentinel/keys/:purpose/rotate', requirePerm('sentinel.admi
 }));
 
 // ═════════ MISSION CONTROL ═════════
+/**
+ * Executive command dashboard — every figure is a live query against tenant-scoped data (RLS applies).
+ * Series are zero-filled per day so charts never interpolate invented points.
+ */
+let chainCache: { at: number; v: any } | null = null;
+platformRouter.get('/mission/executive', ah(async (req, res) => {
+  const p = req.principal!; const platform = !p.tenantId;
+  const data = await withScope(scopeOf(req), async (d) => {
+    const q = async (sql: string, args: unknown[] = []) => (await d.query(sql, args)).rows;
+    const days = `generate_series((current_date - 29)::timestamp, current_date::timestamp, interval '1 day') g(day)`;
+    const revenue = await q(`SELECT to_char(g.day,'YYYY-MM-DD') AS day,
+        coalesce(sum(pm.amount_minor) FILTER (WHERE pm.direction='inbound' AND pm.state IN ('settled','reconciled','paid_out','captured')),0)::bigint inbound_minor,
+        coalesce(sum(pm.amount_minor) FILTER (WHERE pm.direction='outbound' AND pm.state IN ('settled','paid_out')),0)::bigint outbound_minor
+      FROM ${days} LEFT JOIN payments pm ON date_trunc('day', pm.created_at) = g.day GROUP BY g.day ORDER BY g.day`);
+    const leadsDaily = await q(`SELECT to_char(g.day,'YYYY-MM-DD') AS day, count(l.id)::int created, count(l.id) FILTER (WHERE l.status='converted')::int converted
+      FROM ${days} LEFT JOIN leads l ON date_trunc('day', l.created_at) = g.day GROUP BY g.day ORDER BY g.day`);
+    const pipeline = await q(`SELECT s status, count(l.id)::int n FROM unnest(ARRAY['new','contacted','qualified','converted','lost']) s LEFT JOIN leads l ON l.status = s GROUP BY s ORDER BY array_position(ARRAY['new','contacted','qualified','converted','lost'], s)`);
+    const agreements = await q(`SELECT status, count(*)::int n FROM agreement_packets GROUP BY status`);
+    const portfolio = await q(`SELECT b.id, b.name, b.vertical, b.slug, t.name tenant_name,
+        (SELECT count(*)::int FROM leads l WHERE l.business_id = b.id) leads,
+        (SELECT count(*)::int FROM leads l WHERE l.business_id = b.id AND l.created_at > now() - interval '30 days') leads_30d,
+        (SELECT count(*)::int FROM agreement_packets a WHERE a.business_id = b.id AND a.status = 'completed') agreements_completed
+      FROM businesses b JOIN tenants t ON t.id = b.tenant_id ORDER BY leads DESC, b.name LIMIT 24`);
+    const today = await q(`SELECT count(*)::int shifts, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM time_entries te WHERE te.employee_id = s.employee_id AND te.clock_in BETWEEN s.starts_at - interval '2 hours' AND s.ends_at))::int clocked_in
+      FROM shifts s WHERE s.status <> 'cancelled' AND s.starts_at < now() + interval '1 day' AND s.ends_at > date_trunc('day', now())`);
+    const bpo = (await q(`SELECT count(*) FILTER (WHERE status NOT IN ('resolved'))::int open, count(*) FILTER (WHERE status NOT IN ('resolved') AND due_at < now())::int breached,
+        count(*) FILTER (WHERE status = 'resolved' AND resolved_at > now() - interval '7 days')::int resolved_7d,
+        count(*) FILTER (WHERE status = 'resolved' AND resolved_at > now() - interval '7 days' AND resolved_at <= due_at)::int within_sla_7d FROM queue_items`))[0];
+    const academy = (await q(`SELECT (SELECT count(*)::int FROM enrollments) enrolled, (SELECT count(*)::int FROM enrollments WHERE status = 'completed') completed, (SELECT count(*)::int FROM certificates) certificates`))[0];
+    const approvals = await q(`SELECT id, kind, summary, requested_by_type, created_at FROM approvals WHERE status = 'pending' ORDER BY created_at LIMIT 6`);
+    const tasks = await q(`SELECT id, title, due_at, status FROM tasks WHERE status IN ('open','in_progress') ORDER BY due_at NULLS LAST, created_at LIMIT 6`);
+    const activity = await q(`SELECT seq, action, actor_type, target_type, created_at FROM audit_log ORDER BY seq DESC LIMIT 12`);
+    const finance = (await q(`SELECT count(*)::int payments, count(*) FILTER (WHERE external_network = 'none')::int internal_only FROM payments`))[0];
+    // ── Sentinel posture: concrete, checkable controls (no opaque score) ──
+    const sec = (await q(`SELECT count(*) FILTER (WHERE severity = 'critical' AND created_at > now() - interval '24 hours')::int critical_24h,
+        count(*) FILTER (WHERE kind LIKE 'login.failed%' AND created_at > now() - interval '24 hours')::int failed_logins_24h FROM security_events`))[0];
+    const mfa = (await q(`SELECT count(*)::int staff, count(*) FILTER (WHERE mfa_required)::int with_mfa FROM users u WHERE u.status = 'active'
+        AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.key NOT IN ('customer','bpo_client','student'))`))[0];
+    return { revenue, leadsDaily, pipeline, agreements, portfolio, today: today[0], bpo, academy, approvals, tasks, activity, finance, sec, mfa };
+  });
+  const rls = (await withPlatform((d) => d.query(`SELECT count(*)::int total, count(*) FILTER (WHERE c.relrowsecurity AND c.relforcerowsecurity)::int forced
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT IN ('schema_migrations')`))).rows[0];
+  const backup = (await withPlatform((d) => d.query(`SELECT finished_at, verify_status, verified_at FROM backup_runs WHERE status = 'succeeded' ORDER BY started_at DESC LIMIT 1`))).rows[0];
+  if (platform && (!chainCache || Date.now() - chainCache.at > 60_000)) chainCache = { at: Date.now(), v: (await withPlatform((d) => d.query(`SELECT * FROM audit_verify()`))).rows[0] };
+  const keys = keyStatus();
+  const controls = [
+    { key: 'tenant_isolation', label: 'Tenant isolation (forced RLS)', ok: rls.forced >= rls.total - 2, detail: `${rls.forced}/${rls.total} tables enforce row-level security` },
+    { key: 'audit_chain', label: 'Tamper-evident audit chain', ok: platform ? !!chainCache?.v.ok : null, detail: platform ? `${chainCache?.v.checked} entries verified` : 'verified at platform scope' },
+    { key: 'backups', label: 'Verified backup (48 h)', ok: !!backup && backup.verify_status === 'passed' && Date.now() - new Date(backup.verified_at).getTime() < 48 * 3.6e6, detail: backup ? `last verified ${backup.verified_at ?? 'never'}` : 'no successful backup' },
+    { key: 'mfa', label: 'Staff MFA coverage', ok: data.mfa.staff > 0 && data.mfa.with_mfa === data.mfa.staff, detail: `${data.mfa.with_mfa}/${data.mfa.staff} staff accounts require MFA` },
+    { key: 'threats', label: 'No critical security events (24 h)', ok: data.sec.critical_24h === 0, detail: `${data.sec.critical_24h} critical · ${data.sec.failed_logins_24h} failed logins` },
+    { key: 'encryption', label: 'Encryption keys loaded (AES-256-GCM)', ok: keys.every((k) => k.current_version >= 1), detail: keys.map((k) => `${k.purpose} v${k.current_version}`).join(' · ') },
+  ];
+  const scored = controls.filter((c) => c.ok !== null);
+  res.json({ generated_at: new Date().toISOString(), scope: platform ? 'platform' : 'tenant', ...data,
+    posture: { score: Math.round((scored.filter((c) => c.ok).length / Math.max(1, scored.length)) * 100), passed: scored.filter((c) => c.ok).length, total: scored.length, controls } });
+}));
+
 platformRouter.get('/mission/overview', ah(async (req, res) => {
   const p = req.principal!;
   const [db, sunstudio] = await Promise.all([pingDb(), sunStudioHealth()]);

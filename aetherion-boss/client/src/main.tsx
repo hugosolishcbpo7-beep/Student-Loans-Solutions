@@ -10,6 +10,7 @@ import { api, ApiError } from './api';
 import { Glyph3D, ErrorNote, Badge, statusTone } from './components/ui';
 import { Globe } from './components/Globe';
 import { webglAvailable } from './three/support';
+import { CommandPalette, NotificationBell } from './components/CommandBar';
 
 const MissionControl = lazy(() => import('./pages/MissionControl'));
 const CRM = lazy(() => import('./pages/CRM'));
@@ -135,11 +136,14 @@ function Shell() {
                 {me.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}{t.is_demo ? ' (DEMO)' : ''}</option>)}
               </select></label>
           ) : <span className="tenant-name">{tenantName}</span>}
+          <button className="search-trigger" onClick={() => window.dispatchEvent(new Event('aeth:palette'))} aria-label="Search and quick actions"><span>Search or jump to…</span><kbd>Ctrl K</kbd></button>
           <div className="spacer" />
           <SunPill />
+          <NotificationBell />
           <span className="user">{me.user.display_name}{me.platform && <Badge tone="gold">Platform owner</Badge>}</span>
           <button className="btn btn-ghost" onClick={logout}>Sign out</button>
         </div>
+        <CommandPalette entries={NAV.flatMap((g) => g.items.filter((i) => (!i.perm || can(i.perm)) && (!i.tenant || tenantId)).map((i) => ({ to: i.to, label: i.label, group: g.group })))} />
         <main className="content" key={tenantId ?? 'platform'}>
           <Suspense fallback={<div className="loading"><Glyph3D kind="emblem" size={96} /></div>}>
             <Routes>

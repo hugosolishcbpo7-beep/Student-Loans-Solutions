@@ -2,7 +2,7 @@
   "name": "aetherion-boss-sunstudio",
   "version": "0.1.0",
   "private": true,
-  "description": "Aetherion BOSS — Business Operating System with Sun Studio native intelligence. Solis Software Development.",
+  "description": "Aetherion BOSS \u2014 Business Operating System with Sun Studio native intelligence. Solis Software Development.",
   "type": "module",
   "scripts": {
     "dev:client": "vite --config client/vite.config.ts",
@@ -18,13 +18,16 @@
     "backup": "tsx server/src/ops/cli.ts backup",
     "backup:verify": "tsx server/src/ops/cli.ts verify",
     "restore": "tsx server/src/ops/cli.ts restore",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "import:pocketbase": "tsx server/src/ops/cli.ts import-pocketbase",
+    "import:pocketbase:verify": "tsx server/src/ops/cli.ts verify-pocketbase"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "argon2": "^0.45.2",
+    "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
     "express": "^4.22.3",

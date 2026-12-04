@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, when, download } from '../api';
 import { useApp } from '../state';
@@ -13,7 +13,8 @@ export default function CRM() {
   const structure = useLoad(() => api('/tenant/structure'));
   const camps = useLoad(() => api('/marketing/campaigns'));
   const leads = useLoad(() => api(`/crm/leads?${new URLSearchParams({ ...(q ? { q } : {}), ...(status ? { status } : {}), ...(business ? { business_id: business } : {}) })}`), [q, status, business]);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(params.get('lead'));
+  useEffect(() => { const l = params.get('lead'); if (l) setOpen(l); }, [params]);
   const [creating, setCreating] = useState(false);
   return (
     <div>

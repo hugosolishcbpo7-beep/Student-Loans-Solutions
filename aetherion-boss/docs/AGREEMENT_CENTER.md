@@ -13,6 +13,8 @@ Installed by `npm run seed` in tenant **Solis Holdings**, workspace **Student Lo
   * **13 signature points:** 12 client (10 required, 2 optional: spouse-information statement and card authorization) + 1 Student Loan Solutions agent.
   * **40 merge fields** stamped at their labels.
   * A **24-row draft schedule**.
+* **14 vs 13 resolved:** the source PDF has **14 signature lines**; 13 are executed signature points and the 14th is the
+  Notice of Cancellation purchaser line, which is intentionally never signed (verified by `tests/agreements.test.ts`).
 * **Not signed at execution:** Notice of Cancellation (page 16). The client keeps it to exercise the 3-business-day right
   (5 days in Alaska); signing it would cancel the transaction.
 * **Never collected**, per the customer-protection rule in the Master Presentation: FSA password; card number, expiration,

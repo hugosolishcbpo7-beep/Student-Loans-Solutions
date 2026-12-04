@@ -26,6 +26,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const prefersReduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [quality, setQ] = useState<Quality>((ls.get('aeth.quality') as Quality) ?? 'high');
   const [reducedMotion, setRM] = useState<boolean>(ls.get('aeth.rm') ? ls.get('aeth.rm') === '1' : prefersReduced);
+  useEffect(() => { document.documentElement.classList.toggle('reduced-motion', reducedMotion); }, [reducedMotion]);
   const [branding, setBranding] = useState<any>({});
   const [events, setEvents] = useState<any[]>([]);
   const listeners = useRef(new Set<(e: any) => void>());

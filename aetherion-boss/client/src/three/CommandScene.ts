@@ -97,10 +97,16 @@ export class CommandScene {
   private disposed = false; private sprites = new Map<string, THREE.Texture>();
   onSelect: (n: NetNode | null) => void = () => {};
   onHover: (n: NetNode | null) => void = () => {};
+  /** Fired when the GPU drops the WebGL context (driver reset, memory pressure). The host shows the 2D fallback. */
+  onContextLost: () => void = () => {};
+  /** Adaptive quality: resolution scales between these bounds to hold a smooth frame rate. */
+  private prMax = 1; private prMin = 0.6; private prScale = 1; private fpsWindow = { frames: 0, start: performance.now() }; private bloomPass: UnrealBloomPass | null = null;
+  /** Live render stats for diagnostics and tests. */
+  stats = { fps: 0, pixelRatio: 1, bloom: true, contextLost: false };
 
   constructor(private host: HTMLElement, private cfg: SceneConfig = {}, private quality: Quality = 'high', private reducedMotion = false) {
     this.renderer = new THREE.WebGLRenderer({ antialias: quality === 'high', alpha: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'high' ? 2 : 1));
+    this.prMax = Math.min(window.devicePixelRatio, quality === 'high' ? 2 : 1); this.renderer.setPixelRatio(this.prMax);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.82;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
@@ -128,7 +134,7 @@ export class CommandScene {
     if (quality === 'high') {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.42, 0.4, 0.9));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.42, 0.4, 0.9); this.composer.addPass(this.bloomPass);
       this.fxPass = new ShaderPass({
         uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uAmount: { value: 0.0035 } },
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
@@ -147,6 +153,7 @@ export class CommandScene {
     }
     const el = this.renderer.domElement;
     el.addEventListener('pointermove', this.onPointerMove); el.addEventListener('click', this.onClick);
+    el.addEventListener('webglcontextlost', this.onLost, false);
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
     this.resize(); this.loop();
   }
@@ -474,8 +481,22 @@ export class CommandScene {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.composer?.setSize(w, h);
   }
 
+  private onLost = (e: Event) => { e.preventDefault(); this.stats.contextLost = true; cancelAnimationFrame(this.frame); this.disposed = true; this.onContextLost(); };
+  /** Every ~2 s: lower the render resolution when frames drop, restore it when there is headroom; drop bloom as a last resort. */
+  private adapt(now: number) {
+    const w = this.fpsWindow; w.frames++; const el = now - w.start; if (el < 2000) return;
+    const fps = (w.frames * 1000) / el; this.stats.fps = Math.round(fps); w.frames = 0; w.start = now;
+    if (document.hidden || this.introT < 1) return;
+    let next = this.prScale;
+    if (fps < 28 && this.prScale * this.prMax > this.prMin) next = Math.max(this.prMin / this.prMax, this.prScale - 0.15);
+    else if (fps > 55 && this.prScale < 1) next = Math.min(1, this.prScale + 0.1);
+    else if (fps < 20 && this.bloomPass?.enabled) { this.bloomPass.enabled = false; this.stats.bloom = false; }
+    if (next !== this.prScale) { this.prScale = next; this.renderer.setPixelRatio(this.prMax * next); this.resize(); }
+    this.stats.pixelRatio = Math.round(this.renderer.getPixelRatio() * 100) / 100;
+  }
   private loop = () => {
     if (this.disposed) return;
+    this.adapt(performance.now());
     this.frame = requestAnimationFrame(this.loop);
     this.n++; const nowMs = performance.now(); const dt = Math.min((nowMs - this.lastNow) / 1000, 0.05); this.lastNow = nowMs; const motion = this.reducedMotion ? 0 : 1;
     this.time += dt * (this.reducedMotion ? 0.15 : 1);
@@ -483,7 +504,9 @@ export class CommandScene {
     // cinematic intro: fly in from deep space
     if (this.introT < 1) { this.introT = Math.min(1, this.introT + dt / 3.2); const k = 1 - Math.pow(1 - this.introT, 3); this.camera.position.set(Math.sin((1 - k) * 1.4) * 20 * (1 - k), 1.6 + (1 - k) * 4, 24 + (9.4 - 24) * k); }
     this.planet.rotation.y += dt * (this.cfg.rotation_speed ?? 0.06) * motion;
-    this.prism.rotation.y = Math.sin(this.time * 0.18) * 0.42 * motion; this.prism.position.y = Math.sin(this.time * 0.5) * 0.04 * motion;
+    // Brand presence: the "A" prism keeps facing the viewer as the camera orbits, with a gentle breathing sway.
+    const az = Math.atan2(this.camera.position.x, this.camera.position.z);
+    this.prism.rotation.y = az + Math.sin(this.time * 0.18) * 0.32 * motion; this.prism.position.y = Math.sin(this.time * 0.5) * 0.04 * motion;
     for (const r of this.rings) {
       r.group.rotation.y += dt * r.speed * 0.4 * motion;
       r.comets.forEach((c, i) => { const a = this.time * r.speed * 1.6 + i * Math.PI; c.position.set(Math.cos(a) * r.radius, 0, Math.sin(a) * r.radius); });
@@ -525,7 +548,7 @@ export class CommandScene {
 
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.frame); this.ro.disconnect();
-    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove); this.renderer.domElement.removeEventListener('click', this.onClick);
+    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove); this.renderer.domElement.removeEventListener('click', this.onClick); this.renderer.domElement.removeEventListener('webglcontextlost', this.onLost);
     this.controls.dispose();
     this.scene.traverse((o: any) => { o.geometry?.dispose?.(); const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach((x: any) => { x.map?.dispose?.(); x.uniforms?.uMask?.value?.dispose?.(); x.dispose?.(); }); });
     this.sprites.forEach((s) => s.dispose()); this.composer?.dispose(); this.renderer.dispose();

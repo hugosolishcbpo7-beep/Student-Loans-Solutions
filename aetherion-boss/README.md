@@ -35,7 +35,12 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | `npm run seed` | Platform owner, Solis Holdings tenant + 9 business workspaces, demo tenant (labelled DEMO), platform defaults, SLS Service Agreement template |
 | `npm run build` / `npm start` | Build the client and serve everything from one local process |
 | `npm run dev` | Server with reload (run `npx vite --config client/vite.config.ts` for client hot reload on :5173) |
-| `npm test` | 97 automated tests against the real PostgreSQL test database |
+| `npm test` | 140 automated tests against the real PostgreSQL test database (12 files) |
+| `npm run lint` | ESLint (typescript-eslint + react-hooks) |
+| `python3 tests/e2e/journeys.py` | 33 browser end-to-end checks in real Chrome against the running server |
+| `npm run backup` / `npm run backup:verify -- <dir>` / `npm run restore -- <dir> <new_db>` | Encrypted backup, verified restore into a scratch DB, recovery into a NEW database |
+| `npm run import:pocketbase -- <pb_data/data.db> [pb_data/storage] [--dry-run]` | Move PocketBase data into Aetherion (idempotent; see docs/POCKETBASE_MIGRATION.md) |
+| `npm run import:pocketbase:verify -- <pb_data/data.db>` | Prove every PocketBase record is mapped to a live, unchanged Aetherion record |
 | `npm run typecheck` | TypeScript checks (server + client) |
 | `npm run outbox` | Read the encrypted local outbox (PIN codes, signing links) while external delivery is disabled |
 
@@ -53,12 +58,22 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | **Agreement Center / e-sign** with the Student Loan Solutions Service Agreement installed in the Student Loans Solutions workspace | Working | `tests/agreements.test.ts` + browser run |
 | Finance: double-entry ledger (DB-enforced balance, immutable), payment state machine, approvals, idempotency, reconciliation | Working | finance tests |
 | Sun Studio gateway: discovery, grants, Helios task hand-off, capability-token callbacks, CHRONOS access, status | Working against the documented contract; **not yet mapped to the real D:\AI interfaces** | `tests/sunstudio.test.ts` |
+| Executive command dashboard: live KPIs, Sentinel posture ring (real controls), revenue/lead/pipeline/agreement/operations widgets, customizable bento layout, drill-downs, command palette (Ctrl/⌘+K), notification centre | Working | `tests/executive.test.ts` + E2E |
+| Workforce scheduling (no overlaps, availability), attendance from real clock-ins, QA scorecards | Working | `tests/workforce-bpo.test.ts` + E2E |
+| BPO clients/campaigns/queues, priority pull-next (SKIP LOCKED), SLA, client report, BPO-client portal | Working | `tests/workforce-bpo.test.ts` + E2E |
+| MCA Financing Academy: courses, lessons (minimum study time), server-graded exams, verifiable certificates | Working (starter curriculum must be reviewed) | `tests/academy-portals.test.ts` + E2E |
+| Customer portal (activation, agreements, signing, uploads, secure messages), employee portal (clock, queue, QA, learning) | Working | `tests/academy-portals.test.ts` + E2E |
+| Encrypted scheduled backups with verified restore and safe recovery | Working | `tests/backup.test.ts` + E2E |
+| PocketBase → PostgreSQL importer (users with transparent bcrypt→Argon2id upgrade, leads, agreements, packets, audit events, files) | Working against a PocketBase-shaped fixture; **not yet run on the production pb_data** | `tests/pocketbase-import.test.ts` |
+| Shared 3D stage (one WebGL context for all glyphs/charts), holographic backdrop, 3D data charts, adaptive resolution, GPU context-loss recovery | Working | E2E + screenshots |
 
-Not built yet (planned): customer and employee portals, workforce schedules/shifts/attendance, BPO queues, the MCA Academy
-LMS, scheduled backups, TLS termination for non-local exposure. See [docs/MILESTONE_REPORT.md](docs/MILESTONE_REPORT.md).
+Not built yet: TLS termination for non-local exposure; external email/SMS delivery (held in the encrypted local outbox until
+authorized); real Sun Studio mapping (needs this repo opened in a session with access to `D:\AI`). See
+[docs/MILESTONE_REPORT.md](docs/MILESTONE_REPORT.md).
 
 ## Documentation
 
 [Architecture](docs/ARCHITECTURE.md) · [Sun Studio integration](docs/SUNSTUDIO_INTEGRATION.md) · [Security](docs/SECURITY.md) ·
 [Agreement Center](docs/AGREEMENT_CENTER.md) · [System Designer](docs/SYSTEM_DESIGNER.md) · [3D environment](docs/3D.md) ·
-[Database & API](docs/DATABASE_AND_API.md) · [Milestone report](docs/MILESTONE_REPORT.md)
+[Database & API](docs/DATABASE_AND_API.md) · [PocketBase migration](docs/POCKETBASE_MIGRATION.md) ·
+[Dashboard & visual system](docs/VISUAL_SYSTEM.md) · [Backup & restore](docs/BACKUP_AND_RESTORE.md) · [Operations modules](docs/OPERATIONS.md) · [Milestone report](docs/MILESTONE_REPORT.md)

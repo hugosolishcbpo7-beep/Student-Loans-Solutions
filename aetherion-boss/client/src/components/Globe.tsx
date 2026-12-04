@@ -10,14 +10,14 @@ export function Globe({ nodes, config, onSelect, kinds, focusId, height = '100%'
   const scene = useRef<CommandScene | null>(null);
   const { quality, reducedMotion, onEvent } = useApp();
   const [hover, setHover] = useState<NetNode | null>(null);
-  const [failed, setFailed] = useState(false);
-  const can3d = quality !== 'off' && webglAvailable() && !failed;
+  const [failed, setFailed] = useState(false); const [lost, setLost] = useState(false);
+  const can3d = quality !== 'off' && webglAvailable() && !failed && !lost;
 
   useEffect(() => {
     if (!can3d || !host.current) return;
     try {
       const s = new CommandScene(host.current, config ?? {}, quality === 'high' ? 'high' : 'low', reducedMotion);
-      s.onSelect = (n) => onSelect?.(n); s.onHover = setHover;
+      s.onSelect = (n) => onSelect?.(n); s.onHover = setHover; s.onContextLost = () => setLost(true);
       scene.current = s;
       (host.current as any).__aethScene = s; // read-only handle for automated UI tests
       return () => { s.dispose(); scene.current = null; };
@@ -36,7 +36,8 @@ export function Globe({ nodes, config, onSelect, kinds, focusId, height = '100%'
   if (!can3d) {
     return (
       <div className="globe-fallback" style={{ height }}>
-        <p className="muted">{quality === 'off' ? '3D rendering is turned off.' : 'WebGL is unavailable on this device — showing the network as a list.'}</p>
+        <p className="muted">{quality === 'off' ? '3D rendering is turned off.' : lost ? 'The graphics processor reset the 3D view — showing the network as a list.' : 'WebGL is unavailable on this device — showing the network as a list.'}</p>
+        {lost && <button className="btn sm" onClick={() => setLost(false)}>Restart 3D view</button>}
         <ul>{nodes.filter((n) => !kinds || kinds.includes(n.kind)).map((n) => <li key={n.id}><button className="link" onClick={() => onSelect?.(n)}>{n.label}</button> <span className="muted">{n.kind}{n.sub ? ` · ${n.sub}` : ''}</span></li>)}</ul>
       </div>
     );

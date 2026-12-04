@@ -1,4 +1,5 @@
 import argon2 from 'argon2';
+import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
 import { withPlatform, type Db } from '../db/pool.js';
@@ -42,7 +43,11 @@ export async function login(email: string, password: string, ip: string, ua: str
     const u = r.rows[0];
     // Constant-ish time: always run a verify even for unknown users.
     const hash = u?.password_hash ?? (await dummyHash());
-    const ok = await argon2.verify(hash, password).catch(() => false);
+    // Accounts imported from PocketBase keep their bcrypt hash (tagged legacy-bcrypt$) until first successful login,
+    // when it is replaced by Argon2id. A disabled legacy hash never verifies.
+    const legacy = hash.startsWith('legacy-bcrypt$');
+    const ok = legacy ? (hash !== 'legacy-bcrypt$disabled' && await bcrypt.compare(password, hash.slice('legacy-bcrypt$'.length)).catch(() => false))
+      : await argon2.verify(hash, password).catch(() => false);
     if (!u || !ok || u.status !== 'active' || (u.locked_until && new Date(u.locked_until) > new Date())) {
       if (u) {
         const fails = u.failed_logins + 1;
@@ -54,6 +59,10 @@ export async function login(email: string, password: string, ip: string, ua: str
       return null; // failure is recorded (committed) before the error is raised
     }
     await db.query('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1', [u.id]);
+    if (legacy) {
+      await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [u.id, await hashPassword(password)]);
+      await securityEvent(db, u.tenant_id, 'password.upgraded_from_legacy', 'info', { user_id: u.id, from: 'bcrypt', to: 'argon2id' });
+    }
     const token = randomToken();
     const s = await db.query(
       `INSERT INTO sessions (user_id, tenant_id, token_hash, mfa_verified, ip, user_agent, expires_at)

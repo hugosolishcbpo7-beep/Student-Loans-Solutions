@@ -88,6 +88,23 @@ with sync_playwright() as p:
     moved = abs(a['x'] - c['x']) + abs(a['y'] - c['y']); pg.evaluate(f"{S}.setReducedMotion(false)")
     check('3D camera orbit responds to pointer drag', moved > 20, f'node moved {moved:.0f}px on screen')
 
+    # Executive dashboard: live KPIs, posture ring, widgets, customization, palette, notifications
+    pg.wait_for_selector('.kpi-grid .kpi', timeout=15000); pg.wait_for_selector('.posture-ring', timeout=15000)
+    check('executive dashboard renders KPIs, posture ring and 10 widgets', pg.locator('.kpi').count() == 4 and pg.locator('.bento .widget').count() == 10, f"{pg.locator('.bento .widget').count()} widgets")
+    check('security posture lists real controls', pg.locator('.controls li').count() == 6)
+    pg.locator('.mc-hero').screenshot(path=f'{SHOTS}/e01c-command-hero.png'); pg.mouse.wheel(0, 900); pg.wait_for_timeout(1500); shot(pg, 'e01d-executive-bento'); pg.mouse.wheel(0, -900)
+    pg.get_by_role('button', name='Customize').click(); pg.get_by_role('button', name='Hide Audit timeline').click(); pg.get_by_role('button', name='Done').click()
+    pg.reload(); pg.wait_for_selector('.bento .widget', timeout=20000); pg.wait_for_timeout(1000)
+    check('widget layout customization persists across reloads', pg.locator('.widget h3', has_text='Audit timeline').count() == 0)
+    pg.get_by_role('button', name='Customize').click(); pg.get_by_role('button', name='Reset layout').click(); pg.get_by_role('button', name='Done').click()
+    check('reset layout restores all widgets', pg.locator('.bento .widget').count() == 10)
+    pg.keyboard.press('Control+k'); pg.wait_for_selector('.palette input'); pg.keyboard.type(f'Borrower {RUN}'); pg.wait_for_selector('.palette li >> text=Demo Borrower', timeout=10000)
+    shot(pg, 'e01e-command-palette'); pg.keyboard.press('Enter'); pg.wait_for_timeout(1800)
+    check('command palette finds a lead and opens it in CRM', '/crm' in pg.url and pg.locator('.drawer, .lead-drawer, aside').count() > 0, pg.url)
+    pg.goto(BASE + '/'); pg.wait_for_selector('.bell', timeout=15000); pg.locator('.bell').click(); pg.wait_for_selector('.bell-menu')
+    check('notification centre opens with real items', pg.locator('.bell-menu').count() == 1); shot(pg, 'e01f-notifications'); pg.keyboard.press('Escape'); pg.locator('.bell').click()
+    pg.locator('.kpi', has_text='New leads').click(); pg.wait_for_timeout(1200); check('KPI tiles drill down into the module', '/crm' in pg.url)
+
     for path, name, h1 in [('/workforce', 'e02-workforce', 'Workforce'), ('/bpo', 'e03-bpo', 'BPO'), ('/academy', 'e04-academy', 'Academy'), ('/portal-inbox', 'e05-portal-inbox', 'portal')]:
         pg.goto(BASE + path); pg.wait_for_timeout(3500); t = pg.locator('h1').first.text_content() or ''
         check(f'{path} renders', h1.lower() in t.lower(), t); shot(pg, name)
