@@ -91,3 +91,88 @@ export const consumeRecoveryCode = async (pool: SqlConnectionPool, userId: strin
     return result.rows[0]?.consume_recovery_code === true;
   });
 };
+export type AuthChallenge = {
+  challenge_id: string;
+  user_id: string;
+  purpose: string;
+  delivery_channel: 'email' | 'sms';
+  delivery_target: string;
+  pin_hash: string;
+  failed_attempts: number;
+  created_at: Date;
+  expires_at: Date;
+  verified_at: Date | null;
+  consumed_at: Date | null;
+  account_email: string;
+  account_display_name: string;
+  account_status: string;
+  account_phone: string | null;
+  phone_verified_at: Date | null;
+};
+
+export type EncryptedTotpFactor = {
+  factor_id: string;
+  user_id: string;
+  secret_ciphertext: Buffer;
+  secret_nonce: Buffer;
+  secret_auth_tag: Buffer;
+  encryption_key_id: string;
+};
+
+/** Atomically invalidates the previous live challenge and creates a new one. */
+export const createAuthChallenge = async (
+  pool: SqlConnectionPool,
+  input: {
+    userId: string;
+    challengeHash: string;
+    purpose: 'login' | 'phone_verification' | 'email_verification' | 'password_reset' | 'account_recovery';
+    channel: 'email' | 'sms';
+    target: string;
+    pinHash: string;
+    expiresAt: Date;
+  },
+): Promise<string> => {
+  if (!isSha256Hex(input.challengeHash) || !isSha256Hex(input.pinHash)) {
+    throw new TypeError('Challenge and PIN hashes must be SHA-256 hex values.');
+  }
+  if (!input.target.trim() || input.target.length > 254) {
+    throw new TypeError('A valid challenge delivery target is required.');
+  }
+  return withTransaction(pool, async (client) => {
+    const result = await client.query<{ create_auth_challenge: string }>(
+      'SELECT identity.create_auth_challenge($1,$2,$3,$4,$5,$6,$7) AS create_auth_challenge',
+      [input.userId, input.challengeHash, input.purpose, input.channel, input.target, input.pinHash, input.expiresAt],
+    );
+    const id = result.rows[0]?.create_auth_challenge;
+    if (!id) throw new Error('Challenge creation did not return an identifier.');
+    return id;
+  });
+};
+
+/** Reads only a non-consumed, non-expired challenge for an active account. */
+export const findAuthChallenge = async (
+  pool: SqlConnectionPool,
+  challengeHash: string,
+): Promise<AuthChallenge | null> => {
+  if (!isSha256Hex(challengeHash)) return null;
+  return withTransaction(pool, async (client) => {
+    const result = await client.query<AuthChallenge>(
+      'SELECT * FROM identity.lookup_auth_challenge($1)', [challengeHash],
+    );
+    return result.rows[0] ?? null;
+  });
+};
+
+/** Returns encrypted TOTP material only after the PIN stage of a live login challenge. */
+export const findTotpForVerifiedChallenge = async (
+  pool: SqlConnectionPool,
+  challengeHash: string,
+): Promise<EncryptedTotpFactor | null> => {
+  if (!isSha256Hex(challengeHash)) return null;
+  return withTransaction(pool, async (client) => {
+    const result = await client.query<EncryptedTotpFactor>(
+      'SELECT * FROM identity.lookup_totp_for_verified_challenge($1)', [challengeHash],
+    );
+    return result.rows[0] ?? null;
+  });
+};
