@@ -10,6 +10,9 @@ const defaultMigrations: readonly PlatformMigration[] = [
   { version: '0004_universal_system_designer', fileUrl: new URL('../../../db/migrations/0004_universal_system_designer.sql', import.meta.url) },
   { version: '0005_configuration_immutability', fileUrl: new URL('../../../db/migrations/0005_configuration_immutability.sql', import.meta.url) },
   { version: '0006_auth_challenge_lifecycle', fileUrl: new URL('../../../db/migrations/0006_auth_challenge_lifecycle.sql', import.meta.url) },
+  { version: '0007_identity_lifecycle_operations', fileUrl: new URL('../../../db/migrations/0007_identity_lifecycle_operations.sql', import.meta.url) },
+  { version: '0008_auth_factor_completion', fileUrl: new URL('../../../db/migrations/0008_auth_factor_completion.sql', import.meta.url) },
+  { version: '0009_auth_proof_hardening', fileUrl: new URL('../../../db/migrations/0009_auth_proof_hardening.sql', import.meta.url) },
 ];
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
