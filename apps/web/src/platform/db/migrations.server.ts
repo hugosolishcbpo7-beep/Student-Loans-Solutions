@@ -15,6 +15,7 @@ const defaultMigrations: readonly PlatformMigration[] = [
   { version: '0009_auth_proof_hardening', fileUrl: new URL('../../../db/migrations/0009_auth_proof_hardening.sql', import.meta.url) },
   { version: '0010_totp_enrollment_proof', fileUrl: new URL('../../../db/migrations/0010_totp_enrollment_proof.sql', import.meta.url) },
   { version: '0011_platform_owner_bootstrap_and_session_proof', fileUrl: new URL('../../../db/migrations/0011_platform_owner_bootstrap_and_session_proof.sql', import.meta.url) },
+  { version: '0012_runtime_schema_privileges', fileUrl: new URL('../../../db/migrations/0012_runtime_schema_privileges.sql', import.meta.url) },
 ];
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
