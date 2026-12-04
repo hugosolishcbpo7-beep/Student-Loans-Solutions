@@ -13,7 +13,7 @@ const integerSetting = (name: string, fallback: number, min: number, max: number
 
 const requiredDatabaseUrl = (name: string): string => {
   const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required. Configure a PostgreSQL connection; PocketBase is not a fallback.`);
+  if (!value) throw new Error(`${name} is required. Configure PostgreSQL; PocketBase is not a fallback.`);
   let parsed: URL;
   try { parsed = new URL(value); } catch { throw new Error(`${name} must be a valid PostgreSQL URL.`); }
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || !parsed.hostname || !parsed.pathname.slice(1)) {
@@ -36,17 +36,20 @@ const poolConfig = (urlName: string, applicationName: string): PoolConfig => ({
 
 const attachPoolErrorHandler = (pool: Pool, label: string): Pool => {
   pool.on('error', (error: Error) => {
-    // Never log connection strings, query parameters, or customer data.
     console.error(`[aetherion-db] ${label} idle client error:`, error.message);
   });
   return pool;
 };
 
-/** Application pool. Its URL must authenticate as the least-privilege runtime role. */
-export const createRuntimePool = (): Pool =>
-  attachPoolErrorHandler(new Pool(poolConfig('DATABASE_URL', 'aetherion-boss-runtime')), 'runtime');
+let runtimePool: Pool | undefined;
 
-/** Migration pool. Kept separate and only used by the explicit migration command. */
+/** Singleton application pool; DATABASE_URL must authenticate as aetherion_runtime. */
+export const getRuntimePool = (): Pool => {
+  runtimePool ??= attachPoolErrorHandler(new Pool(poolConfig('DATABASE_URL', 'aetherion-boss-runtime')), 'runtime');
+  return runtimePool;
+};
+
+/** Separate elevated pool; used only by the explicit migration CLI. */
 export const createMigrationPool = (): Pool =>
   attachPoolErrorHandler(new Pool({
     ...poolConfig('MIGRATOR_DATABASE_URL', 'aetherion-boss-migrator'),
@@ -54,23 +57,23 @@ export const createMigrationPool = (): Pool =>
     min: 0,
   }), 'migrator');
 
-export const runtimePool = createRuntimePool();
-
 export const verifyDatabaseReadiness = async (): Promise<void> => {
-  const result = await runtimePool.query<{ database_name: string; current_role: string; migration_count: string | null }>(
-    `SELECT current_database() AS database_name,
-            current_user AS current_role,
+  const result = await getRuntimePool().query<{ current_role: string; migration_count: string }>(
+    `SELECT current_user AS current_role,
             (SELECT count(*)::text FROM platform.schema_migrations) AS migration_count`,
   );
   const row = result.rows[0];
   if (!row || Number(row.migration_count) < 4) {
     throw new Error('Aetherion database schema is not ready. Apply all first-party migrations with the dedicated migrator connection.');
   }
-  if (row.current_role === 'postgres' || row.current_role === 'aetherion_migrator') {
+  if (['postgres', 'aetherion_migrator'].includes(row.current_role)) {
     throw new Error('DATABASE_URL must use the restricted aetherion_runtime role, not a database owner or migrator role.');
   }
 };
 
 export const closeDatabasePools = async (): Promise<void> => {
-  await runtimePool.end();
+  if (!runtimePool) return;
+  const pool = runtimePool;
+  runtimePool = undefined;
+  await pool.end();
 };
