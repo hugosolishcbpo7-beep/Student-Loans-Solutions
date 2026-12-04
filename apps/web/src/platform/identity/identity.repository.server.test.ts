@@ -7,7 +7,11 @@ const hash = 'a'.repeat(64);
 const createPool = (responses: Array<{ rows: unknown[]; rowCount: number }>) => {
   const calls: Array<{ sql: string; values?: readonly unknown[] }> = [];
   const client: SqlTransactionClient = {
-    query: async (sql, values) => { calls.push({ sql, values }); return responses.shift() ?? { rows: [], rowCount: 0 }; },
+    query: async (sql, values) => {
+      calls.push({ sql, values });
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      return responses.shift() ?? { rows: [], rowCount: 0 };
+    },
     release: () => {},
   };
   return { calls, pool: { connect: async () => client } };
