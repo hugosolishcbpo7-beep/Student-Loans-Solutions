@@ -33,6 +33,10 @@ export const applyPlatformMigrations = async (
     if (!sql.trim()) throw new Error('Migration ' + migration.version + ' is empty.');
     const checksum = digest(sql);
     const outcome = await withTransaction(pool, async (client) => {
+      // The connection authenticates as aetherion_migrator. DDL is performed
+      // as the NOLOGIN schema owner so objects and default privileges have a
+      // stable owner independent of the operator account.
+      await client.query('SET LOCAL ROLE aetherion_owner');
       await client.query('SELECT pg_advisory_xact_lock(410234520001::bigint)');
       await client.query('CREATE SCHEMA IF NOT EXISTS platform');
       await client.query('CREATE TABLE IF NOT EXISTS platform.schema_migrations (' +
