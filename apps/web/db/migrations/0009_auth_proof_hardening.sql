@@ -2,7 +2,9 @@
 -- PIN digests are never returned to the application. Incorrect factor proofs
 -- are counted atomically against the five-attempt challenge ceiling.
 
-CREATE OR REPLACE FUNCTION identity.lookup_auth_challenge(p_challenge_hash char(64))
+DROP FUNCTION IF EXISTS identity.lookup_auth_challenge(char(64));
+
+CREATE FUNCTION identity.lookup_auth_challenge(p_challenge_hash char(64))
 RETURNS TABLE (
   challenge_id uuid,
   user_id uuid,
@@ -138,6 +140,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION identity.lookup_auth_challenge(char(64)) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION identity.lookup_auth_challenge(char(64)) TO aetherion_runtime;
 REVOKE ALL ON FUNCTION identity.record_totp_failure(char(64)) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION identity.record_totp_failure(char(64)) TO aetherion_runtime;
 
