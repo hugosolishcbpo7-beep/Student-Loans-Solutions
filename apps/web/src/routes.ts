@@ -9,6 +9,7 @@ export default [
 	route('sitemap.xml', 'routes/sitemap.xml.ts'),
 	route('robots.txt', 'routes/robots.txt.ts'),
 	route('api/health', 'routes/api.health.ts'),
+	route('api/health/ready', 'routes/api.health.ready.ts'),
 	route('api/request-password-reset', 'routes/api.request-password-reset.ts'),
 	route('api/auth', 'routes/api.auth.ts'),
 	route('api/crm', 'routes/api.crm.ts'),
