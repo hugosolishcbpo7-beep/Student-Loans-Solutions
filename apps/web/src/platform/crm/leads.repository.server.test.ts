@@ -8,7 +8,11 @@ const actorId = '20000000-0000-4000-8000-000000000002';
 const harness = (responses: Array<{ rows: unknown[]; rowCount: number }>) => {
   const calls: Array<{ sql: string; values?: readonly unknown[] }> = [];
   const client: SqlTransactionClient = {
-    query: async (sql, values) => { calls.push({ sql, values }); return responses.shift() ?? { rows: [], rowCount: 0 }; },
+    query: async (sql, values) => {
+      calls.push({ sql, values });
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      return responses.shift() ?? { rows: [], rowCount: 0 };
+    },
     release: () => {},
   };
   return { calls, pool: { connect: async () => client } };
