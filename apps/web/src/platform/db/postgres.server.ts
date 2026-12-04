@@ -66,8 +66,8 @@ export const verifyDatabaseReadiness = async (): Promise<void> => {
   if (!row || Number(row.migration_count) < 5) {
     throw new Error('Aetherion database schema is not ready. Apply all first-party migrations with the dedicated migrator connection.');
   }
-  if (['postgres', 'aetherion_migrator'].includes(row.current_role)) {
-    throw new Error('DATABASE_URL must use the restricted aetherion_runtime role, not a database owner or migrator role.');
+  if (row.current_role !== 'aetherion_runtime') {
+    throw new Error('DATABASE_URL must authenticate as the restricted aetherion_runtime role.');
   }
 };
 
