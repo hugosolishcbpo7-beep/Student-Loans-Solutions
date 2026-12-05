@@ -24,7 +24,9 @@ const schema = z.object({
   BACKUP_VERIFY: z.string().default('true').transform((v) => v === 'true'),
   PG_BIN: z.string().default(''),
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
-});
+  /** Public address used in signing and portal links. Required in production so links never follow a request's Host header. */
+  PUBLIC_BASE_URL: z.string().url().regex(/^https?:\/\//).optional(),
+}).refine((c) => c.NODE_ENV !== 'production' || !!c.PUBLIC_BASE_URL, { message: 'PUBLIC_BASE_URL is required in production (e.g. https://boss.example.com)', path: ['PUBLIC_BASE_URL'] });
 
 const raw = {
   ...process.env,
@@ -47,3 +49,7 @@ if (!parsed.success) {
   process.exit(1);
 }
 export const config = parsed.data;
+
+/** Base URL for links sent to clients: the configured public address, or (development only) the request's own origin. */
+export const publicBaseUrl = (req: { protocol: string; get(name: string): string | undefined }) =>
+  (config.PUBLIC_BASE_URL ?? `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');

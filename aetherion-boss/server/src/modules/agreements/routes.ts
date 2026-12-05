@@ -1,3 +1,4 @@
+import { publicBaseUrl } from '../../config.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { ah, forbidden, notFound, unauthorized } from '../../lib/errors.js';
@@ -72,7 +73,7 @@ agreementsRouter.get('/agreements/packets/:id', requirePerm('agreements.read'), 
   }));
 }));
 agreementsRouter.post('/agreements/packets/:id/send', requirePerm('agreements.send'), ah(async (req, res) => {
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = publicBaseUrl(req);
   res.json(await withTenant(req.principal!.tenantId!, (db) => sendPacket(db, req.principal!, req.params.id, base)));
 }));
 agreementsRouter.post('/agreements/packets/:id/countersign', requirePerm('agreements.send'), ah(async (req, res) => {

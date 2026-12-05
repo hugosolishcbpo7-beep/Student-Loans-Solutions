@@ -82,10 +82,17 @@ export const TRANSITIONS: Record<string, string[]> = {
   reconciled: [], failed: [],
 };
 export const APPROVAL_REQUIRED = new Set(['refunded', 'reversed', 'paid_out']);
+/** Accounts the payment state machine posts into (see transitionPayment). */
+const PAYMENT_ACCOUNTS = ['1000', '1100', '2100', '4000', '5000', '5200'];
 
 export async function createPayment(db: Db, p: Principal, input: { reference: string; direction: 'inbound' | 'outbound'; amount_minor: number; currency: string; counterparty: string; idempotency_key: string }) {
   const ex = await db.query(`SELECT * FROM payments WHERE tenant_id = $1 AND idempotency_key = $2`, [p.tenantId, input.idempotency_key]);
   if (ex.rowCount) return { payment: ex.rows[0], replayed: true };
+  // Never mix currencies in one set of books: a payment must be in the currency of the accounts it will post into.
+  const cur = input.currency.toUpperCase();
+  const books = [...new Set((await db.query(`SELECT currency FROM ledger_accounts WHERE code = ANY($1::text[])`, [PAYMENT_ACCOUNTS])).rows.map((r) => String(r.currency).trim()))];
+  if (books.length && books.some((c) => c !== cur))
+    throw new AppError(422, 'currency_not_supported', `This ledger keeps its books in ${books.join('/')}. A ${cur} payment cannot be posted into ${books.join('/')} accounts — record it in ${books[0]} or set up a ${cur} ledger first.`);
   const r = await db.query(
     `INSERT INTO payments (tenant_id, reference, direction, amount_minor, currency, counterparty, state, idempotency_key, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,'initiated',$7,$8) RETURNING *`,

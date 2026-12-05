@@ -10,7 +10,7 @@ import { rateLimit } from '../auth/ratelimit.js';
 import { withTenant, withPlatform, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { encrypt, randomToken, sha256 } from '../sentinel/crypto.js';
-import { config } from '../config.js';
+import { config, publicBaseUrl } from '../config.js';
 import { bus } from '../events/bus.js';
 import { storeDocument, readDocument } from './documents/store.js';
 import { sendPacket } from './agreements/service.js';
@@ -25,7 +25,7 @@ portalRouter.use('/portal', requireTenant);
 // ═════════ Staff side ═════════
 portalRouter.post('/portal/invites', requirePerm('portal.manage'), ah(async (req, res) => {
   const b = z.object({ lead_id: z.string().uuid() }).parse(req.body); const p = P(req);
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = publicBaseUrl(req);
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
     const lead = (await db.query(`SELECT * FROM leads WHERE id = $1`, [b.lead_id])).rows[0];
     if (!lead) throw notFound('Lead not found');
@@ -111,7 +111,7 @@ portalRouter.get('/portal/customer/agreements', requirePerm('portal.customer'), 
 }));
 /** Signed-in customers can open a fresh one-time signing link for their own pending agreement. */
 portalRouter.post('/portal/customer/agreements/:id/sign', requirePerm('portal.customer'), ah(async (req, res) => {
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = publicBaseUrl(req);
   res.json(await withTenant(P(req).tenantId!, async (db) => {
     const leadId = await myLead(db, P(req).userId);
     const pk = (await db.query(`SELECT p.*, (SELECT s.signed_at FROM agreement_signers s WHERE s.packet_id = p.id AND s.role = 'client') client_signed_at FROM agreement_packets p WHERE p.id = $1 AND p.lead_id = $2`, [req.params.id, leadId])).rows[0];
