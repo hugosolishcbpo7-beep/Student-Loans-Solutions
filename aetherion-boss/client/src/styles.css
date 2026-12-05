@@ -443,6 +443,14 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .slf-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin-bottom: 12px; } .slf-kv span { color: var(--muted); }
 .slf-portfolio .slf-card h2 { margin: 4px 0 10px; }
 .nowrap { white-space: nowrap; }
+.guide { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(139, 154, 192, .18); background: rgba(5, 12, 30, .45); }
+.guide h3 { margin: 0; font-size: 16px; } .guide-body { white-space: pre-wrap; margin: 8px 0; line-height: 1.55; }
+.cal-day h4 { margin: 14px 0 4px; color: var(--gold-hi); } .cal-day li.clickable:hover { background: rgba(212, 167, 58, .06); }
+.pick { list-style: none; margin: 4px 0 0; padding: 4px 8px; border: 1px solid rgba(139, 154, 192, .25); border-radius: 8px; } .pick li { padding: 3px 0; }
+.bars { display: grid; gap: 6px; } .bar-row { display: grid; grid-template-columns: minmax(90px, 32%) 1fr max-content; gap: 8px; align-items: center; font-size: 13px; }
+.bar-row > div { height: 10px; border-radius: 999px; background: rgba(139, 154, 192, .15); overflow: hidden; } .bar-row i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--cyan)); border-radius: 999px; }
+.slf-compose textarea { flex: 1; min-width: 220px; } .slf-compose { margin-bottom: 10px; }
+.slf-upload { margin: 6px 0 10px; }
 @media (max-width: 1100px) { .slf { grid-template-columns: 1fr; } .slf-left { border-right: 0; padding-right: 0; } .slf-favs { margin-left: 0; } }
 @media (max-width: 640px) { .slf-history li { grid-template-columns: 1fr; gap: 2px; } .slf-field { grid-template-columns: 1fr; } .slf-search { flex: 1 1 100%; } }
 

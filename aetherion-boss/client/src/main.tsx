@@ -30,6 +30,13 @@ const Workforce = lazy(() => import('./pages/Workforce'));
 const Cases = lazy(() => import('./pages/Cases'));
 const ClientFile = lazy(() => import('./pages/ClientFile'));
 const CRMPortfolio = lazy(() => import('./pages/CRMPortfolio'));
+const CRMM = () => import('./pages/CRMModules');
+const CrmGuidelines = lazy(() => CRMM().then((m) => ({ default: m.CrmGuidelines })));
+const CrmCalendar = lazy(() => CRMM().then((m) => ({ default: m.CrmCalendar })));
+const CrmBilling = lazy(() => CRMM().then((m) => ({ default: m.CrmBilling })));
+const CrmSms = lazy(() => CRMM().then((m) => ({ default: m.CrmSms })));
+const CrmReports = lazy(() => CRMM().then((m) => ({ default: () => <m.CrmReports /> })));
+const CrmInsights = lazy(() => CRMM().then((m) => ({ default: () => <m.CrmReports insights /> })));
 const Account = lazy(() => import('./pages/Account'));
 const BPO = lazy(() => import('./pages/BPO'));
 const Academy = lazy(() => import('./pages/Academy'));
@@ -192,6 +199,12 @@ function Shell() {
               <Route path="/crm" element={<CRM />} />
               <Route path="/crm/clients/:id" element={<ClientFile />} />
               <Route path="/crm/portfolio/:view" element={<CRMPortfolio />} />
+              <Route path="/crm/guidelines" element={<CrmGuidelines />} />
+              <Route path="/crm/calendar" element={<CrmCalendar />} />
+              <Route path="/crm/billing" element={<CrmBilling />} />
+              <Route path="/crm/sms" element={<CrmSms />} />
+              <Route path="/crm/reports" element={<CrmReports />} />
+              <Route path="/crm/insights" element={<CrmInsights />} />
               <Route path="/marketing" element={<Marketing />} />
               <Route path="/tasks" element={<Tasks />} />
               <Route path="/documents" element={<Documents />} />
@@ -232,4 +245,16 @@ function Root() {
 }
 
 window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof ApiError) e.preventDefault(); });
+// After a deploy, an open tab may request code chunks that no longer exist. Reload once to pick up the new build
+// (guarded so a genuinely broken deploy cannot cause a reload loop).
+window.addEventListener('vite:preloadError', (e) => {
+  try {
+    const last = Number(sessionStorage.getItem('aeth:chunk-reload') ?? 0);
+    if (Date.now() - last < 30_000) return;
+    sessionStorage.setItem('aeth:chunk-reload', String(Date.now()));
+  } catch { /* storage unavailable: still reload once */ }
+  e.preventDefault();
+  window.location.reload();
+});
+
 createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><AppProvider><Root /></AppProvider></BrowserRouter></StrictMode>);
