@@ -13,6 +13,7 @@ import { workforceRouter, bpoClientRouter } from './modules/workforce.routes.js'
 import { casesRouter } from './modules/cases.routes.js';
 import { clientFileRouter } from './modules/clientfile.routes.js';
 import { crmOpsRouter } from './modules/crmops.routes.js';
+import { intakePublicRouter, intakeAdminRouter } from './modules/intake.routes.js';
 import { academyRouter, certificateRouter } from './modules/academy.routes.js';
 import { portalRouter, portalPublicRouter } from './modules/portal.routes.js';
 import { opsRouter } from './ops/routes.js';
@@ -53,6 +54,7 @@ export function buildApp() {
 
   app.use('/api/integration', integrationRouter);   // Sun Studio callbacks (capability tokens only)
   app.use('/api/sign', signRouter);                 // one-time signing links (token only)
+  app.use('/api/public/intake', intakePublicRouter); // website inquiries (intake key only, rate-limited)
   app.use('/api/portal-activate', portalPublicRouter); // one-time customer portal activation
   app.use('/api/certificates', certificateRouter);   // public certificate verification
   app.use('/api', coreRouter);
@@ -63,6 +65,7 @@ export function buildApp() {
   authed.use(casesRouter);
   authed.use(clientFileRouter);
   authed.use(crmOpsRouter);
+  authed.use(intakeAdminRouter);
   authed.use(academyRouter);
   authed.use(portalRouter);
   authed.use(bpoClientRouter);

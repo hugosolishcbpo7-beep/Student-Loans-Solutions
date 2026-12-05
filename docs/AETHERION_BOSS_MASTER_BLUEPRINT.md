@@ -2,6 +2,21 @@
 
 > **One System. Every Business. Unlimited Possibilities.**
 
+> **Architecture decision (owner, 2026-12-05) — PocketBase retired.** PocketBase is a third-party system and is
+> **removed** from Aetherion BOSS. The authoritative backend is Aetherion's own first-party server on self-hosted
+> **PostgreSQL** (`aetherion-boss/`): identity and sessions (Sentinel), authorization, tenant isolation (row-level
+> security), CRM and client files, Agreement Center and e-signature, finance ledger, portals, System Designer,
+> audit chain and backups. Every statement below that names PocketBase as the application or CRM backend is
+> **superseded** by this decision; the rest of this blueprint remains the requirements baseline.
+> Status on branch `aetherion/boss-sunstudio-postgres`:
+> - `apps/pocketbase` and all PocketBase client code in `apps/web` are deleted. The public website posts inquiries to
+>   Aetherion's first-party intake API (`POST /api/public/intake/inquiries`, per-business intake keys stored hashed);
+>   `/login`, `/crm` and `/sign/:token` forward to Aetherion (`AETHERION_PUBLIC_URL`).
+> - Existing PocketBase data is **not** deleted by this change. It is moved with the tested importer
+>   (`npm run import:pocketbase` in `aetherion-boss/`, see `aetherion-boss/docs/POCKETBASE_MIGRATION.md`) once the owner
+>   provides a copy of the production `pb_data` folder and approves the cut-over. Until then the production site keeps
+>   running its currently deployed version; nothing is deployed from this branch without owner approval.
+
 | Document control | Value |
 |---|---|
 | Product | **Aetherion BOSS — Business Operating System Superplatform** |

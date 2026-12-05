@@ -5,9 +5,9 @@
   "private": true,
   "scripts": {
     "setup": "bun install",
-    "dev": "concurrently --kill-others --raw \"npm run dev --prefix apps/web\" \"npm run dev --prefix apps/pocketbase\"",
+    "dev": "npm run dev --prefix apps/web",
     "build": "concurrently --raw \"npm run build --prefix apps/web\"",
-    "start": "concurrently --kill-others --raw \"npm run start --prefix apps/web\" \"npm run start --prefix apps/pocketbase\"",
+    "start": "npm run start --prefix apps/web",
     "lint": "concurrently --raw \"npm run lint --prefix apps/web\"",
     "typecheck": "concurrently --raw \"npm run typecheck --prefix apps/web\""
   },

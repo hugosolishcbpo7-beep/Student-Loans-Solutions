@@ -8,7 +8,7 @@
 import { createRequestHandler } from '@react-router/express';
 import express from 'express';
 import { createRealtimeServer } from '@/lib/realtime.server';
-import { realtime as realtimeDefinition } from '@/realtime/handler.server';
+
 
 export const app = express();
 
@@ -20,4 +20,5 @@ app.use(
 	}),
 );
 
-export const realtime = createRealtimeServer({ definition: realtimeDefinition });
+// PocketBase realtime feed removed (first-party Aetherion replaces it): the server runs with no channels.
+export const realtime = createRealtimeServer({ definition: null });

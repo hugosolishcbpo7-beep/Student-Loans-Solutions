@@ -44,6 +44,7 @@ export default function Tenants() {
             <input placeholder="Vertical" value={nb.vertical} onChange={(e) => setNb({ ...nb, vertical: e.target.value })} /><input placeholder="Disclosures (optional)" value={nb.disclosures} onChange={(e) => setNb({ ...nb, disclosures: e.target.value })} />
             <button className="btn btn-gold" disabled={!/^[a-z0-9-]{2,60}$/.test(nb.slug) || nb.name.length < 2 || !nb.vertical} title="Slug (a-z, 0-9, -), name and vertical are required" onClick={() => run(async () => { await api('/tenant/businesses', { body: { ...nb, disclosures: nb.disclosures || undefined } }); setNb({ slug: '', name: '', vertical: '', disclosures: '' }); structure.reload(); })}>Add business</button></div>}
         </Panel>
+        {can('tenant.manage') && <IntakeKeys businesses={structure.data.businesses} />}
         {can('users.manage') && <div className="grid-2">
           <Panel title="Users">
             <table className="table compact"><tbody>{users.data?.map((u: any) => <tr key={u.id}><td>{u.display_name}<br /><small className="muted">{u.email}</small></td><td>{u.roles.join(', ')}</td><td>{u.mfa_required && <Badge tone="cyan">PIN</Badge>}</td></tr>)}</tbody></table>
@@ -71,5 +72,31 @@ function RolesPanel({ roles, onSaved, setErr }: { roles: any[]; onSaved: () => v
     <div className="perm-grid">{Object.entries(perms.data?.permissions ?? {}).filter(([k]) => k !== 'platform.admin').map(([k, d]) => <label key={k} className="check" title={d as string}><input type="checkbox" checked={r.permissions.includes(k)} onChange={(e) => setR({ ...r, permissions: e.target.checked ? [...r.permissions, k] : r.permissions.filter((x) => x !== k) })} />{k}</label>)}</div>
     <button className="btn btn-gold" disabled={!/^[a-z][a-z0-9_]{1,40}$/.test(r.key) || r.name.length < 2 || !r.permissions.length} title="Key (lowercase), name and at least one permission are required" onClick={async () => { setErr(null); try { await api('/tenant/roles', { body: r }); setR({ key: '', name: '', permissions: [] }); onSaved(); } catch (e) { setErr(e); } }}>Create role</button>
     <p className="muted small">Enforced on the server. You cannot grant permissions you do not hold, and platform permissions cannot be granted by a tenant.</p>
+  </Panel>;
+}
+
+/** Website intake keys: let a business's website send inquiries into the CRM (first-party; replaces PocketBase). */
+const INTAKE_FILE_TYPES: [string, string][] = [['student_loan', 'Student Loan'], ['debt_validation', 'Debt Validation'], ['debt_settlement', 'Debt Settlement'], ['mca_financing', 'MCA Financing'], ['mca_debt_resolution', 'MCA Debt Resolution'], ['general', 'General']];
+function IntakeKeys({ businesses }: { businesses: any[] }) {
+  const keys = useLoad(() => api('/tenant/intake-keys'));
+  const [f, setF] = useState({ business_id: businesses[0]?.id ?? '', label: '', file_type: 'student_loan' });
+  const [created, setCreated] = useState<any>(null); const [err, setErr] = useState<unknown>(null);
+  const run = async (fn: () => Promise<unknown>) => { setErr(null); try { await fn(); keys.reload(); } catch (e) { setErr(e); } };
+  return <Panel title="Website intake">
+    <p className="muted small">A website sends inquiries to Aetherion with an intake key. Each key belongs to one business; inquiries become CRM leads in that business. Keys are stored only as a hash and shown once.</p>
+    <ErrorNote error={err ?? keys.error} />
+    {created && <div className="note" role="status"><b>New key for {created.label} — copy it now; it will not be shown again.</b><code className="selectable">{created.key}</code>
+      <small className="muted">Set it on the website server as AETHERION_INTAKE_KEY, with AETHERION_URL pointing at this Aetherion server.</small><div><button className="btn sm" onClick={() => setCreated(null)}>I have stored it</button></div></div>}
+    <div className="row wrap">
+      <select aria-label="Business" value={f.business_id} onChange={(e) => setF({ ...f, business_id: e.target.value })}>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+      <input aria-label="Key label" placeholder="Label (e.g. studentloanssolutions.com)" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} />
+      <select aria-label="File type for new leads" value={f.file_type} onChange={(e) => setF({ ...f, file_type: e.target.value })}>{INTAKE_FILE_TYPES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+      <button className="btn btn-gold" disabled={!f.business_id || f.label.trim().length < 2} onClick={() => run(async () => { setCreated(await api('/tenant/intake-keys', { body: { ...f, label: f.label.trim() } })); setF({ ...f, label: '' }); })}>Create intake key</button>
+    </div>
+    {keys.data?.length ? <table className="table"><thead><tr><th>Label</th><th>Business</th><th>New leads as</th><th>Key</th><th>Last used</th><th>Status</th><th /></tr></thead>
+      <tbody>{keys.data.map((k: any) => <tr key={k.id}><td>{k.label}</td><td>{k.business_name}</td><td>{k.file_type.replace(/_/g, ' ')}</td><td><code>{k.key_prefix}…</code></td><td>{k.last_used_at ? when(k.last_used_at) : 'never'}</td>
+        <td>{k.revoked_at ? <Badge tone="muted">revoked</Badge> : <Badge tone="ok">active</Badge>}</td>
+        <td>{!k.revoked_at && <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Revoke the key “${k.label}”? The website using it will stop sending inquiries immediately.`)) run(() => api(`/tenant/intake-keys/${k.id}/revoke`, { body: {} })); }}>Revoke</button>}</td></tr>)}</tbody></table>
+      : <p className="muted small">No intake keys yet.</p>}
   </Panel>;
 }
