@@ -1,0 +1,431 @@
+/**
+ * Client File — the complete debt-relief / student-loan client record (staff side + consumer portal).
+ *
+ * Protections built in (not left to process):
+ *  - SSN is encrypted (AES-256-GCM, bound to the client id); only the last 4 are ever returned. Revealing the full
+ *    number needs `crm.pii` and is written to the tamper-evident audit log.
+ *  - Full card / account numbers are never accepted: debts carry the last 4 digits only.
+ *  - Advance-fee rule: client deposits accumulate in the client's own savings. A program fee is fixed and earned only
+ *    when a settlement is accepted WITH a recorded client authorization, per settled debt, proportional to its
+ *    enrolled balance.
+ *  - A settlement cannot be accepted unless projected savings cover its first payment and the fee.
+ *  - Enrollment checks the monthly deposit against the client's budget; overriding needs a written reason (audited).
+ * Every change lands in the client's history (activities) and the audit chain. Tenant isolation is enforced by RLS.
+ */
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import { ah, AppError, badRequest, conflict, notFound } from '../lib/errors.js';
+import { requirePerm, requireTenant } from '../auth/service.js';
+import { withTenant, type Db } from '../db/pool.js';
+import { audit } from '../sentinel/audit.js';
+import { encrypt, decrypt } from '../sentinel/crypto.js';
+
+export const clientFileRouter = Router();
+clientFileRouter.use('/crm', requireTenant);
+const P = (req: Request) => req.principal!;
+
+const money = z.number().int().min(0).max(1e12);
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid date');
+const uuid = z.string().uuid();
+export const clientNo = (seq: number) => `CL-${String(seq).padStart(4, '0')}`;
+const isoDate = (v: string | Date) => (typeof v === 'string' ? v.slice(0, 10) : v.toISOString().slice(0, 10));
+
+export const FILE_TYPES = ['general', 'student_loan', 'debt_settlement', 'mca_financing', 'mca_debt_resolution', 'auto_refinance', 'medical_bills', 'personal_loan', 'debt_validation'] as const;
+export const DEBT_KINDS = ['credit_card', 'medical', 'personal_loan', 'student_loan_federal', 'student_loan_private', 'auto', 'collection', 'mca', 'other'] as const;
+export const INCOME_CATEGORIES = ['wages', 'self_employment', 'benefits', 'support', 'other_income'] as const;
+export const EXPENSE_CATEGORIES = ['housing', 'utilities', 'food', 'transportation', 'insurance', 'medical', 'childcare', 'education', 'debt_payments', 'other_expense'] as const;
+
+async function activity(db: Db, p: { tenantId: string | null; userId: string }, leadId: string, kind: string, body: string, actorType = 'user') {
+  await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type, actor_id) VALUES ($1,'lead',$2,$3,$4,$5,$6)`,
+    [p.tenantId, leadId, kind, body.slice(0, 2000), actorType, p.userId]);
+}
+async function loadLead(db: Db, id: string, lock = false) {
+  const l = (await db.query(`SELECT * FROM leads WHERE id = $1 ${lock ? 'FOR UPDATE' : ''}`, [id])).rows[0];
+  if (!l) throw notFound('Client not found');
+  return l;
+}
+const fmt = (minor: number) => `$${(minor / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Monthly budget totals. */
+async function budgetOf(db: Db, leadId: string) {
+  const items = (await db.query(`SELECT * FROM budget_items WHERE lead_id = $1 ORDER BY direction DESC, created_at`, [leadId])).rows;
+  const income = items.filter((i) => i.direction === 'income').reduce((s, i) => s + i.amount_minor, 0);
+  const expenses = items.filter((i) => i.direction === 'expense').reduce((s, i) => s + i.amount_minor, 0);
+  return { items, income_minor: income, expenses_minor: expenses, net_minor: income - expenses };
+}
+
+/** Projected savings on a date: deposits (cleared, or still scheduled and due by then) minus every accepted settlement's amount and fee. */
+async function availableBy(db: Db, enrollmentId: string, leadId: string, on: string, excludeOfferId?: string) {
+  const dep = (await db.query(`SELECT coalesce(sum(amount_minor),0)::bigint n FROM program_deposits WHERE enrollment_id = $1 AND (status = 'cleared' OR (status = 'scheduled' AND due_date <= $2::date))`, [enrollmentId, on])).rows[0].n;
+  const committed = (await db.query(`SELECT coalesce(sum(amount_minor + coalesce(fee_minor,0)),0)::bigint n FROM settlement_offers WHERE lead_id = $1 AND status = 'accepted' AND id IS DISTINCT FROM $2::uuid`, [leadId, excludeOfferId ?? null])).rows[0].n;
+  return dep - committed;
+}
+async function openEnrollment(db: Db, leadId: string) {
+  return (await db.query(`SELECT * FROM program_enrollments WHERE lead_id = $1 AND status IN ('draft','active','paused')`, [leadId])).rows[0] ?? null;
+}
+
+/** Accept an offer. Shared by staff (recorded call / signed document) and the consumer portal (client clicks approve). */
+async function acceptOffer(db: Db, p: { tenantId: string | null; userId: string }, offerId: string, method: 'portal' | 'recorded_call' | 'signed_document', authorizedBy: string, leadScope?: string) {
+  const o = (await db.query(`SELECT * FROM settlement_offers WHERE id = $1 FOR UPDATE`, [offerId])).rows[0];
+  if (!o || (leadScope && o.lead_id !== leadScope)) throw notFound('Offer not found');
+  if (o.status !== 'proposed') throw conflict(`Offer is ${o.status}`);
+  if (o.expires_on && isoDate(o.expires_on) < new Date().toISOString().slice(0, 10)) throw conflict('Offer has expired');
+  const debt = (await db.query(`SELECT * FROM client_debts WHERE id = $1 FOR UPDATE`, [o.debt_id])).rows[0];
+  const enr = await openEnrollment(db, o.lead_id);
+  if (!enr || enr.status !== 'active') throw new AppError(409, 'enrollment_not_active', 'The client needs an active program enrollment before a settlement can be accepted');
+  const basis = debt.enrolled_balance_minor ?? debt.current_balance_minor;
+  const fee = Math.round((basis * enr.fee_bp) / 10000);
+  const firstPayment = Math.ceil(o.amount_minor / o.installments);
+  const available = await availableBy(db, enr.id, o.lead_id, isoDate(o.first_payment_date), o.id);
+  if (available < firstPayment + fee) throw new AppError(409, 'insufficient_savings', `Projected savings by the first payment date (${fmt(Math.max(0, available))}) do not cover the first payment plus fee (${fmt(firstPayment + fee)})`, { available_minor: available, required_minor: firstPayment + fee });
+  const r = (await db.query(`UPDATE settlement_offers SET status = 'accepted', fee_minor = $2, client_authorized_at = now(), client_authorization_method = $3, client_authorized_by = $4, decided_at = now() WHERE id = $1 RETURNING *`,
+    [o.id, fee, method, authorizedBy])).rows[0];
+  await db.query(`UPDATE settlement_offers SET status = 'withdrawn', decided_at = now() WHERE debt_id = $1 AND status = 'proposed' AND id <> $2`, [o.debt_id, o.id]);
+  await db.query(`UPDATE client_debts SET status = 'settled', updated_at = now() WHERE id = $1`, [o.debt_id]);
+  await activity(db, p, o.lead_id, 'settlement', `Settlement accepted with ${debt.creditor_name}: ${fmt(o.amount_minor)} in ${o.installments} payment(s); fee ${fmt(fee)}. Client authorization: ${method.replace('_', ' ')}.`, method === 'portal' ? 'customer' : 'user');
+  await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.settlement.accepted', targetType: 'settlement_offer', targetId: o.id,
+    detail: { debt_id: o.debt_id, amount_minor: o.amount_minor, fee_minor: fee, method } });
+  return r;
+}
+
+// ═════════ Client file (one call: everything the client dashboard shows) ═════════
+clientFileRouter.get('/crm/clients/:id/file', requirePerm('crm.read'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const l = (await db.query(`SELECT l.*, b.name business_name, o.display_name owner_name, s.display_name secondary_owner_name, a.name account_name
+      FROM leads l LEFT JOIN businesses b ON b.id = l.business_id LEFT JOIN users o ON o.id = l.owner_user_id LEFT JOIN users s ON s.id = l.secondary_owner_user_id
+      LEFT JOIN accounts a ON a.id = l.account_id WHERE l.id = $1`, [id])).rows[0];
+    if (!l) throw notFound('Client not found');
+    const { ssn_enc: _omit, ...profile } = l;
+    const debts = (await db.query(`SELECT * FROM client_debts WHERE lead_id = $1 ORDER BY (status IN ('withdrawn','excluded')), created_at`, [id])).rows;
+    const enrollment = (await db.query(`SELECT * FROM program_enrollments WHERE lead_id = $1 ORDER BY created_at DESC LIMIT 1`, [id])).rows[0] ?? null;
+    const deposits = enrollment ? (await db.query(`SELECT * FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [enrollment.id])).rows : [];
+    const offers = (await db.query(`SELECT o.*, d.creditor_name FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id WHERE o.lead_id = $1 ORDER BY o.created_at DESC`, [id])).rows;
+    const live = debts.filter((d) => !['withdrawn', 'excluded'].includes(d.status));
+    const savings = enrollment ? {
+      cleared_minor: deposits.filter((d) => d.status === 'cleared').reduce((s, d) => s + d.amount_minor, 0),
+      scheduled_minor: deposits.filter((d) => d.status === 'scheduled').reduce((s, d) => s + d.amount_minor, 0),
+      committed_minor: offers.filter((o) => o.status === 'accepted').reduce((s, o) => s + o.amount_minor + (o.fee_minor ?? 0), 0),
+      fees_earned_minor: offers.filter((o) => o.status === 'accepted').reduce((s, o) => s + (o.fee_minor ?? 0), 0),
+    } : null;
+    // Funding preview for open offers so negotiators see, before asking the client, whether an offer can be accepted.
+    const withFunding = [];
+    for (const o of offers) {
+      if (o.status !== 'proposed' || !enrollment) { withFunding.push({ ...o, funding: null }); continue; }
+      const debt = debts.find((d) => d.id === o.debt_id);
+      const fee = Math.round(((debt?.enrolled_balance_minor ?? debt?.current_balance_minor ?? 0) * enrollment.fee_bp) / 10000);
+      const need = Math.ceil(o.amount_minor / o.installments) + fee;
+      const have = await availableBy(db, enrollment.id, id, isoDate(o.first_payment_date));
+      withFunding.push({ ...o, funding: { required_minor: need, projected_minor: have, fee_minor: fee, covered: have >= need,
+        savings_pct_of_balance: debt ? Math.round((1 - o.amount_minor / Math.max(1, debt.current_balance_minor)) * 100) : null } });
+    }
+    return {
+      client: { ...profile, client_no: clientNo(l.client_seq), ssn_masked: l.ssn_last4 ? `***-**-${l.ssn_last4}` : null },
+      favorite: (await db.query(`SELECT 1 FROM client_favorites WHERE user_id = $1 AND lead_id = $2`, [p.userId, id])).rowCount === 1,
+      totals: {
+        debts: live.length,
+        total_balance_minor: live.reduce((s, d) => s + d.current_balance_minor, 0),
+        enrolled_balance_minor: live.filter((d) => ['enrolled', 'in_negotiation', 'settled'].includes(d.status)).reduce((s, d) => s + (d.enrolled_balance_minor ?? d.current_balance_minor), 0),
+        settled: debts.filter((d) => d.status === 'settled').length,
+        student_loans: live.filter((d) => d.kind.startsWith('student_loan')).length,
+      },
+      debts, budget: await budgetOf(db, id), enrollment, deposits, savings, offers: withFunding,
+      alerts: (await db.query(`SELECT * FROM client_alerts WHERE lead_id = $1 AND dismissed_at IS NULL ORDER BY (severity = 'critical') DESC, (severity = 'warning') DESC, created_at DESC`, [id])).rows,
+      history: (await db.query(`SELECT a.*, u.display_name actor_name FROM activities a LEFT JOIN users u ON u.id::text = a.actor_id WHERE a.subject_type = 'lead' AND a.subject_id = $1 ORDER BY a.created_at DESC LIMIT 300`, [id])).rows,
+      tasks: (await db.query(`SELECT * FROM tasks WHERE related_type = 'lead' AND related_id = $1 ORDER BY (status IN ('done','cancelled')), due_at NULLS LAST`, [id])).rows,
+      cases: (await db.query(`SELECT c.id, c.case_number, c.title, c.status, c.updated_at, t.name type_name FROM cases c JOIN case_types t ON t.id = c.case_type_id WHERE c.lead_id = $1 ORDER BY c.updated_at DESC`, [id])).rows,
+    };
+  }));
+}));
+
+// ═════════ Profile ═════════
+const profileBody = z.object({
+  first_name: z.string().min(1).max(80).optional(), last_name: z.string().max(80).optional(),
+  email: z.string().email().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
+  file_type: z.enum(FILE_TYPES).optional(),
+  secondary_owner_user_id: uuid.nullable().optional(),
+  dob: date.nullable().optional(),
+  ssn: z.string().transform((v) => v.replace(/[\s-]/g, '')).pipe(z.string().regex(/^\d{9}$/, 'SSN must be 9 digits')).nullable().optional(),
+  address_line1: z.string().max(120).nullable().optional(), address_line2: z.string().max(120).nullable().optional(),
+  city: z.string().max(80).nullable().optional(), state: z.string().regex(/^[A-Za-z]{2}$/).transform((s) => s.toUpperCase()).nullable().optional(),
+  postal_code: z.string().regex(/^\d{5}(-\d{4})?$/).nullable().optional(),
+}).strict();
+clientFileRouter.patch('/crm/clients/:id/profile', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id); const b = profileBody.parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id, true);
+    if (b.secondary_owner_user_id) {
+      const ok = (await db.query(`SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2 AND status = 'active'`, [b.secondary_owner_user_id, p.tenantId])).rowCount;
+      if (!ok) throw badRequest('Secondary assignment must be an active user of this tenant');
+    }
+    const sets: [string, unknown][] = Object.entries(b).filter(([k, v]) => v !== undefined && k !== 'ssn');
+    if (b.ssn !== undefined) {
+      sets.push(['ssn_enc', b.ssn === null ? null : encrypt(b.ssn, `ssn:${id}`)]);
+      sets.push(['ssn_last4', b.ssn === null ? null : b.ssn.slice(-4)]);
+    }
+    const changed = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
+    if (sets.length) {
+      // Column names come only from the strict zod schema above (plus the two SSN columns) — never from user input.
+      await db.query(`UPDATE leads SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1`, [id, ...sets.map(([, v]) => v)]);
+      await activity(db, p, id, 'profile', `Profile updated: ${changed.map((k) => k.replace(/_/g, ' ')).join(', ')}`);
+      await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.client.profile_updated', targetType: 'lead', targetId: id, detail: { fields: changed } });
+    }
+    const { ssn_enc: _omit, ...l } = await loadLead(db, id);
+    return { ...l, client_no: clientNo(l.client_seq), ssn_masked: l.ssn_last4 ? `***-**-${l.ssn_last4}` : null };
+  }));
+}));
+
+/** Full SSN — separate permission, POST (never cached), a stated reason and an audit entry every time. */
+clientFileRouter.post('/crm/clients/:id/ssn/reveal', requirePerm('crm.pii'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
+  res.set('Cache-Control', 'no-store');
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const l = await loadLead(db, id);
+    if (!l.ssn_enc) throw notFound('No SSN on file');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.pii.ssn_revealed', targetType: 'lead', targetId: id, detail: { reason: b.reason } });
+    await activity(db, p, id, 'profile', `Full SSN viewed (reason: ${b.reason})`);
+    const s = decrypt(l.ssn_enc, `ssn:${id}`);
+    return { ssn: `${s.slice(0, 3)}-${s.slice(3, 5)}-${s.slice(5)}` };
+  }));
+}));
+
+// ═════════ Debts & creditors ═════════
+const debtFields = {
+  kind: z.enum(DEBT_KINDS), creditor_name: z.string().trim().min(2).max(120), collector_name: z.string().trim().max(120).nullable().optional(),
+  account_last4: z.string().regex(/^\d{4}$/, 'Enter only the last 4 digits — full account numbers are not stored').nullable().optional(),
+  original_balance_minor: money.nullable().optional(), current_balance_minor: money,
+  apr_bp: z.number().int().min(0).max(10000).nullable().optional(), monthly_payment_minor: money.nullable().optional(),
+  delinquency_days: z.number().int().min(0).max(10000).nullable().optional(),
+  servicer: z.string().max(120).nullable().optional(),
+  loan_program: z.enum(['direct_subsidized', 'direct_unsubsidized', 'direct_plus', 'direct_consolidation', 'ffel', 'perkins', 'private']).nullable().optional(),
+  repayment_plan: z.enum(['standard', 'graduated', 'extended', 'income_driven', 'other']).nullable().optional(),
+  loan_status: z.enum(['in_school', 'grace', 'in_repayment', 'deferment', 'forbearance', 'delinquent', 'default']).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+};
+const debtBody = z.object(debtFields).strict();
+const debtPatch = z.object({ ...debtFields, status: z.enum(['pending_review', 'excluded', 'in_negotiation', 'paid_off', 'withdrawn']) }).partial().strict();
+clientFileRouter.post('/crm/clients/:id/debts', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id); const b = debtBody.parse(req.body);
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id);
+    const cols = Object.keys(b);
+    const d = (await db.query(`INSERT INTO client_debts (tenant_id, lead_id, created_by, ${cols.join(', ')}) VALUES ($1,$2,$3,${cols.map((_, i) => `$${i + 4}`).join(',')}) RETURNING *`,
+      [p.tenantId, id, p.userId, ...cols.map((k) => (b as Record<string, unknown>)[k] ?? null)])).rows[0];
+    await activity(db, p, id, 'debt', `Debt added: ${d.creditor_name}${d.account_last4 ? ` (…${d.account_last4})` : ''}, balance ${fmt(d.current_balance_minor)}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.debt.created', targetType: 'client_debt', targetId: d.id });
+    return d;
+  }));
+}));
+clientFileRouter.patch('/crm/debts/:debtId', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const debtId = uuid.parse(req.params.debtId); const b = debtPatch.parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const prev = (await db.query(`SELECT * FROM client_debts WHERE id = $1 FOR UPDATE`, [debtId])).rows[0];
+    if (!prev) throw notFound('Debt not found');
+    if (prev.status === 'settled') throw conflict('Settled debts are frozen; record changes as a note');
+    if (b.status === 'in_negotiation' && !['enrolled', 'in_negotiation'].includes(prev.status)) throw conflict('Only enrolled debts can go into negotiation');
+    const sets = Object.entries(b).filter(([, v]) => v !== undefined);
+    if (!sets.length) return prev;
+    const d = (await db.query(`UPDATE client_debts SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, [debtId, ...sets.map(([, v]) => v)])).rows[0];
+    await activity(db, p, d.lead_id, 'debt', `Debt updated: ${d.creditor_name} — ${sets.map(([k]) => k.replace(/_/g, ' ')).join(', ')}${b.status && b.status !== prev.status ? ` (${prev.status} → ${b.status})` : ''}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.debt.updated', targetType: 'client_debt', targetId: d.id, detail: { fields: sets.map(([k]) => k) } });
+    return d;
+  }));
+}));
+
+// ═════════ Budget ═════════
+clientFileRouter.post('/crm/clients/:id/budget', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({ direction: z.enum(['income', 'expense']), category: z.enum([...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES]), label: z.string().trim().min(1).max(80), amount_minor: money }).strict().parse(req.body);
+  if ((b.direction === 'income') !== (INCOME_CATEGORIES as readonly string[]).includes(b.category)) throw badRequest(`Category ${b.category} does not belong to ${b.direction}`);
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id);
+    await db.query(`INSERT INTO budget_items (tenant_id, lead_id, direction, category, label, amount_minor) VALUES ($1,$2,$3,$4,$5,$6)`, [p.tenantId, id, b.direction, b.category, b.label, b.amount_minor]);
+    await activity(db, p, id, 'budget', `Budget ${b.direction} added: ${b.label} ${fmt(b.amount_minor)}/mo`);
+    return budgetOf(db, id);
+  }));
+}));
+clientFileRouter.delete('/crm/budget/:itemId', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const itemId = uuid.parse(req.params.itemId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const it = (await db.query(`DELETE FROM budget_items WHERE id = $1 RETURNING *`, [itemId])).rows[0];
+    if (!it) throw notFound('Budget line not found');
+    await activity(db, p, it.lead_id, 'budget', `Budget ${it.direction} removed: ${it.label} ${fmt(it.amount_minor)}/mo`);
+    return budgetOf(db, it.lead_id);
+  }));
+}));
+
+// ═════════ Program enrollment & deposit schedule ═════════
+clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({
+    program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']), term_months: z.number().int().min(3).max(84),
+    first_deposit_date: date, monthly_deposit_minor: money.refine((v) => v > 0, 'Deposit must be positive'), fee_bp: z.number().int().min(0).max(3500),
+    debt_ids: z.array(uuid).min(1).max(100), affordability_override_reason: z.string().trim().min(10).max(500).optional(),
+  }).strict().parse(req.body);
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id, true);
+    if (await openEnrollment(db, id)) throw conflict('This client already has an open program enrollment');
+    const debts = (await db.query(`SELECT * FROM client_debts WHERE id = ANY($1::uuid[]) AND lead_id = $2 FOR UPDATE`, [b.debt_ids, id])).rows;
+    if (debts.length !== new Set(b.debt_ids).size) throw badRequest('Every debt must belong to this client');
+    const bad = debts.filter((d) => d.status !== 'pending_review');
+    if (bad.length) throw conflict(`Only debts pending review can be enrolled (${bad.map((d) => d.creditor_name).join(', ')})`);
+    const budget = await budgetOf(db, id);
+    const affordable = budget.items.length > 0 && budget.net_minor >= b.monthly_deposit_minor;
+    if (!affordable && !b.affordability_override_reason)
+      throw new AppError(422, 'not_affordable', budget.items.length ? `The monthly deposit (${fmt(b.monthly_deposit_minor)}) exceeds the client's budget surplus (${fmt(budget.net_minor)})` : 'Complete the client budget before enrolling', { net_minor: budget.net_minor });
+    const enrolled = debts.reduce((s, d) => s + d.current_balance_minor, 0);
+    const e = (await db.query(`INSERT INTO program_enrollments (tenant_id, lead_id, program, term_months, first_deposit_date, monthly_deposit_minor, fee_bp, enrolled_debt_minor, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, [p.tenantId, id, b.program, b.term_months, b.first_deposit_date, b.monthly_deposit_minor, b.fee_bp, enrolled, p.userId])).rows[0];
+    await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor)
+      SELECT $1, $2, g, ($3::date + (g - 1) * interval '1 month')::date, $4 FROM generate_series(1, $5::int) g`, [p.tenantId, e.id, b.first_deposit_date, b.monthly_deposit_minor, b.term_months]);
+    await db.query(`UPDATE client_debts SET status = 'enrolled', enrolled_balance_minor = current_balance_minor, updated_at = now() WHERE id = ANY($1::uuid[])`, [b.debt_ids]);
+    await activity(db, p, id, 'enrollment', `Enrollment drafted: ${b.program.replace(/_/g, ' ')}, ${debts.length} debt(s) totalling ${fmt(enrolled)}, ${b.term_months} × ${fmt(b.monthly_deposit_minor)} deposits from ${b.first_deposit_date}${affordable ? '' : ` — affordability override: ${b.affordability_override_reason}`}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.created', targetType: 'program_enrollment', targetId: e.id,
+      detail: { debts: debts.length, enrolled_minor: enrolled, affordability_override: affordable ? null : b.affordability_override_reason } });
+    return e;
+  }));
+}));
+const ENROLLMENT_ACTIONS: Record<string, { from: string[]; to: string }> = {
+  activate: { from: ['draft'], to: 'active' }, pause: { from: ['active'], to: 'paused' }, resume: { from: ['paused'], to: 'active' }, cancel: { from: ['draft', 'active', 'paused'], to: 'cancelled' },
+};
+clientFileRouter.post('/crm/enrollments/:eid/:action', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const action = z.enum(['activate', 'pause', 'resume', 'cancel']).parse(req.params.action);
+  const b = z.object({ reason: z.string().trim().min(3).max(500).optional() }).strict().parse(req.body ?? {});
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    const { from, to } = ENROLLMENT_ACTIONS[action];
+    if (!from.includes(e.status)) throw conflict(`Cannot ${action} an enrollment that is ${e.status}`);
+    if (action === 'cancel' && !b.reason) throw badRequest('A cancellation reason is required');
+    const r = (await db.query(`UPDATE program_enrollments SET status = $2, activated_at = CASE WHEN $2 = 'active' THEN coalesce(activated_at, now()) ELSE activated_at END,
+      cancelled_at = CASE WHEN $2 = 'cancelled' THEN now() ELSE cancelled_at END, cancel_reason = coalesce($3, cancel_reason) WHERE id = $1 RETURNING *`, [eid, to, b.reason ?? null])).rows[0];
+    if (to === 'cancelled') {
+      await db.query(`UPDATE program_deposits SET status = 'cancelled', status_at = now() WHERE enrollment_id = $1 AND status = 'scheduled'`, [eid]);
+      await db.query(`UPDATE client_debts SET status = 'pending_review', updated_at = now() WHERE lead_id = $1 AND status IN ('enrolled','in_negotiation')`, [e.lead_id]);
+      await db.query(`UPDATE settlement_offers SET status = 'withdrawn', decided_at = now() WHERE lead_id = $1 AND status = 'proposed'`, [e.lead_id]);
+    }
+    await activity(db, p, e.lead_id, 'enrollment', `Enrollment ${e.status} → ${to}${b.reason ? ` (${b.reason})` : ''}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: `crm.enrollment.${action}`, targetType: 'program_enrollment', targetId: eid, detail: b.reason ? { reason: b.reason } : {} });
+    return r;
+  }));
+}));
+/** Record what happened to a scheduled deposit (cleared / returned / skipped). Money movement is a finance action. */
+clientFileRouter.post('/crm/deposits/:depId/status', requirePerm('finance.post'), ah(async (req, res) => {
+  const p = P(req); const depId = uuid.parse(req.params.depId);
+  const b = z.object({ status: z.enum(['cleared', 'returned', 'skipped']) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const d = (await db.query(`SELECT d.*, e.lead_id, e.status enrollment_status FROM program_deposits d JOIN program_enrollments e ON e.id = d.enrollment_id WHERE d.id = $1 FOR UPDATE OF d`, [depId])).rows[0];
+    if (!d) throw notFound('Deposit not found');
+    if (d.status !== 'scheduled') throw conflict(`Deposit is already ${d.status}`);
+    if (d.enrollment_status !== 'active') throw conflict('Deposits can only be recorded on an active enrollment');
+    const r = (await db.query(`UPDATE program_deposits SET status = $2, status_at = now() WHERE id = $1 RETURNING *`, [depId, b.status])).rows[0];
+    await activity(db, p, d.lead_id, 'enrollment', `Deposit #${d.seq} (${fmt(d.amount_minor)}, due ${isoDate(d.due_date)}) ${b.status}`);
+    if (b.status === 'returned') await db.query(`INSERT INTO client_alerts (tenant_id, lead_id, body, severity, created_by) VALUES ($1,$2,$3,'warning',$4)`,
+      [p.tenantId, d.lead_id, `Deposit #${d.seq} was returned — contact the client`, p.userId]);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.deposit.recorded', targetType: 'program_deposit', targetId: depId, detail: { status: b.status } });
+    return r;
+  }));
+}));
+
+// ═════════ Settlement offers ═════════
+clientFileRouter.post('/crm/debts/:debtId/offers', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const debtId = uuid.parse(req.params.debtId);
+  const b = z.object({ amount_minor: money.refine((v) => v > 0, 'Amount must be positive'), installments: z.number().int().min(1).max(60).default(1), first_payment_date: date,
+    expires_on: date.optional(), notes: z.string().max(2000).optional() }).strict().parse(req.body);
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    const d = (await db.query(`SELECT * FROM client_debts WHERE id = $1 FOR UPDATE`, [debtId])).rows[0];
+    if (!d) throw notFound('Debt not found');
+    if (!['enrolled', 'in_negotiation'].includes(d.status)) throw conflict('Offers can only be recorded on enrolled debts');
+    if (b.amount_minor > d.current_balance_minor) throw badRequest('An offer cannot exceed the current balance');
+    const o = (await db.query(`INSERT INTO settlement_offers (tenant_id, lead_id, debt_id, amount_minor, installments, first_payment_date, expires_on, notes, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, [p.tenantId, d.lead_id, debtId, b.amount_minor, b.installments, b.first_payment_date, b.expires_on ?? null, b.notes ?? null, p.userId])).rows[0];
+    if (d.status === 'enrolled') await db.query(`UPDATE client_debts SET status = 'in_negotiation', updated_at = now() WHERE id = $1`, [debtId]);
+    await activity(db, p, d.lead_id, 'settlement', `Offer recorded from ${d.creditor_name}: ${fmt(b.amount_minor)} (${Math.round((1 - b.amount_minor / Math.max(1, d.current_balance_minor)) * 100)}% off ${fmt(d.current_balance_minor)}) in ${b.installments} payment(s)`);
+    return o;
+  }));
+}));
+clientFileRouter.post('/crm/offers/:offerId/accept', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  const b = z.object({ authorization_method: z.enum(['recorded_call', 'signed_document']), authorization_reference: z.string().trim().min(3).max(200) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, (db) => acceptOffer(db, p, offerId, b.authorization_method, `staff:${p.userId} ref:${b.authorization_reference}`)));
+}));
+clientFileRouter.post('/crm/offers/:offerId/reject', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  const b = z.object({ reason: z.string().max(500).optional() }).strict().parse(req.body ?? {});
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const o = (await db.query(`UPDATE settlement_offers SET status = 'rejected', decided_at = now(), notes = CASE WHEN $2::text IS NULL THEN notes ELSE concat_ws(E'\\n', notes, $2::text) END
+      WHERE id = $1 AND status = 'proposed' RETURNING *`, [offerId, b.reason ?? null])).rows[0];
+    if (!o) throw conflict('Offer not found or no longer open');
+    await activity(db, p, o.lead_id, 'settlement', `Offer of ${fmt(o.amount_minor)} rejected${b.reason ? `: ${b.reason}` : ''}`);
+    return o;
+  }));
+}));
+
+// ═════════ Alerts & favourites ═════════
+clientFileRouter.post('/crm/clients/:id/alerts', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({ body: z.string().trim().min(1).max(500), severity: z.enum(['info', 'warning', 'critical']).default('info'), due_at: z.string().datetime({ offset: true }).optional() }).strict().parse(req.body);
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id);
+    const a = (await db.query(`INSERT INTO client_alerts (tenant_id, lead_id, body, severity, due_at, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [p.tenantId, id, b.body, b.severity, b.due_at ?? null, p.userId])).rows[0];
+    await activity(db, p, id, 'alert', `Alert (${b.severity}): ${b.body}`);
+    return a;
+  }));
+}));
+clientFileRouter.post('/crm/alerts/:alertId/dismiss', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const alertId = uuid.parse(req.params.alertId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const a = (await db.query(`UPDATE client_alerts SET dismissed_at = now(), dismissed_by = $2 WHERE id = $1 AND dismissed_at IS NULL RETURNING *`, [alertId, p.userId])).rows[0];
+    if (!a) throw notFound('Alert not found or already dismissed');
+    await activity(db, p, a.lead_id, 'alert', `Alert dismissed: ${a.body}`);
+    return a;
+  }));
+}));
+clientFileRouter.put('/crm/clients/:id/favorite', requirePerm('crm.read'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id); const on = z.object({ favorite: z.boolean() }).strict().parse(req.body).favorite;
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id);
+    if (on) await db.query(`INSERT INTO client_favorites (tenant_id, user_id, lead_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [p.tenantId, p.userId, id]);
+    else await db.query(`DELETE FROM client_favorites WHERE user_id = $1 AND lead_id = $2`, [p.userId, id]);
+    return { favorite: on };
+  }));
+}));
+clientFileRouter.get('/crm/favorites', requirePerm('crm.read'), ah(async (req, res) => {
+  const p = P(req);
+  res.json(await withTenant(p.tenantId!, async (db) => (await db.query(`SELECT l.id, l.client_seq, l.first_name, l.last_name, l.status, l.file_type FROM client_favorites f JOIN leads l ON l.id = f.lead_id WHERE f.user_id = $1 ORDER BY f.created_at DESC`, [p.userId])).rows
+    .map((l) => ({ ...l, client_no: clientNo(l.client_seq) }))));
+}));
+
+// ═════════ Consumer portal: the client's own program ═════════
+async function myLead(db: Db, userId: string) {
+  const pc = (await db.query(`SELECT lead_id FROM portal_customers WHERE user_id = $1`, [userId])).rows[0];
+  if (!pc) throw new AppError(403, 'forbidden', 'No client record is linked to this account');
+  return pc.lead_id as string;
+}
+clientFileRouter.get('/portal/customer/program', requireTenant, requirePerm('portal.customer'), ah(async (req, res) => {
+  const p = P(req);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const leadId = await myLead(db, p.userId);
+    const l = (await db.query(`SELECT client_seq FROM leads WHERE id = $1`, [leadId])).rows[0];
+    // Customer-safe projection: no internal notes, no staff identities, no SSN.
+    const debts = (await db.query(`SELECT id, kind, creditor_name, account_last4, current_balance_minor, enrolled_balance_minor, status, servicer, loan_program, loan_status FROM client_debts
+      WHERE lead_id = $1 AND status <> 'withdrawn' ORDER BY created_at`, [leadId])).rows;
+    const enrollment = (await db.query(`SELECT id, program, status, term_months, first_deposit_date, monthly_deposit_minor, fee_bp, enrolled_debt_minor FROM program_enrollments WHERE lead_id = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1`, [leadId])).rows[0] ?? null;
+    const deposits = enrollment ? (await db.query(`SELECT seq, due_date, amount_minor, status FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [enrollment.id])).rows : [];
+    const offers = (await db.query(`SELECT o.id, o.debt_id, d.creditor_name, d.current_balance_minor, o.amount_minor, o.installments, o.first_payment_date, o.expires_on, o.status, o.fee_minor, o.client_authorized_at
+      FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id WHERE o.lead_id = $1 AND o.status IN ('proposed','accepted') ORDER BY o.created_at DESC`, [leadId])).rows;
+    return { client_no: clientNo(l.client_seq), debts, enrollment, deposits, offers,
+      saved_minor: deposits.filter((d) => d.status === 'cleared').reduce((s, d) => s + d.amount_minor, 0) };
+  }));
+}));
+clientFileRouter.post('/portal/customer/offers/:offerId/approve', requireTenant, requirePerm('portal.customer'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  z.object({ confirm: z.literal(true) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const leadId = await myLead(db, p.userId);
+    const o = await acceptOffer(db, p, offerId, 'portal', `customer:${p.userId}`, leadId);
+    return { id: o.id, status: o.status, fee_minor: o.fee_minor, client_authorized_at: o.client_authorized_at };
+  }));
+}));

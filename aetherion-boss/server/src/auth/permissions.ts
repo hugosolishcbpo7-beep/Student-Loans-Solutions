@@ -4,6 +4,7 @@ export const PERMISSIONS = {
   'tenant.manage': 'Manage tenant structure: businesses, departments, teams',
   'users.manage': 'Manage users and role assignments',
   'crm.read': 'View CRM leads, contacts, activities', 'crm.write': 'Create and edit CRM records',
+  'crm.pii': 'Reveal full protected identifiers (SSN) — every view is audited',
   'marketing.write': 'Manage campaigns and lead capture',
   'tasks.read': 'View tasks', 'tasks.write': 'Create and update tasks',
   'designer.read': 'View System Designer configuration', 'designer.write': 'Draft configuration', 'designer.publish': 'Publish / roll back configuration',
@@ -28,7 +29,7 @@ const ALL = Object.keys(PERMISSIONS) as Permission[];
 export const SYSTEM_ROLES: { key: string; name: string; permissions: string[] }[] = [
   { key: 'platform_owner', name: 'Platform Owner (Phoenix)', permissions: ['*'] },
   { key: 'tenant_admin', name: 'Tenant Administrator', permissions: ALL.filter((p) => !['platform.admin', 'backup.manage', 'portal.customer', 'bpo.client'].includes(p)) },
-  { key: 'manager', name: 'Manager', permissions: ['cases.read', 'cases.write', 'cases.decide', 'workforce.read', 'workforce.manage', 'bpo.read', 'bpo.work', 'academy.learn', 'portal.employee', 'portal.manage', 'agreements.read', 'agreements.send', 'crm.read', 'crm.write', 'marketing.write', 'tasks.read', 'tasks.write', 'records.read', 'records.write', 'designer.read', 'docs.read', 'docs.write', 'ai.use', 'finance.read', 'workflow.run', 'approvals.decide', 'ai.approve'] },
+  { key: 'manager', name: 'Manager', permissions: ['cases.read', 'cases.write', 'cases.decide', 'workforce.read', 'workforce.manage', 'bpo.read', 'bpo.work', 'academy.learn', 'portal.employee', 'portal.manage', 'agreements.read', 'agreements.send', 'crm.read', 'crm.write', 'crm.pii', 'marketing.write', 'tasks.read', 'tasks.write', 'records.read', 'records.write', 'designer.read', 'docs.read', 'docs.write', 'ai.use', 'finance.read', 'workflow.run', 'approvals.decide', 'ai.approve'] },
   { key: 'staff', name: 'Staff', permissions: ['cases.read', 'cases.write', 'bpo.work', 'academy.learn', 'portal.employee', 'agreements.read', 'crm.read', 'crm.write', 'tasks.read', 'tasks.write', 'records.read', 'records.write', 'docs.read', 'docs.write', 'ai.use'] },
   { key: 'customer', name: 'Customer (portal)', permissions: ['portal.customer'] },
   { key: 'bpo_client', name: 'BPO client (own account only)', permissions: ['bpo.client'] },
