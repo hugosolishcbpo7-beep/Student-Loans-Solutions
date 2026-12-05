@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ah, AppError, badRequest, notFound } from '../lib/errors.js';
 import { requirePerm, requireTenant } from '../auth/service.js';
+import { hasPerm, type Permission } from '../auth/permissions.js';
 import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { bus } from '../events/bus.js';
@@ -170,8 +171,14 @@ businessRouter.patch('/tasks/:id', requirePerm('tasks.write'), ah(async (req, re
 }));
 
 // ───── Approvals inbox ─────
+// Deciders (any approval authority) see the whole queue; other staff see only requests they raised. Portal-only accounts get nothing.
+const APPROVAL_DECIDERS: Permission[] = ['approvals.decide', 'finance.approve', 'ai.approve', 'cases.decide'];
 businessRouter.get('/approvals', ah(async (req, res) => {
-  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(`SELECT * FROM approvals ORDER BY (status <> 'pending'), created_at DESC LIMIT 200`)).rows));
+  const p = req.principal!;
+  const decider = APPROVAL_DECIDERS.some((x) => hasPerm(p.permissions, x));
+  res.json(await withTenant(p.tenantId!, async (db) => (await db.query(
+    `SELECT * FROM approvals WHERE $1::boolean OR (requested_by_type = 'user' AND requested_by = $2) ORDER BY (status <> 'pending'), created_at DESC LIMIT 200`,
+    [decider, p.userId])).rows));
 }));
 businessRouter.post('/approvals/:id/decide', ah(async (req, res) => {
   const b = z.object({ decision: z.enum(['approved', 'rejected']), reason: z.string().max(500).optional() }).parse(req.body);

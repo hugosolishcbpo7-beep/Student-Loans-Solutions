@@ -92,6 +92,10 @@ describe('Applications & cases', () => {
     const r = await staff.post(`/api/cases/${caseId}/decision-request`).send({ decision: 'approved', reason: 'Eligible; documents complete' }).expect(201);
     await staff.post(`/api/cases/${caseId}/decision-request`).send({ decision: 'approved', reason: 'again' }).expect(409);   // one pending at a time
     await staff2.post(`/api/approvals/${r.body.approval_id}/decide`).send({ decision: 'approved' }).expect(403);           // lacks cases.decide
+    const ids = async (agent: typeof staff) => (await agent.get('/api/approvals').expect(200)).body.map((a: any) => a.id);
+    expect(await ids(staff)).toContain(r.body.approval_id);       // requester sees their own request
+    expect(await ids(staff2)).not.toContain(r.body.approval_id);  // staff without approval authority cannot browse others' requests
+    expect(await ids(manager)).toContain(r.body.approval_id);     // deciders see the queue
     await manager.post(`/api/approvals/${r.body.approval_id}/decide`).send({ decision: 'approved' }).expect(200);
     const c = (await staff.get(`/api/cases/${caseId}`).expect(200)).body;
     expect(c.case).toMatchObject({ status: 'approved', decision: 'approved', decision_reason: 'Eligible; documents complete' });
