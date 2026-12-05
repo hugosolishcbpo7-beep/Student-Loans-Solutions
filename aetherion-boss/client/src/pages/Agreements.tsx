@@ -46,7 +46,7 @@ export default function Agreements() {
             <td>{when(p.created_at)}</td><td>{when(p.completed_at)}</td></tr>)}</tbody></table>}
       </Panel>
       {open && <PacketDrawer id={open} onClose={() => { setOpen(null); packets.reload(); }} showPdf={showPdf} />}
-      {pdf && <div className="pdf-modal" role="dialog"><div className="row between"><b>Document</b><button className="btn" onClick={() => { URL.revokeObjectURL(pdf); setPdf(null); }}>Close</button></div><iframe title="Agreement PDF" src={pdf} /></div>}
+      {pdf && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Agreement document"><div className="row between"><b>Document</b><button className="btn" onClick={() => { URL.revokeObjectURL(pdf); setPdf(null); }}>Close</button></div><iframe title="Agreement PDF" src={pdf} /></div>}
     </div>
   );
 }
@@ -73,7 +73,7 @@ function PacketForm({ templateId, onDone }: { templateId: string; onDone: (id?: 
   return (
     <Panel title={`Prepare agreement — ${t.data.name} v${t.data.version}`} actions={<button className="btn btn-ghost sm" onClick={() => onDone()}>Cancel</button>}>
       <div className="note">Not collected by design: {def.excluded_fields.map((x: any) => x.label).join('; ')}. {def.excluded_fields[0]?.reason}</div>
-      <div className="row wrap"><Field label="Link to CRM lead (optional)"><select value={leadId} onChange={(e) => setLeadId(e.target.value)}><option value="">—</option>{leads.data?.map((l: any) => <option key={l.id} value={l.id}>{l.first_name} {l.last_name} {l.email ? `· ${l.email}` : ''}</option>)}</select></Field></div>
+      <div className="row wrap"><Field label="Link to CRM lead (optional)"><select aria-label="Lead" value={leadId} onChange={(e) => setLeadId(e.target.value)}><option value="">—</option>{leads.data?.map((l: any) => <option key={l.id} value={l.id}>{l.first_name} {l.last_name} {l.email ? `· ${l.email}` : ''}</option>)}</select></Field></div>
       {GROUPS.map(([g, test]) => <div key={g}><h4>{g}</h4><div className="form-grid">
         {fields.filter((f: any) => test(f.key)).map((f: any) => <label key={f.key} className={`field ${errs[f.key] ? 'invalid' : ''}`}>
           <span>{f.label}{f.required && ' *'}{f.sensitive && <Badge tone="warn">encrypted</Badge>}</span>
@@ -97,7 +97,7 @@ function PacketDrawer({ id, onClose, showPdf }: { id: string; onClose: () => voi
   const d = useLoad(() => api(`/agreements/packets/${id}`), [id]);
   const [link, setLink] = useState<any>(null); const [err, setErr] = useState<unknown>(null); const [sigName, setSigName] = useState(me?.user.display_name ?? '');
   const act = async (fn: () => Promise<any>) => { setErr(null); try { await fn(); d.reload(); } catch (e) { setErr(e); } };
-  if (!d.data) return <div className="drawer"><p>Loading…</p></div>;
+  if (!d.data) return <div className="drawer" role="dialog" aria-label="Agreement"><p>Loading…</p></div>;
   const { packet, signers, marks, events, chain, definition } = d.data;
   const company = signers.find((s: any) => s.role === 'company');
   const clientSigned = signers.find((s: any) => s.role === 'client')?.signed_at;

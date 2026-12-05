@@ -13,6 +13,7 @@ export function EmployeePortal() {
   const run = async (fn: () => Promise<unknown>) => { setErr(null); try { await fn(); me.reload(); } catch (e) { setErr(e); } };
   if (me.error) return <div><PageHeader glyph="portal" title="My workspace" /><ErrorNote error={me.error} /><p className="muted">Ask a supervisor to link your login to an employee record.</p></div>;
   if (!me.data) return null;
+  if (me.data.linked === false) return <div><PageHeader glyph="portal" title="My workspace" subtitle="Employee self-service" /><Panel><Empty>Your login is not linked to an employee record, so there are no shifts, queue items or scorecards to show. A supervisor can link you under Workforce Assurance → Employees.</Empty></Panel><MyLearning embedded /></div>;
   const d = me.data; const open = d.open_entry;
   const next = d.shifts.find((s: any) => new Date(s.ends_at) > new Date());
   return (
@@ -67,14 +68,16 @@ export function CustomerPortal() {
       <main className="cp-main">
         <ErrorNote error={err ?? me.error} />
         {c && <section className="cp-card"><h2>Hello, {c.first_name}</h2><p>Your file status: <b>{c.status}</b> · stage <b>{c.stage}</b></p>{c.disclosures && <p className="cp-disclosure">{c.disclosures}</p>}</section>}
+        <CustomerApplications onError={setErr} />
+        <CustomerProfile phone={c?.phone ?? ''} onSaved={me.reload} />
         <section className="cp-card"><h3>Agreements</h3>{ag.data?.length === 0 ? <p className="muted">No agreements yet.</p> :
           <table className="table compact"><tbody>{ag.data?.map((a: any) => <tr key={a.id}><td>{a.title}</td><td>{a.status === 'completed' ? 'Completed' : a.client_signed_at ? 'Signed — awaiting countersignature' : 'Awaiting your signature'}</td>
             <td>{a.status === 'completed' ? <button className="btn sm" onClick={() => download(`/portal/customer/agreements/${a.id}/signed.pdf`, `${a.title}.pdf`).catch(setErr)}>Download signed copy</button> : !a.client_signed_at && <button className="btn sm btn-gold" onClick={() => sign(a.id)}>Review & sign</button>}</td></tr>)}</tbody></table>}</section>
         <section className="cp-card"><h3>Documents</h3><p className="muted small">Upload PDF, PNG or JPEG (max 10 MB). Files are encrypted when stored.</p>
-          <input type="file" accept="application/pdf,image/png,image/jpeg" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+          <input type="file" aria-label="Upload document" accept="application/pdf,image/png,image/jpeg" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
           <ul>{docs.data?.map((d: any) => <li key={d.id}>{d.name} <small className="muted">{when(d.created_at)}</small></li>)}</ul></section>
         <section className="cp-card"><h3>Secure messages</h3>
-          <div className="cp-thread">{msgs.data?.map((m: any) => <div key={m.id} className={`cp-msg ${m.direction}`}>{m.body}<time>{when(m.created_at)}</time></div>)}</div>
+          <div className="cp-thread" role="log" tabIndex={0} aria-label="Messages">{msgs.data?.map((m: any) => <div key={m.id} className={`cp-msg ${m.direction}`}>{m.body}<time>{when(m.created_at)}</time></div>)}</div>
           <div className="row"><input placeholder="Write a message…" value={body} onChange={(e) => setBody(e.target.value)} /><button className="btn btn-gold" disabled={!body} onClick={async () => { try { await api('/portal/customer/messages', { body: { body } }); setBody(''); msgs.reload(); } catch (e) { setErr(e); } }}>Send</button></div></section>
         <p className="muted small">We never ask for your FSA password, card number or CVV.</p>
       </main>
@@ -137,7 +140,32 @@ export function PortalInbox() {
   for (const x of (msgs.data ?? []) as any[]) (byLead[x.lead_id] ??= []).push(x);
   return <div><PageHeader glyph="portal" title="Client portal inbox" subtitle="Secure two-way messages with clients" /><ErrorNote error={err} />
     {Object.keys(byLead).length === 0 ? <Empty>No portal messages yet. Invite a client from a CRM lead.</Empty> : Object.entries(byLead).map(([lead, list]) => <Panel key={lead} title={`${list[0].first_name} ${list[0].last_name}`}>
-      <div className="cp-thread dark">{[...list].reverse().map((m) => <div key={m.id} className={`cp-msg ${m.direction}`}>{m.body}<time>{when(m.created_at)}</time></div>)}</div>
+      <div className="cp-thread dark" role="log" tabIndex={0} aria-label="Messages">{[...list].reverse().map((m) => <div key={m.id} className={`cp-msg ${m.direction}`}>{m.body}<time>{when(m.created_at)}</time></div>)}</div>
       <div className="row"><input placeholder="Reply…" value={reply[lead] ?? ''} onChange={(e) => setReply({ ...reply, [lead]: e.target.value })} /><button className="btn btn-gold" disabled={!reply[lead]} onClick={async () => { try { await api('/portal/messages', { body: { lead_id: lead, body: reply[lead] } }); setReply({ ...reply, [lead]: '' }); msgs.reload(); } catch (e) { setErr(e); } }}>Send</button></div>
     </Panel>)}</div>;
+}
+
+const CP_STATUS: Record<string, string> = { draft: 'Being prepared', submitted: 'Submitted', in_review: 'In review', pending_documents: 'Documents needed', approved: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn', closed: 'Closed' };
+function CustomerApplications({ onError }: { onError: (e: unknown) => void }) {
+  const list = useLoad(() => api('/portal/customer/cases'));
+  const [busy, setBusy] = useState<string | null>(null); const [done, setDone] = useState('');
+  const upload = async (caseId: string, f: File) => { setBusy(caseId); setDone(''); try { const b64 = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = rej; r.readAsDataURL(f); });
+    await api(`/portal/customer/cases/${caseId}/documents`, { body: { name: f.name, mime: f.type, content_base64: b64 } }); setDone(`${f.name} received`); list.reload(); } catch (e) { onError(e); } finally { setBusy(null); } };
+  return <section className="cp-card"><h3>My applications</h3>
+    {done && <p role="status" className="cp-ok">{done}</p>}
+    {(list.data ?? []).length === 0 ? <p className="muted">No applications yet.</p> : list.data.map((c: any) => <div key={c.id} className="cp-app">
+      <div className="row between"><div><b>{c.type_name}</b> <small className="muted">{c.case_number}</small></div><span className={`cp-status s-${c.status}`}>{CP_STATUS[c.status] ?? c.status}</span></div>
+      <ol className="cp-steps">{c.timeline.map((t: any, i: number) => <li key={i}>{t.kind === 'created' ? 'Application started' : t.kind === 'customer_upload' ? 'You uploaded a document' : t.kind === 'document' ? 'Document added by our team' : CP_STATUS[t.to_status] ?? t.to_status} <time>{when(t.created_at)}</time></li>)}</ol>
+      {!['withdrawn', 'closed'].includes(c.status) && <label className="cp-upload">{c.status === 'pending_documents' ? 'Upload the requested documents' : 'Add a supporting document'} (PDF, PNG, JPEG)
+        <input type="file" aria-label="Upload document" accept="application/pdf,image/png,image/jpeg" disabled={busy === c.id} onChange={(e) => e.target.files?.[0] && upload(c.id, e.target.files[0])} /></label>}
+    </div>)}
+  </section>;
+}
+function CustomerProfile({ phone, onSaved }: { phone: string; onSaved: () => void }) {
+  const [v, setV] = useState(phone); const [msg, setMsg] = useState(''); const [err, setErr] = useState<unknown>(null);
+  return <section className="cp-card"><h3>My profile</h3>
+    <div className="row"><label className="field"><span>Mobile phone</span><input value={v} onChange={(e) => setV(e.target.value)} placeholder="+1 555 010 2020" /></label>
+      <button className="btn btn-gold" disabled={!v || v === phone} onClick={async () => { setErr(null); setMsg(''); try { await api('/portal/customer/profile', { method: 'PATCH', body: { phone: v } }); setMsg('Profile saved'); onSaved(); } catch (e) { setErr(e); } }}>Save</button></div>
+    {msg && <p role="status" className="cp-ok">{msg}</p>}<ErrorNote error={err} />
+    <p className="muted small">To change your e-mail address, send us a secure message.</p></section>;
 }

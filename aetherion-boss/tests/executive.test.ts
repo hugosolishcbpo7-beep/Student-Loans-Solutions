@@ -16,7 +16,9 @@ describe('Executive dashboard (/api/mission/executive)', () => {
   it('returns 30 zero-filled daily points per series, ending today', async () => {
     const r = await holdings.get('/api/mission/executive').expect(200);
     expect(r.body.revenue).toHaveLength(30); expect(r.body.leadsDaily).toHaveLength(30);
-    expect(r.body.leadsDaily.at(-1).day).toBe(new Date().toISOString().slice(0, 10));
+    const todayInZone = new Intl.DateTimeFormat('en-CA', { timeZone: r.body.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    expect(r.body.timezone).toBe('America/Los_Angeles');
+    expect(r.body.leadsDaily.at(-1).day).toBe(todayInZone);                       // "today" is the business day in the reporting zone, not UTC
     expect(r.body.pipeline.map((p: any) => p.status)).toEqual(['new', 'contacted', 'qualified', 'converted', 'lost']);
   });
 
@@ -50,6 +52,13 @@ describe('Executive dashboard (/api/mission/executive)', () => {
     const t = (await holdings.get('/api/mission/executive').expect(200)).body.posture;
     expect(t.controls.find((c: any) => c.key === 'audit_chain').ok).toBeNull();     // tenant users cannot verify the cross-tenant chain
     expect(t.total).toBe(5);
+  });
+
+  it('date range filter: 7 / 30 / 90 days; anything else is rejected (no SQL injection surface)', async () => {
+    expect((await holdings.get('/api/mission/executive?days=7').expect(200)).body.leadsDaily).toHaveLength(7);
+    expect((await holdings.get('/api/mission/executive?days=90').expect(200)).body.revenue).toHaveLength(90);
+    await holdings.get('/api/mission/executive?days=1;DROP TABLE leads').expect(400);
+    await holdings.get('/api/mission/executive?days=365').expect(400);
   });
 
   it('requires authentication', async () => {

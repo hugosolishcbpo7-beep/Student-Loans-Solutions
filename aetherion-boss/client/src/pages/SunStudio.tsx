@@ -34,7 +34,7 @@ export default function SunStudio() {
         <Panel title="Ask Sun Studio">
           {agents.data === null ? <p className="muted">Loading…</p> : agents.data.length === 0 ? <Empty>No AI Swarm agents discovered yet. {me?.platform ? 'Connect the gateway and run “Discover agents”.' : 'Ask the platform owner to connect Sun Studio.'}</Empty> : <>
             <div className="row wrap">
-              <Field label="Agent"><select value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">Choose…</option>{agents.data?.filter((a: any) => a.enabled).map((a: any) => <option key={a.agent_key} value={a.agent_key}>{a.agent_name}</option>)}</select></Field>
+              <Field label="Agent"><select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">Choose…</option>{agents.data?.filter((a: any) => a.enabled).map((a: any) => <option key={a.agent_key} value={a.agent_key}>{a.agent_name}</option>)}</select></Field>
               <Field label="Instruction"><input style={{ minWidth: 380 }} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="e.g. Summarize this week's pipeline" /></Field>
               <button className="btn btn-gold" disabled={!agent || !instruction || !can('ai.use')} onClick={send}>Send to Helios</button>
             </div>
@@ -74,7 +74,8 @@ function GatewaySettings({ onSaved }: { onSaved: () => void }) {
     </div>
     <details><summary>Endpoint mapping (adjust to the real Sun Studio interfaces)</summary>
       <div className="form-grid">{Object.entries(f.paths).map(([k, v]) => <Field key={k} label={k}><input value={v as string} onChange={(e) => setF({ ...f, paths: { ...f.paths, [k]: e.target.value } })} /></Field>)}</div></details>
-    <div className="row"><button className="btn btn-gold" onClick={save}>Save</button><button className="btn" onClick={sync}>Discover agents</button></div>
+    <div className="row"><button className="btn btn-gold" onClick={save}>Save</button><button className="btn" onClick={sync} disabled={!s.data?.url || !s.data?.service_token} title={!s.data?.url || !s.data?.service_token ? 'Save the Sun Studio URL and service token first' : undefined}>Discover agents</button></div>
+    {(!s.data?.url || !s.data?.service_token) && <p className="muted small">Discovery is available once the gateway URL and service token for the local Sun Studio (D:\\AI) are saved.</p>}
     <ErrorNote error={err} />{msg && <p className="muted small">{msg}</p>}
   </div>;
 }

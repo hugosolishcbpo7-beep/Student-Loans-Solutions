@@ -75,6 +75,30 @@ export async function seed(opts: { ownerEmail?: string; ownerPassword?: string; 
     }
     const mca = (await db.query(`SELECT id FROM businesses WHERE tenant_id = $1 AND slug = 'mca-academy'`, [holdings.id])).rows[0];
     await seedAcademy(db, holdings.id, mca?.id ?? null);
+    // Application forms (case types). Idempotent; never overwrites a type an administrator has changed.
+    const bid = async (slug: string) => (await db.query(`SELECT id FROM businesses WHERE tenant_id = $1 AND slug = $2`, [holdings.id, slug])).rows[0]?.id ?? null;
+    const CASE_TYPES = [
+      { key: 'student_loan_application', name: 'Student Loan Application', prefix: 'SLA', business: 'student-loans-solutions', fields: [
+        { key: 'servicer', label: 'Current loan servicer', type: 'text', required: true },
+        { key: 'federal_balance', label: 'Total federal loan balance (USD)', type: 'money', required: true },
+        { key: 'loan_types', label: 'Federal loan types', type: 'select', required: true, options: ['Direct', 'FFEL', 'Perkins', 'Mixed', 'Not sure'] },
+        { key: 'employer_type', label: 'Employer type', type: 'select', required: true, options: ['Government', 'Nonprofit 501(c)(3)', 'Private sector', 'Self-employed', 'Not employed'] },
+        { key: 'household_size', label: 'Household size', type: 'number', required: true },
+        { key: 'annual_agi', label: 'Adjusted gross income (USD)', type: 'money', required: true },
+        { key: 'repayment_plan', label: 'Current repayment plan', type: 'select', required: false, options: ['Standard', 'Income-driven', 'Graduated', 'Extended', 'In forbearance or deferment', 'Not sure'] },
+        { key: 'pslf_interest', label: 'Interested in Public Service Loan Forgiveness review', type: 'boolean', required: false },
+        { key: 'notes', label: 'Client notes', type: 'text', required: false } ] },
+      { key: 'mca_financing_application', name: 'MCA Financing Application', prefix: 'MCA', business: 'mca-financing', fields: [
+        { key: 'legal_business_name', label: 'Legal business name', type: 'text', required: true },
+        { key: 'industry', label: 'Industry', type: 'text', required: true },
+        { key: 'months_in_business', label: 'Months in business', type: 'number', required: true },
+        { key: 'avg_monthly_revenue', label: 'Average monthly revenue (USD)', type: 'money', required: true },
+        { key: 'amount_requested', label: 'Amount requested (USD)', type: 'money', required: true },
+        { key: 'use_of_funds', label: 'Use of funds', type: 'select', required: true, options: ['Inventory', 'Payroll', 'Equipment', 'Expansion', 'Working capital', 'Other'] },
+        { key: 'existing_advances', label: 'Existing advances outstanding', type: 'boolean', required: false } ] },
+    ];
+    for (const t of CASE_TYPES) await db.query(`INSERT INTO case_types (tenant_id, business_id, key, name, prefix, fields) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (tenant_id, key) DO NOTHING`,
+      [holdings.id, await bid(t.business), t.key, t.name, t.prefix, JSON.stringify(t.fields)]);
     if (ownerPassword && !opts.quiet) {
       fs.mkdirSync(path.join(ROOT, '.secrets'), { recursive: true, mode: 0o700 });
       const f = path.join(ROOT, '.secrets/initial-owner.txt');

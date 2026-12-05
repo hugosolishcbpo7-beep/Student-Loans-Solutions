@@ -20,3 +20,13 @@ outbox), the client sets a strong password and can review/sign their own agreeme
 PDF/PNG/JPEG (content-type verified, encrypted) and exchange secure messages (each creates a staff task). *Employee portal*
 (`/my`): shifts, clock in/out, work queue, QA acknowledgement, tasks and courses. *BPO-client* and *student-only* users get
 their own restricted shells; server-side `externalGuard` blocks every other API.
+
+**Applications & Cases** (`/cases`) — application forms per business (seeded: Student Loan Application for Student Loans
+Solutions, MCA Financing Application for MCA Financing — separate from MCA Debt Resolution; administrators add more under
+*Manage application forms*). Drafts validate field types; submission requires every required field; workflow
+draft → submitted → in review ↔ documents needed, withdraw (reason required), close. Approve/decline only through a four-eyes
+request decided in **Approvals** by someone with `cases.decide` who is not the requester. Supporting documents are verified by
+content and encrypted. Every change is recorded in an append-only history. Customers see their own applications (status
+timeline, uploads) in the portal; staff notes and decision reasoning are not shown to them.
+
+**Time zone** — dashboard days are business days in `REPORTING_TIMEZONE` (default `America/Los_Angeles`).

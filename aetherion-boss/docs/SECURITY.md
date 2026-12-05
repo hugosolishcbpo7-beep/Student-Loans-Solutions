@@ -17,3 +17,12 @@
 
 Known gaps (tracked): TLS termination when exposed beyond localhost (use a local reverse proxy), encrypted scheduled backups
 of DB + key directory, MFA enrolment UI, distributed rate limiting if more than one node is run.
+
+## Self-service account security (`/account`)
+* MFA: users can turn MFA on (password re-entry); only an administrator can turn it off.
+* Recovery codes: 10 one-time codes, stored as HMACs, issued after password re-entry; issuing new codes revokes the old ones;
+  each use is a security event; usable at sign-in instead of a PIN.
+* Phone enrollment: the new number receives a PIN and is saved only after that PIN is verified (3 min, 5 attempts, single use).
+* Password change: requires the current password, enforces strength, signs out every other session.
+* Foreign keys bypass RLS in PostgreSQL, so every referenced id in a write (account, owner, assignee, lead, business, campaign)
+  is proven to belong to the caller's tenant first.

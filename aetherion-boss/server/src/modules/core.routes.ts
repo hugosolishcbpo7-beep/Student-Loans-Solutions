@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ah, AppError, badRequest, forbidden } from '../lib/errors.js';
 import { externalGuard, authenticate, requirePerm, requireTenant, login, revokeSession, requestPin, verifyPin, SESSION_COOKIE, hashPassword, validatePasswordStrength } from '../auth/service.js';
 import { rateLimit } from '../auth/ratelimit.js';
+import { securityOverview, changePassword, enableMfa, issueRecoveryCodes, useRecoveryCode, requestPhoneEnrollment, verifyPhoneEnrollment } from '../auth/account.js';
 import { withPlatform, withTenant, withScope, pingDb } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { PERMISSIONS, SYSTEM_ROLES } from '../auth/permissions.js';
@@ -52,6 +53,34 @@ coreRouter.get('/auth/me', authenticate({ allowUnverifiedMfa: true }), ah(async 
     : await withTenant(p.homeTenantId, async (db) => (await db.query(`SELECT id, slug, name, is_demo FROM tenants`)).rows);
   res.json({ user: { id: p.userId, email: p.email, display_name: p.displayName }, home_tenant_id: p.homeTenantId, tenant_id: p.tenantId,
     platform: p.homeTenantId === null, mfa_verified: p.mfaVerified, permissions: [...p.permissions], tenants });
+}));
+// ───── Self-service account security ─────
+const reauthLimiter = rateLimit({ windowMs: 15 * 60_000, max: 10 });
+coreRouter.post('/auth/mfa/recovery', pinLimiter, authenticate({ allowUnverifiedMfa: true }), ah(async (req, res) => {
+  const b = z.object({ code: z.string().min(8).max(20) }).parse(req.body);
+  const r = await useRecoveryCode(req.principal!, b.code);
+  if (!r.ok) throw new AppError(401, 'recovery_code_invalid', 'That recovery code is not valid or was already used');
+  res.json(r);
+}));
+coreRouter.get('/auth/security', authenticate(), ah(async (req, res) => res.json(await securityOverview(req.principal!))));
+coreRouter.post('/auth/password', reauthLimiter, authenticate(), ah(async (req, res) => {
+  const b = z.object({ current_password: z.string().min(1), new_password: z.string().min(1) }).parse(req.body);
+  res.json(await changePassword(req.principal!, b.current_password, b.new_password));
+}));
+coreRouter.post('/auth/mfa/enable', reauthLimiter, authenticate(), ah(async (req, res) => {
+  res.json(await enableMfa(req.principal!, z.object({ password: z.string().min(1) }).parse(req.body).password));
+}));
+coreRouter.post('/auth/recovery-codes', reauthLimiter, authenticate(), ah(async (req, res) => {
+  res.json(await issueRecoveryCodes(req.principal!, z.object({ password: z.string().min(1) }).parse(req.body).password));
+}));
+coreRouter.post('/auth/phone', pinLimiter, authenticate(), ah(async (req, res) => {
+  res.json(await requestPhoneEnrollment(req.principal!, z.object({ phone: z.string().min(7).max(25) }).parse(req.body).phone));
+}));
+coreRouter.post('/auth/phone/verify', pinLimiter, authenticate(), ah(async (req, res) => {
+  const b = z.object({ challenge_id: z.string().uuid(), pin: z.string().max(10) }).parse(req.body);
+  const r = await verifyPhoneEnrollment(req.principal!, b.challenge_id, b.pin);
+  if (!r.ok) throw new AppError(401, 'pin_invalid', `Incorrect PIN (${r.remaining} attempts left)`);
+  res.json(r);
 }));
 coreRouter.get('/auth/sessions', authenticate(), ah(async (req, res) => {
   const rows = await withPlatform(async (db) => (await db.query(`SELECT id, ip, user_agent, created_at, last_seen_at, expires_at, revoked_at, id = $2 AS current FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`, [req.principal!.userId, req.principal!.sessionId])).rows);

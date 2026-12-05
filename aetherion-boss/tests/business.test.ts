@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { getCtx, makeUser, publishConfig } from './helpers.js';
+import { withPlatform } from '../server/src/db/pool.js';
 
 let ctx: Awaited<ReturnType<typeof getCtx>>;
 let admin: Awaited<ReturnType<typeof makeUser>>['agent'];
@@ -79,6 +80,12 @@ describe('Report engine (Dashboard & Report designers)', () => {
   it('is tenant-scoped', async () => {
     const other = await makeUser(ctx.demoId, 'tenant_admin');
     const r = await other.agent.get('/api/reports/run?source=leads&group_by=status');
-    expect(r.body.rows).toEqual([]);
+    // The report must equal exactly the demo tenant's OWN leads (other suites may add some) and never include Holdings' leads.
+    const own = (await other.agent.get('/api/crm/leads?limit=500').expect(200)).body;
+    const total = r.body.rows.reduce((a: number, x: any) => a + x.value, 0);
+    expect(total).toBe(own.length);
+    const holdingsTotal = (await withPlatform(async (db) => (await db.query(`SELECT count(*)::int n FROM leads WHERE tenant_id = $1 AND archived_at IS NULL`, [ctx.holdingsId])).rows[0].n));
+    expect(holdingsTotal).toBeGreaterThan(0);
+    expect(own.every((l: any) => l.tenant_id === ctx.demoId)).toBe(true);
   });
 });

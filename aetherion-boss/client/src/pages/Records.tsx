@@ -27,7 +27,7 @@ export default function Records() {
       <Panel>
         {recs.data?.records.length === 0 ? <Empty>No records yet.</Empty> : <table className="table"><thead><tr>{cols.map((c: any) => <th key={c.key}>{c.label}</th>)}<th>Status</th><th>Created</th></tr></thead>
           <tbody>{recs.data?.records.map((r: any) => <tr key={r.id}>{cols.map((c: any) => <td key={c.key}>{Array.isArray(r.data[c.key]) ? r.data[c.key].join(', ') : String(r.data[c.key] ?? '')}</td>)}
-            <td>{ent.statuses?.length && can('records.write') ? <select value={r.status ?? ''} onChange={(e) => setStatus(r.id, e.target.value)}>{ent.statuses.map((s: string) => <option key={s}>{s}</option>)}</select> : <Badge tone={statusTone(r.status)}>{r.status}</Badge>}</td>
+            <td>{ent.statuses?.length && can('records.write') ? <select aria-label="Status" value={r.status ?? ''} onChange={(e) => setStatus(r.id, e.target.value)}>{ent.statuses.map((s: string) => <option key={s}>{s}</option>)}</select> : <Badge tone={statusTone(r.status)}>{r.status}</Badge>}</td>
             <td>{when(r.created_at)}</td></tr>)}</tbody></table>}
       </Panel>
     </div>

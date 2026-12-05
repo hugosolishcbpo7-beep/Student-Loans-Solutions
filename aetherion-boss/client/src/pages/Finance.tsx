@@ -58,8 +58,8 @@ function EntryForm({ accounts, onDone }: { accounts: any[]; onDone: () => void }
   return <Panel title="Post journal entry">
     <Field label="Memo"><input value={memo} onChange={(e) => setMemo(e.target.value)} /></Field>
     {lines.map((l, i) => <div key={i} className="row">
-      <select value={l.account_code} onChange={(e) => { const x = [...lines]; x[i] = { ...l, account_code: e.target.value }; setLines(x); }}><option value="">Account…</option>{accounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}</select>
-      <select value={l.side} onChange={(e) => { const x = [...lines]; x[i] = { ...l, side: e.target.value }; setLines(x); }}><option value="debit">Debit</option><option value="credit">Credit</option></select>
+      <select aria-label="Account" value={l.account_code} onChange={(e) => { const x = [...lines]; x[i] = { ...l, account_code: e.target.value }; setLines(x); }}><option value="">Account…</option>{accounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}</select>
+      <select aria-label="Debit or credit" value={l.side} onChange={(e) => { const x = [...lines]; x[i] = { ...l, side: e.target.value }; setLines(x); }}><option value="debit">Debit</option><option value="credit">Credit</option></select>
       <input type="number" step="0.01" min="0" placeholder="0.00" value={l.amount} onChange={(e) => { const x = [...lines]; x[i] = { ...l, amount: e.target.value }; setLines(x); }} />
     </div>)}
     <div className="row"><button className="btn btn-ghost sm" onClick={() => setLines([...lines, { account_code: '', side: 'debit', amount: '' }])}>+ line</button>
@@ -74,7 +74,7 @@ function PaymentForm({ onDone }: { onDone: () => void }) {
   const create = async () => { setErr(null); try { await api('/finance/payments', { body: { reference: f.reference, direction: f.direction, amount_minor: Math.round(Number(f.amount) * 100), currency: f.currency, counterparty: f.counterparty, idempotency_key: crypto.randomUUID() } }); setF({ ...f, reference: '', amount: '', counterparty: '' }); onDone(); } catch (e) { setErr(e); } };
   return <div className="row wrap">
     <input placeholder="Reference (e.g. INV-1001)" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
-    <select value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value })}><option>inbound</option><option>outbound</option></select>
+    <select aria-label="Direction" value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value })}><option>inbound</option><option>outbound</option></select>
     <input type="number" step="0.01" placeholder="Amount" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
     <input style={{ width: 70 }} value={f.currency} maxLength={3} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} aria-label="Currency" />
     <input placeholder="Counterparty" value={f.counterparty} onChange={(e) => setF({ ...f, counterparty: e.target.value })} />

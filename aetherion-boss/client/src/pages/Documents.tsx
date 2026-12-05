@@ -19,8 +19,8 @@ export default function Documents() {
     <div>
       <PageHeader glyph="shield" title="Documents" subtitle="AES-256-GCM encrypted at rest, versioned, integrity-checked (SHA-256) and audited" />
       {can('docs.write') && <Panel><div className="row wrap">
-        <select value={cat} onChange={(e) => setCat(e.target.value)}>{['general', 'agreement', 'identity', 'financial', 'application', 'correspondence'].map((c) => <option key={c}>{c}</option>)}</select>
-        <input type="file" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />{busy && <span className="muted">Encrypting & uploading…</span>}
+        <select aria-label="Document category" value={cat} onChange={(e) => setCat(e.target.value)}>{['general', 'agreement', 'identity', 'financial', 'application', 'correspondence'].map((c) => <option key={c}>{c}</option>)}</select>
+        <input type="file" aria-label="Upload document" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />{busy && <span className="muted">Encrypting & uploading…</span>}
       </div><ErrorNote error={err} /></Panel>}
       <Panel>{docs.data?.length === 0 ? <Empty>No documents.</Empty> : <table className="table"><thead><tr><th>Name</th><th>Category</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th /></tr></thead>
         <tbody>{docs.data?.map((d: any) => <tr key={d.id}><td>{d.name}</td><td>{d.category}</td><td>v{d.version}</td><td>{(d.size_bytes / 1024).toFixed(1)} KB</td><td><code>{d.sha256.slice(0, 12)}…</code></td><td>{when(d.created_at)}</td>

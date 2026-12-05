@@ -15,7 +15,7 @@ function Instructor() {
   return (
     <div>
       <PageHeader glyph="academy" title="MCA Financing Academy" subtitle="Courses, lessons, server-graded assessments and verifiable certificates"
-        actions={<div className="row"><button className={`btn ${tab === 'teach' ? 'btn-gold' : ''}`} onClick={() => setTab('teach')}>Instructor</button><button className={`btn ${tab === 'learn' ? 'btn-gold' : ''}`} onClick={() => setTab('learn')}>My learning</button></div>} />
+        actions={<div className="row"><button aria-pressed={tab === 'teach'} className={`btn ${tab === 'teach' ? 'btn-gold' : ''}`} onClick={() => setTab('teach')}>Instructor</button><button aria-pressed={tab === 'learn'} className={`btn ${tab === 'learn' ? 'btn-gold' : ''}`} onClick={() => setTab('learn')}>My learning</button></div>} />
       {tab === 'learn' ? <MyLearning embedded /> : <>
         <ErrorNote error={err} />
         <Panel title="Courses">
@@ -57,7 +57,7 @@ function CourseEditor({ id, onChange, onClose }: { id: string; onChange: () => v
         </div>
         <div>
           <h4>New assessment</h4>
-          <div className="row wrap"><input placeholder="Title" value={na.title} onChange={(e) => setNa({ ...na, title: e.target.value })} /><select value={na.kind} onChange={(e) => setNa({ ...na, kind: e.target.value })}><option value="quiz">Quiz</option><option value="exam">Final exam</option></select>
+          <div className="row wrap"><input placeholder="Title" value={na.title} onChange={(e) => setNa({ ...na, title: e.target.value })} /><select aria-label="Assessment type" value={na.kind} onChange={(e) => setNa({ ...na, kind: e.target.value })}><option value="quiz">Quiz</option><option value="exam">Final exam</option></select>
             <label>Pass % <input type="number" style={{ width: 60 }} value={na.passing_score} onChange={(e) => setNa({ ...na, passing_score: Number(e.target.value) })} /></label>
             <label>Attempts <input type="number" style={{ width: 50 }} value={na.max_attempts} onChange={(e) => setNa({ ...na, max_attempts: Number(e.target.value) })} /></label>
             <label>Minutes <input style={{ width: 50 }} value={na.time_limit_minutes} onChange={(e) => setNa({ ...na, time_limit_minutes: e.target.value })} /></label></div>
@@ -75,7 +75,7 @@ function CourseEditor({ id, onChange, onClose }: { id: string; onChange: () => v
       <h4>Roster</h4>
       <table className="table compact"><thead><tr><th>Learner</th><th>Status</th><th>Lessons</th><th>Best exam</th><th>Certificate</th></tr></thead>
         <tbody>{d.data.roster.map((r: any) => <tr key={r.id}><td>{r.display_name}<br /><small className="muted">{r.email}</small></td><td><Badge tone={r.status === 'completed' ? 'ok' : 'cyan'}>{r.status}</Badge></td><td>{r.lessons_done}/{d.data.lessons.length}</td><td>{r.best_exam ?? '—'}</td><td>{r.certificate ? <a href={`/verify/${r.certificate}`} target="_blank" rel="noreferrer">{r.certificate}</a> : '—'}</td></tr>)}</tbody></table>
-      {c.status === 'published' && <div className="row wrap"><select multiple value={enroll} onChange={(e) => setEnroll([...e.target.selectedOptions].map((o) => o.value))} style={{ minWidth: 260, minHeight: 80 }}>{(users.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name} ({u.roles.join(', ')})</option>)}</select>
+      {c.status === 'published' && <div className="row wrap"><select aria-label="Learners to enroll" multiple value={enroll} onChange={(e) => setEnroll([...e.target.selectedOptions].map((o) => o.value))} style={{ minWidth: 260, minHeight: 80 }}>{(users.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name} ({u.roles.join(', ')})</option>)}</select>
         <button className="btn btn-gold" disabled={!enroll.length} onClick={() => run(async () => { await api(`/academy/courses/${id}/enroll`, { body: { user_ids: enroll } }); setEnroll([]); })}>Enroll selected</button></div>}
     </Panel>
   );

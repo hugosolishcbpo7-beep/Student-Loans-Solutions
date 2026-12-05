@@ -19,7 +19,7 @@ export default function Tasks() {
       <PageHeader glyph="workforce" title="Workforce Assurance & Tasks" subtitle="Assignments, workload and completion — drag cards between columns" />
       {can('tasks.write') && <Panel><div className="row wrap">
         <input placeholder="Task title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <select value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">Unassigned</option>{(users.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>
+        <select aria-label="Assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">Unassigned</option>{(users.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>
         <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due" />
         <button className="btn btn-gold" disabled={!title} onClick={create}>Add task</button></div><ErrorNote error={err} /></Panel>}
       <div className="workload">{Object.entries(load).map(([who, n]) => <span key={who} className="chip">{who}: <b>{n as number}</b> open</span>)}</div>

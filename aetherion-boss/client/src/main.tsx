@@ -27,6 +27,8 @@ const Approvals = lazy(() => import('./pages/Approvals'));
 const Agreements = lazy(() => import('./pages/Agreements'));
 const Sign = lazy(() => import('./pages/Sign'));
 const Workforce = lazy(() => import('./pages/Workforce'));
+const Cases = lazy(() => import('./pages/Cases'));
+const Account = lazy(() => import('./pages/Account'));
 const BPO = lazy(() => import('./pages/BPO'));
 const Academy = lazy(() => import('./pages/Academy'));
 const P = () => import('./pages/Portals');
@@ -40,7 +42,7 @@ const PortalInbox = lazy(() => P().then((m) => ({ default: m.PortalInbox })));
 
 const NAV: { group: string; items: { to: string; label: string; perm?: string; tenant?: boolean }[] }[] = [
   { group: 'Command', items: [{ to: '/', label: 'Mission Control' }, { to: '/my', label: 'My Workspace', perm: 'portal.employee', tenant: true }, { to: '/tenants', label: 'Tenants & Businesses' }, { to: '/approvals', label: 'Approvals', tenant: true }] },
-  { group: 'Business', items: [{ to: '/crm', label: 'CRM', perm: 'crm.read', tenant: true }, { to: '/marketing', label: 'Marketing', perm: 'crm.read', tenant: true }, { to: '/tasks', label: 'Tasks', perm: 'tasks.read', tenant: true }, { to: '/portal-inbox', label: 'Client Portal Inbox', perm: 'portal.manage', tenant: true }, { to: '/agreements', label: 'Agreement Center', perm: 'agreements.read', tenant: true }, { to: '/documents', label: 'Documents', perm: 'docs.read', tenant: true }, { to: '/finance', label: 'Finance', perm: 'finance.read', tenant: true }] },
+  { group: 'Business', items: [{ to: '/crm', label: 'CRM', perm: 'crm.read', tenant: true }, { to: '/cases', label: 'Applications & Cases', perm: 'cases.read', tenant: true }, { to: '/marketing', label: 'Marketing', perm: 'crm.read', tenant: true }, { to: '/tasks', label: 'Tasks', perm: 'tasks.read', tenant: true }, { to: '/portal-inbox', label: 'Client Portal Inbox', perm: 'portal.manage', tenant: true }, { to: '/agreements', label: 'Agreement Center', perm: 'agreements.read', tenant: true }, { to: '/documents', label: 'Documents', perm: 'docs.read', tenant: true }, { to: '/finance', label: 'Finance', perm: 'finance.read', tenant: true }] },
   { group: 'Operations', items: [{ to: '/workforce', label: 'Workforce Assurance', perm: 'workforce.read', tenant: true }, { to: '/bpo', label: 'BPO Operations', perm: 'bpo.read', tenant: true }, { to: '/academy', label: 'MCA Academy', perm: 'academy.learn', tenant: true }] },
   { group: 'Platform', items: [{ to: '/designer', label: 'System Designer', perm: 'designer.read' }, { to: '/sun-studio', label: 'Sun Studio' }, { to: '/sentinel', label: 'Sentinel', perm: 'sentinel.read' }] },
 ];
@@ -75,6 +77,7 @@ function Login() {
           <div className="stack">
             <p>Choose where to receive your six-digit PIN. It is sent to one channel only and expires in 3 minutes.</p>
             <div className="row"><button className="btn" onClick={() => requestPin('email')}>Email</button><button className="btn" onClick={() => requestPin('sms')}>SMS</button></div>
+            <RecoveryCodeLogin onDone={refresh} />
           </div>
         ) : (
           <form onSubmit={verify} className="stack">
@@ -110,7 +113,42 @@ function HoloBackdrop() {
   return on ? <div ref={ref} className="holo-backdrop" aria-hidden /> : null;
 }
 
+function RecoveryCodeLogin({ onDone }: { onDone: () => Promise<unknown> | void }) {
+  const [open, setOpen] = useState(false); const [code, setCode] = useState(''); const [err, setErr] = useState<unknown>(null);
+  if (!open) return <button type="button" className="link small" onClick={() => setOpen(true)}>Lost access to email and phone? Use a recovery code</button>;
+  return <form className="stack" onSubmit={async (e) => { e.preventDefault(); setErr(null); try { await api('/auth/mfa/recovery', { body: { code } }); await onDone(); } catch (x) { setErr(x); } }}>
+    <label className="field"><span>Recovery code</span><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXXX-XXXXX" autoComplete="one-time-code" autoFocus /></label>
+    <button className="btn btn-gold" disabled={code.replace(/[^A-Za-z0-9]/g, '').length !== 10}>Use recovery code</button><ErrorNote error={err} /></form>;
+}
+
+/** Escape closes the topmost drawer/modal by activating its own Close/Cancel control (so each dialog's cleanup runs). */
+function useEscapeClosesDialogs() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('.palette')) return;
+      const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]; const top = dialogs[dialogs.length - 1]; if (!top) return;
+      const btn = [...top.querySelectorAll<HTMLButtonElement>('button')].find((b) => /^(close|cancel|×)$/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+      if (btn) { e.preventDefault(); btn.click(); }
+    };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}
+
+/** Every disabled action explains itself: buttons disabled without a specific reason get a clear default hint. */
+function useDisabledHints() {
+  useEffect(() => {
+    const HINT = 'Not available yet: complete the required fields or prerequisites above';
+    const apply = () => document.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      if (b.disabled && !b.title) { b.title = HINT; b.dataset.autoHint = '1'; }
+      else if (!b.disabled && b.dataset.autoHint) { b.removeAttribute('title'); delete b.dataset.autoHint; }
+    });
+    apply(); const mo = new MutationObserver(apply); mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
+    return () => mo.disconnect();
+  }, []);
+}
+
 function Shell() {
+  useEscapeClosesDialogs();
   const app = useApp(); const nav = useNavigate();
   const { me, tenantId, setTenantId, can, quality, setQuality, reducedMotion, setReducedMotion, branding, logout } = app;
   if (!me) return null;
@@ -122,7 +160,7 @@ function Shell() {
         <nav>{NAV.map((g) => <div key={g.group} className="nav-group"><div className="nav-group-title">{g.group}</div>
           {g.items.filter((i) => (!i.perm || can(i.perm)) && (!i.tenant || tenantId)).map((i) => <NavLink key={i.to} to={i.to} end={i.to === '/'} className="nav-item">{i.label}</NavLink>)}</div>)}</nav>
         <div className="sidebar-foot">
-          <label className="field compact"><span>3D</span><select value={quality} onChange={(e) => setQuality(e.target.value as any)}><option value="high">High detail</option><option value="low">Performance</option><option value="off">Off (2D)</option></select></label>
+          <label className="field compact"><span>3D</span><select aria-label="3D quality" value={quality} onChange={(e) => setQuality(e.target.value as any)}><option value="high">High detail</option><option value="low">Performance</option><option value="off">Off (2D)</option></select></label>
           <label className="check"><input type="checkbox" checked={reducedMotion} onChange={(e) => setReducedMotion(e.target.checked)} /> Reduced motion</label>
         </div>
       </aside>
@@ -131,7 +169,7 @@ function Shell() {
         <div className="topbar">
           {me.platform ? (
             <label className="tenant-select">Acting in
-              <select value={tenantId ?? ''} onChange={(e) => { setTenantId(e.target.value || null); nav('/'); }}>
+              <select aria-label="Acting tenant" value={tenantId ?? ''} onChange={(e) => { setTenantId(e.target.value || null); nav('/'); }}>
                 <option value="">Platform (all tenants)</option>
                 {me.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}{t.is_demo ? ' (DEMO)' : ''}</option>)}
               </select></label>
@@ -140,7 +178,7 @@ function Shell() {
           <div className="spacer" />
           <SunPill />
           <NotificationBell />
-          <span className="user">{me.user.display_name}{me.platform && <Badge tone="gold">Platform owner</Badge>}</span>
+          <span className="user"><NavLink to="/account" className="user-link" title="My account & security">{me.user.display_name}</NavLink>{me.platform && <Badge tone="gold">Platform owner</Badge>}</span>
           <button className="btn btn-ghost" onClick={logout}>Sign out</button>
         </div>
         <CommandPalette entries={NAV.flatMap((g) => g.items.filter((i) => (!i.perm || can(i.perm)) && (!i.tenant || tenantId)).map((i) => ({ to: i.to, label: i.label, group: g.group })))} />
@@ -161,6 +199,8 @@ function Shell() {
               <Route path="/approvals" element={<Approvals />} />
               <Route path="/agreements" element={<Agreements />} />
               <Route path="/workforce" element={<Workforce />} />
+              <Route path="/cases" element={<Cases />} />
+              <Route path="/account" element={<Account />} />
               <Route path="/bpo" element={<BPO />} />
               <Route path="/academy" element={<Academy />} />
               <Route path="/my" element={<EmployeePortal />} />
@@ -175,7 +215,7 @@ function Shell() {
 }
 
 function Root() {
-  const { me, loading } = useApp();
+  const { me, loading } = useApp(); useDisabledHints();
   const path = window.location.pathname;
   if (path.startsWith('/sign/') || path.startsWith('/portal/activate/') || path.startsWith('/verify/'))
     return <Suspense fallback={null}><Routes><Route path="/sign/:token" element={<Sign />} /><Route path="/portal/activate/:token" element={<ActivatePortal />} /><Route path="/verify/:serial" element={<VerifyCertificate />} /></Routes></Suspense>;

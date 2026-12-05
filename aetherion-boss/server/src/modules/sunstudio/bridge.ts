@@ -218,7 +218,7 @@ export async function decideApproval(p: Principal, approvalId: string, decision:
     const a = (await db.query(`SELECT * FROM approvals WHERE id = $1 FOR UPDATE`, [approvalId])).rows[0];
     if (!a) throw notFound('Approval not found');
     if (a.status !== 'pending') throw new AppError(409, 'already_decided', `Approval already ${a.status}`);
-    const needed: Permission = a.kind === 'finance.payment' || a.payload?.tool === 'finance.refund_request' ? 'finance.approve' : a.kind === 'ai.tool' ? 'ai.approve' : 'approvals.decide';
+    const needed: Permission = a.kind === 'finance.payment' || a.payload?.tool === 'finance.refund_request' ? 'finance.approve' : a.kind === 'ai.tool' ? 'ai.approve' : a.kind === 'case.decision' ? 'cases.decide' : 'approvals.decide';
     if (!hasPerm(p.permissions, needed)) throw forbidden(`Deciding this approval requires ${needed}`);
     if (a.requested_by_type === 'user' && a.requested_by === p.userId) throw forbidden('Requester cannot approve their own request');
     await db.query(`UPDATE approvals SET status = $2, decided_by = $3, decided_at = now(), reason = $4 WHERE id = $1`, [approvalId, decision, p.userId, reason ?? null]);
@@ -233,6 +233,9 @@ export async function decideApproval(p: Principal, approvalId: string, decision:
         JSON.stringify([{ tool: a.payload.tool, at: new Date().toISOString(), outcome: decision === 'approved' ? 'executed_after_approval' : 'rejected_by_human', decided_by: p.userId }])]);
     } else if (a.kind === 'finance.payment' && decision === 'approved') {
       outcome = await transitionPayment(db, { tenantId: p.tenantId!, type: 'user', id: p.userId, perms: p.permissions }, a.payload.payment_id, a.payload.to, { approvalId, note: a.payload.note });
+    } else if (a.kind === 'case.decision') {
+      const { applyCaseDecision } = await import('../cases.routes.js');
+      outcome = await applyCaseDecision(db, p, a.payload.case_id, decision === 'approved' ? a.payload.decision : null, decision === 'approved' ? a.payload.reason : reason ?? 'Decision request rejected', approvalId);
     } else if (a.kind === 'workflow.step') {
       outcome = decision === 'approved' ? await resumeRun(db, p.tenantId!, a.payload.run_id) : await rejectRun(db, p.tenantId!, a.payload.run_id, reason ?? '');
     }

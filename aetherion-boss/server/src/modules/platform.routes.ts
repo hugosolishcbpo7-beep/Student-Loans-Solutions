@@ -57,7 +57,10 @@ platformRouter.post('/designer/archive', requireTenant, requirePerm('designer.pu
   await withTenant(req.principal!.tenantId!, (db) => archive(db, req.principal!, b.kind, b.key));
   res.json({ ok: true });
 }));
-platformRouter.get('/designer/effective/:kind/:key', requirePerm('designer.read'), ah(async (req, res) => {
+/** Presentation config (branding, navigation, 3D scene, workspace) is needed by every signed-in user to render the app;
+ *  everything else (entities, forms, workflows, permissions, reports…) still requires designer.read. */
+const PUBLIC_EFFECTIVE = new Set(['branding', 'navigation', 'scene', 'workspace']);
+platformRouter.get('/designer/effective/:kind/:key', (req, res, next) => (PUBLIC_EFFECTIVE.has(req.params.kind) ? next() : requirePerm('designer.read')(req, res, next)), ah(async (req, res) => {
   const ctx: Record<string, string[]> = { user: [req.principal!.userId] };
   for (const lvl of ['business', 'department', 'team', 'role'] as const) if (typeof req.query[lvl] === 'string') ctx[lvl] = [req.query[lvl] as string];
   res.json(await withScope(scopeOf(req), (db) => resolveEffective(db, req.principal!.tenantId, req.params.kind as ConfigKind, req.params.key, ctx)));
@@ -312,24 +315,26 @@ platformRouter.post('/sentinel/keys/:purpose/rotate', requirePerm('sentinel.admi
 let chainCache: { at: number; v: any } | null = null;
 platformRouter.get('/mission/executive', ah(async (req, res) => {
   const p = req.principal!; const platform = !p.tenantId;
+  const range = Number(z.enum(['7', '30', '90']).default('30').parse(req.query.days ?? '30'));   // whitelisted → safe to inline
   const data = await withScope(scopeOf(req), async (d) => {
     const q = async (sql: string, args: unknown[] = []) => (await d.query(sql, args)).rows;
-    const days = `generate_series((current_date - 29)::timestamp, current_date::timestamp, interval '1 day') g(day)`;
+    const tz = config.REPORTING_TIMEZONE; const todaySql = `(now() AT TIME ZONE '${tz}')::date`;
+    const days = `generate_series((${todaySql} - ${range - 1})::timestamp, ${todaySql}::timestamp, interval '1 day') g(day)`;
     const revenue = await q(`SELECT to_char(g.day,'YYYY-MM-DD') AS day,
         coalesce(sum(pm.amount_minor) FILTER (WHERE pm.direction='inbound' AND pm.state IN ('settled','reconciled','paid_out','captured')),0)::bigint inbound_minor,
         coalesce(sum(pm.amount_minor) FILTER (WHERE pm.direction='outbound' AND pm.state IN ('settled','paid_out')),0)::bigint outbound_minor
-      FROM ${days} LEFT JOIN payments pm ON date_trunc('day', pm.created_at) = g.day GROUP BY g.day ORDER BY g.day`);
+      FROM ${days} LEFT JOIN payments pm ON date_trunc('day', pm.created_at AT TIME ZONE '${tz}') = g.day GROUP BY g.day ORDER BY g.day`);
     const leadsDaily = await q(`SELECT to_char(g.day,'YYYY-MM-DD') AS day, count(l.id)::int created, count(l.id) FILTER (WHERE l.status='converted')::int converted
-      FROM ${days} LEFT JOIN leads l ON date_trunc('day', l.created_at) = g.day GROUP BY g.day ORDER BY g.day`);
+      FROM ${days} LEFT JOIN leads l ON date_trunc('day', l.created_at AT TIME ZONE '${tz}') = g.day GROUP BY g.day ORDER BY g.day`);
     const pipeline = await q(`SELECT s status, count(l.id)::int n FROM unnest(ARRAY['new','contacted','qualified','converted','lost']) s LEFT JOIN leads l ON l.status = s GROUP BY s ORDER BY array_position(ARRAY['new','contacted','qualified','converted','lost'], s)`);
     const agreements = await q(`SELECT status, count(*)::int n FROM agreement_packets GROUP BY status`);
     const portfolio = await q(`SELECT b.id, b.name, b.vertical, b.slug, t.name tenant_name,
         (SELECT count(*)::int FROM leads l WHERE l.business_id = b.id) leads,
-        (SELECT count(*)::int FROM leads l WHERE l.business_id = b.id AND l.created_at > now() - interval '30 days') leads_30d,
+        (SELECT count(*)::int FROM leads l WHERE l.business_id = b.id AND l.created_at > now() - make_interval(days => ${range})) leads_30d,
         (SELECT count(*)::int FROM agreement_packets a WHERE a.business_id = b.id AND a.status = 'completed') agreements_completed
       FROM businesses b JOIN tenants t ON t.id = b.tenant_id ORDER BY leads DESC, b.name LIMIT 24`);
     const today = await q(`SELECT count(*)::int shifts, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM time_entries te WHERE te.employee_id = s.employee_id AND te.clock_in BETWEEN s.starts_at - interval '2 hours' AND s.ends_at))::int clocked_in
-      FROM shifts s WHERE s.status <> 'cancelled' AND s.starts_at < now() + interval '1 day' AND s.ends_at > date_trunc('day', now())`);
+      FROM shifts s WHERE s.status <> 'cancelled' AND s.starts_at < ((${todaySql} + 1)::timestamp AT TIME ZONE '${tz}') AND s.ends_at > (${todaySql}::timestamp AT TIME ZONE '${tz}')`);
     const bpo = (await q(`SELECT count(*) FILTER (WHERE status NOT IN ('resolved'))::int open, count(*) FILTER (WHERE status NOT IN ('resolved') AND due_at < now())::int breached,
         count(*) FILTER (WHERE status = 'resolved' AND resolved_at > now() - interval '7 days')::int resolved_7d,
         count(*) FILTER (WHERE status = 'resolved' AND resolved_at > now() - interval '7 days' AND resolved_at <= due_at)::int within_sla_7d FROM queue_items`))[0];
@@ -345,13 +350,17 @@ platformRouter.get('/mission/executive', ah(async (req, res) => {
         AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.key NOT IN ('customer','bpo_client','student'))`))[0];
     return { revenue, leadsDaily, pipeline, agreements, portfolio, today: today[0], bpo, academy, approvals, tasks, activity, finance, sec, mfa };
   });
-  const rls = (await withPlatform((d) => d.query(`SELECT count(*)::int total, count(*) FILTER (WHERE c.relrowsecurity AND c.relforcerowsecurity)::int forced
+  // audit_log is RLS-enabled but deliberately not FORCED: it is written only through the owner-run SECURITY DEFINER
+  // audit_append() and is append-only by trigger; the runtime role is still bound by its policy. It is checked separately.
+  const rls = (await withPlatform((d) => d.query(`SELECT count(*) FILTER (WHERE c.relname <> 'audit_log')::int total,
+        count(*) FILTER (WHERE c.relname <> 'audit_log' AND c.relrowsecurity AND c.relforcerowsecurity)::int forced,
+        bool_and(c.relrowsecurity) FILTER (WHERE c.relname = 'audit_log') audit_rls
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT IN ('schema_migrations')`))).rows[0];
   const backup = (await withPlatform((d) => d.query(`SELECT finished_at, verify_status, verified_at FROM backup_runs WHERE status = 'succeeded' ORDER BY started_at DESC LIMIT 1`))).rows[0];
   if (platform && (!chainCache || Date.now() - chainCache.at > 60_000)) chainCache = { at: Date.now(), v: (await withPlatform((d) => d.query(`SELECT * FROM audit_verify()`))).rows[0] };
   const keys = keyStatus();
   const controls = [
-    { key: 'tenant_isolation', label: 'Tenant isolation (forced RLS)', ok: rls.forced >= rls.total - 2, detail: `${rls.forced}/${rls.total} tables enforce row-level security` },
+    { key: 'tenant_isolation', label: 'Tenant isolation (forced RLS)', ok: rls.forced === rls.total && rls.audit_rls === true, detail: `${rls.forced}/${rls.total} business tables force row-level security; audit_log: RLS + append-only, written only via audit_append()` },
     { key: 'audit_chain', label: 'Tamper-evident audit chain', ok: platform ? !!chainCache?.v.ok : null, detail: platform ? `${chainCache?.v.checked} entries verified` : 'verified at platform scope' },
     { key: 'backups', label: 'Verified backup (48 h)', ok: !!backup && backup.verify_status === 'passed' && Date.now() - new Date(backup.verified_at).getTime() < 48 * 3.6e6, detail: backup ? `last verified ${backup.verified_at ?? 'never'}` : 'no successful backup' },
     { key: 'mfa', label: 'Staff MFA coverage', ok: data.mfa.staff > 0 && data.mfa.with_mfa === data.mfa.staff, detail: `${data.mfa.with_mfa}/${data.mfa.staff} staff accounts require MFA` },
@@ -359,7 +368,7 @@ platformRouter.get('/mission/executive', ah(async (req, res) => {
     { key: 'encryption', label: 'Encryption keys loaded (AES-256-GCM)', ok: keys.every((k) => k.current_version >= 1), detail: keys.map((k) => `${k.purpose} v${k.current_version}`).join(' · ') },
   ];
   const scored = controls.filter((c) => c.ok !== null);
-  res.json({ generated_at: new Date().toISOString(), scope: platform ? 'platform' : 'tenant', ...data,
+  res.json({ generated_at: new Date().toISOString(), scope: platform ? 'platform' : 'tenant', range_days: range, timezone: config.REPORTING_TIMEZONE, ...data,
     posture: { score: Math.round((scored.filter((c) => c.ok).length / Math.max(1, scored.length)) * 100), passed: scored.filter((c) => c.ok).length, total: scored.length, controls } });
 }));
 

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api, when } from '../api';
 import { useApp } from '../state';
 import { Badge, ErrorNote, PageHeader, Panel, statusTone, useLoad } from '../components/ui';
+import { PostureRing } from '../components/charts';
+import { useNavigate } from 'react-router-dom';
 
 export default function Sentinel() {
   const { me, can, tenantId } = useApp();
@@ -17,6 +19,7 @@ export default function Sentinel() {
     <div>
       <PageHeader glyph="shield" title="Aetherion Sentinel" subtitle="Encryption, identity, tamper-evident audit and security monitoring" />
       <ErrorNote error={err} />
+      <ProtectionStatus />
       <div className="grid-2">
         <Panel title="Cryptography">
           {keys.data && <><p>{keys.data.algorithm} · {keys.data.password_hashing} · PINs: {keys.data.pin_protection}</p>
@@ -58,4 +61,32 @@ function Backups() {
         <td>{x.verify_status ? <><Badge tone={x.verify_status === 'passed' ? 'ok' : 'bad'}>{x.verify_status}</Badge> <small className="muted">{x.verify_detail?.rows} rows · {x.verify_detail?.tables} tables · {when(x.verified_at)}</small></> : '—'}</td>
         <td>{x.status === 'succeeded' && <button className="btn sm" disabled={!!busy} onClick={() => act(x.id, () => api(`/ops/backups/${x.id}/verify`, { body: {} }))}>{busy === x.id ? 'Restoring to scratch DB…' : 'Verify restore'}</button>}</td></tr>)}</tbody></table>
   </Panel>;
+}
+
+const FIX: Record<string, { text: string; to?: string }> = {
+  tenant_isolation: { text: 'Every business table must enforce row-level security — run the migrations.' },
+  audit_chain: { text: 'Verify the chain from platform scope; investigate any broken link immediately.' },
+  backups: { text: 'Run “Back up now” and “Verify restore”, or set BACKUP_INTERVAL_HOURS for scheduled backups.' },
+  mfa: { text: 'Require MFA for every staff account (Tenants → Users, or My account & security).', to: '/account' },
+  threats: { text: 'Review the critical events below and the affected accounts.' },
+  encryption: { text: 'Restore the key directory from its offline backup.' },
+};
+/** Protection-status hero: real controls, scanned on demand (inspired by antivirus “protection status” consoles). */
+function ProtectionStatus() {
+  const nav = useNavigate(); const [n, setN] = useState(0); const [scanning, setScanning] = useState(false);
+  const ex = useLoad(() => api('/mission/executive?days=7'), [n]);
+  const scan = async () => { setScanning(true); try { await api('/mission/executive?days=7'); } finally { setN((x) => x + 1); setScanning(false); } };   // real re-evaluation, no artificial delay
+  const p = ex.data?.posture;
+  return <section className={`protection ${scanning ? 'scanning' : ''}`} aria-label="Protection status">
+    <div className="prot-ring">{p ? <PostureRing score={p.score} passed={p.passed} total={p.total} size={190} /> : <div className="skeleton round" />}</div>
+    <div className="prot-body">
+      <div className="prot-head"><h2>{!p ? 'Checking…' : p.score === 100 ? 'Fully protected' : p.score >= 60 ? 'Protected — attention needed' : 'At risk'}</h2>
+        <button className="btn btn-gold" disabled={scanning} onClick={scan}>{scanning ? 'Scanning…' : 'Run security check'}</button></div>
+      <p className="muted small">Each control is evaluated live against the database, the key store and the backup history{ex.data ? ` · checked ${new Date(ex.data.generated_at).toLocaleTimeString()}` : ''}.</p>
+      <ul className="prot-list">{p?.controls.map((c: any) => <li key={c.key} className={c.ok === null ? 'na' : c.ok ? 'ok' : 'bad'}>
+        <span className="pi" aria-hidden>{c.ok === null ? '–' : c.ok ? '✓' : '!'}</span><div><b>{c.label}</b><small>{c.detail}</small>
+          {c.ok === false && FIX[c.key] && <small className="fix">{FIX[c.key].text} {FIX[c.key].to && <button className="link" onClick={() => nav(FIX[c.key].to!)}>Open</button>}</small>}</div>
+        <Badge tone={c.ok === null ? 'muted' : c.ok ? 'ok' : 'bad'}>{c.ok === null ? 'platform only' : c.ok ? 'passing' : 'action needed'}</Badge></li>)}</ul>
+    </div>
+  </section>;
 }

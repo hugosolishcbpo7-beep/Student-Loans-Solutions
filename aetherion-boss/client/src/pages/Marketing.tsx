@@ -26,8 +26,8 @@ export default function Marketing() {
         <Panel title="Campaigns">
           {can('marketing.write') && <div className="row wrap">
             <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-            <Field label="Channel"><select value={f.channel} onChange={(e) => setF({ ...f, channel: e.target.value })}>{['email', 'sms', 'social', 'paid_search', 'referral', 'partner', 'event'].map((c) => <option key={c}>{c}</option>)}</select></Field>
-            <Field label="Business"><select value={f.business_id} onChange={(e) => setF({ ...f, business_id: e.target.value })}><option value="">—</option>{structure.data?.businesses.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
+            <Field label="Channel"><select aria-label="Channel" value={f.channel} onChange={(e) => setF({ ...f, channel: e.target.value })}>{['email', 'sms', 'social', 'paid_search', 'referral', 'partner', 'event'].map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label="Business"><select aria-label="Business" value={f.business_id} onChange={(e) => setF({ ...f, business_id: e.target.value })}><option value="">—</option>{structure.data?.businesses.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
             <button className="btn btn-gold" onClick={create} disabled={!f.name}>Create</button>
           </div>}
           <ErrorNote error={err} />

@@ -152,6 +152,42 @@ portalRouter.post('/portal/customer/documents', requirePerm('portal.customer'), 
     return d;
   }));
 }));
+// Customer applications: only cases linked to the customer's own lead. Field values shown; staff notes never shown.
+portalRouter.get('/portal/customer/cases', requirePerm('portal.customer'), ah(async (req, res) => {
+  res.json(await withTenant(P(req).tenantId!, async (db) => {
+    const leadId = await myLead(db, P(req).userId);
+    const cases = (await db.query(`SELECT c.id, c.case_number, c.title, c.status, c.decision, c.created_at, c.updated_at, t.name type_name, t.fields, c.data
+      FROM cases c JOIN case_types t ON t.id = c.case_type_id WHERE c.lead_id = $1 ORDER BY c.created_at DESC`, [leadId])).rows;
+    for (const c of cases) c.timeline = (await db.query(`SELECT kind, to_status, created_at FROM case_events WHERE case_id = $1 AND kind IN ('created','status_change','decision','customer_upload','document') ORDER BY id`, [c.id])).rows;
+    return cases;
+  }));
+}));
+portalRouter.post('/portal/customer/cases/:id/documents', requirePerm('portal.customer'), ah(async (req, res) => {
+  const b = z.object({ name: z.string().min(1).max(200).regex(/^[^/\\]+$/), mime: z.string().max(100), content_base64: z.string().max(14_000_000) }).parse(req.body);
+  const { checkUpload } = await import('./cases.routes.js');
+  const buf = checkUpload(b.name, b.mime, b.content_base64);
+  res.status(201).json(await withTenant(P(req).tenantId!, async (db) => {
+    const leadId = await myLead(db, P(req).userId);
+    const c = (await db.query(`SELECT id, status FROM cases WHERE id = $1 AND lead_id = $2`, [req.params.id, leadId])).rows[0];
+    if (!c) throw notFound('Application not found');                    // another customer's case is indistinguishable from a missing one
+    if (['withdrawn', 'closed'].includes(c.status)) throw badRequest('This application is closed');
+    const d = await storeDocument(db, P(req).tenantId!, { name: b.name, mime: b.mime, buf, category: 'client_upload', related_type: 'case', related_id: c.id, uploaded_by: P(req).userId });
+    await db.query(`INSERT INTO case_events (tenant_id, case_id, kind, body, detail, actor_type, actor_id) VALUES ($1,$2,'customer_upload',$3,$4,'customer',$5)`, [P(req).tenantId, c.id, b.name, JSON.stringify({ document_id: d.id }), P(req).userId]);
+    bus.publish({ tenantId: P(req).tenantId, type: 'portal.upload', payload: { case: true } });
+    return d;
+  }));
+}));
+// Profile management: the customer can keep their phone number current (e-mail is the login identity and changes via staff).
+portalRouter.patch('/portal/customer/profile', requirePerm('portal.customer'), ah(async (req, res) => {
+  const b = z.object({ phone: z.string().regex(/^\+?[0-9 ()-]{7,20}$/, 'Enter a valid phone number') }).parse(req.body);
+  res.json(await withTenant(P(req).tenantId!, async (db) => {
+    const leadId = await myLead(db, P(req).userId);
+    await db.query(`UPDATE leads SET phone = $2, updated_at = now() WHERE id = $1`, [leadId, b.phone]);
+    await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type, actor_id) VALUES ($1,'lead',$2,'system','Client updated their phone number in the portal','user',$3)`, [P(req).tenantId, leadId, P(req).userId]);
+    await audit(db, { tenantId: P(req).tenantId, actorType: 'user', actorId: P(req).userId, action: 'portal.profile.updated', targetType: 'lead', targetId: leadId });
+    return { ok: true };
+  }));
+}));
 portalRouter.get('/portal/customer/messages', requirePerm('portal.customer'), ah(async (req, res) => {
   res.json(await withTenant(P(req).tenantId!, async (db) => {
     const leadId = await myLead(db, P(req).userId);
@@ -178,9 +214,13 @@ async function myEmployee(db: Db, userId: string) {
 }
 portalRouter.get('/portal/employee/me', requirePerm('portal.employee'), ah(async (req, res) => {
   res.json(await withTenant(P(req).tenantId!, async (db) => {
+    // Not being linked to an employee record is a normal state (e.g. owners, administrators), not an error.
+    const linked = (await db.query(`SELECT 1 FROM employees WHERE user_id = $1 AND status = 'active'`, [P(req).userId])).rowCount;
+    if (!linked) return { linked: false };
     const e = await myEmployee(db, P(req).userId);
     const now = new Date(); const in14 = new Date(Date.now() + 14 * 864e5); const ago7 = new Date(Date.now() - 7 * 864e5);
     return {
+      linked: true,
       employee: e,
       open_entry: (await db.query(`SELECT * FROM time_entries WHERE employee_id = $1 AND clock_out IS NULL`, [e.id])).rows[0] ?? null,
       shifts: await shiftsWithAttendance(db, { employeeId: e.id, from: ago7.toISOString(), to: in14.toISOString() }),

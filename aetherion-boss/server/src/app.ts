@@ -10,6 +10,7 @@ import { platformRouter } from './modules/platform.routes.js';
 import { integrationRouter } from './modules/integration.routes.js';
 import { agreementsRouter, signRouter } from './modules/agreements/routes.js';
 import { workforceRouter, bpoClientRouter } from './modules/workforce.routes.js';
+import { casesRouter } from './modules/cases.routes.js';
 import { academyRouter, certificateRouter } from './modules/academy.routes.js';
 import { portalRouter, portalPublicRouter } from './modules/portal.routes.js';
 import { opsRouter } from './ops/routes.js';
@@ -57,6 +58,7 @@ export function buildApp() {
   authed.use(platformRouter);
   authed.use(agreementsRouter);
   authed.use(workforceRouter);
+  authed.use(casesRouter);
   authed.use(academyRouter);
   authed.use(portalRouter);
   authed.use(bpoClientRouter);

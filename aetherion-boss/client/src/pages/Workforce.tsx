@@ -56,7 +56,7 @@ export default function Workforce() {
           </div>)}
         </div>
         {can('workforce.manage') && <div className="row wrap">
-          <select value={ns.employee_id} onChange={(e) => setNs({ ...ns, employee_id: e.target.value })}><option value="">Employee…</option>{employees.data?.filter((e: any) => e.status === 'active').map((e: any) => <option key={e.id} value={e.id}>{e.full_name}</option>)}</select>
+          <select aria-label="Employee" value={ns.employee_id} onChange={(e) => setNs({ ...ns, employee_id: e.target.value })}><option value="">Employee…</option>{employees.data?.filter((e: any) => e.status === 'active').map((e: any) => <option key={e.id} value={e.id}>{e.full_name}</option>)}</select>
           <input type="date" value={ns.day} onChange={(e) => setNs({ ...ns, day: e.target.value })} aria-label="Day" />
           <input type="time" value={ns.start} onChange={(e) => setNs({ ...ns, start: e.target.value })} aria-label="Start" /><input type="time" value={ns.end} onChange={(e) => setNs({ ...ns, end: e.target.value })} aria-label="End" />
           <input placeholder="Position / queue" value={ns.position} onChange={(e) => setNs({ ...ns, position: e.target.value })} />
@@ -72,14 +72,14 @@ export default function Workforce() {
           <table className="table compact"><tbody>{employees.data?.map((e: any) => <tr key={e.id}><td><b>{e.full_name}</b><br /><small className="muted">{e.title} · {e.employment_type}</small></td><td>{e.login_email ? <Badge tone="cyan">portal</Badge> : <Badge>no login</Badge>}</td><td><Badge tone={e.status === 'active' ? 'ok' : 'muted'}>{e.status}</Badge></td></tr>)}</tbody></table>
           {can('workforce.manage') && <div className="row wrap">
             <input placeholder="Full name" value={ne.full_name} onChange={(e) => setNe({ ...ne, full_name: e.target.value })} /><input placeholder="Title" value={ne.title} onChange={(e) => setNe({ ...ne, title: e.target.value })} />
-            <select value={ne.employment_type} onChange={(e) => setNe({ ...ne, employment_type: e.target.value })}>{['agent', 'full_time', 'part_time', 'contractor'].map((t) => <option key={t}>{t}</option>)}</select>
-            <select value={ne.user_id} onChange={(e) => setNe({ ...ne, user_id: e.target.value })}><option value="">Link login (optional)…</option>{(users.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>
+            <select aria-label="Employment type" value={ne.employment_type} onChange={(e) => setNe({ ...ne, employment_type: e.target.value })}>{['agent', 'full_time', 'part_time', 'contractor'].map((t) => <option key={t}>{t}</option>)}</select>
+            <select aria-label="Linked login" value={ne.user_id} onChange={(e) => setNe({ ...ne, user_id: e.target.value })}><option value="">Link login (optional)…</option>{(users.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>
             <button className="btn btn-gold" disabled={!ne.full_name} onClick={() => run(() => api('/workforce/employees', { body: { ...ne, user_id: ne.user_id || undefined, title: ne.title || undefined } }), () => { setNe({ ...ne, full_name: '', title: '' }); employees.reload(); })}>Add employee</button></div>}
         </Panel>
       </div>
       <Panel title="Quality assurance">
         {can('workforce.manage') && <div className="stack">
-          <div className="row wrap"><select value={q.employee_id} onChange={(e) => setQ({ ...q, employee_id: e.target.value })}><option value="">Employee…</option>{employees.data?.map((e: any) => <option key={e.id} value={e.id}>{e.full_name}</option>)}</select>
+          <div className="row wrap"><select aria-label="Employee" value={q.employee_id} onChange={(e) => setQ({ ...q, employee_id: e.target.value })}><option value="">Employee…</option>{employees.data?.map((e: any) => <option key={e.id} value={e.id}>{e.full_name}</option>)}</select>
             {q.criteria.map((c, i) => <label key={c.name} className="field compact-inline"><span>{c.name} (×{c.weight})</span><input type="number" min={0} max={100} value={c.score} onChange={(e) => { const x = [...q.criteria]; x[i] = { ...c, score: Number(e.target.value) }; setQ({ ...q, criteria: x }); }} /></label>)}</div>
           <div className="row wrap"><input placeholder="Comments" value={q.comments} onChange={(e) => setQ({ ...q, comments: e.target.value })} /><input placeholder="Coaching notes" value={q.coaching_notes} onChange={(e) => setQ({ ...q, coaching_notes: e.target.value })} />
             <button className="btn btn-gold" disabled={!q.employee_id} onClick={() => run(() => api('/workforce/qa', { body: q }), qa.reload)}>Record scorecard</button></div>

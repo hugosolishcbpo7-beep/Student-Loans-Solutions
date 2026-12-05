@@ -42,7 +42,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => { refresh(); const h = () => setMe(null); window.addEventListener('aeth:unauthorized', h); return () => window.removeEventListener('aeth:unauthorized', h); }, [refresh]);
 
   const setTenantId = (id: string | null) => { setTenant(id); setActingTenant(id); ls.set('aeth.tenant', id ?? 'platform'); setEvents([]); };
-  const reloadBranding = useCallback(() => { if (me?.mfa_verified) api('/designer/effective/branding/default').then((r) => setBranding(r.effective)).catch(() => {}); }, [me, tenantId]);
+  const reloadBranding = useCallback(() => { const isStaff = !!me && (me.permissions.includes('*') || me.permissions.some((x) => !['portal.customer', 'bpo.client', 'academy.learn'].includes(x)));
+    if (me?.mfa_verified && isStaff) api('/designer/effective/branding/default').then((r) => setBranding(r.effective)).catch(() => {}); }, [me, tenantId]);
   useEffect(() => { reloadBranding(); }, [reloadBranding]);
   useEffect(() => {
     const c = branding?.colors ?? {}; const root = document.documentElement.style;
@@ -56,7 +57,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!me?.mfa_verified) return;
     let es: EventSource | null = null;
-    if (!me.platform || !tenantId) es = new EventSource('/api/events/stream');
+    const staff = me.permissions.includes('*') || me.permissions.some((x) => !['portal.customer', 'bpo.client', 'academy.learn'].includes(x));
+    if (staff && (!me.platform || !tenantId)) es = new EventSource('/api/events/stream');   // external portal users have no staff event stream
     else { // EventSource cannot send headers; platform users acting in a tenant poll the recent feed instead
       const t = setInterval(() => api('/events/recent').then((list: any[]) => setEvents(list.slice(0, 40))).catch(() => {}), 4000);
       return () => clearInterval(t);

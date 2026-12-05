@@ -10,7 +10,7 @@ import type { NetNode } from '../three/CommandScene';
 const KINDS: { k: NetNode['kind']; label: string }[] = [{ k: 'tenant', label: 'Tenants' }, { k: 'business', label: 'Businesses' }, { k: 'agent', label: 'Sun Studio agents' }, { k: 'service', label: 'Services' }];
 const WIDGETS = ['revenue', 'leads', 'pipeline', 'operations', 'agreements', 'portfolio', 'activity', 'queue', 'health', 'events'] as const;
 type WidgetKey = typeof WIDGETS[number];
-const TITLES: Record<WidgetKey, string> = { revenue: 'Revenue & cash flow · 30 days', leads: 'Lead generation · 30 days', pipeline: 'Sales pipeline', operations: 'Workforce · BPO · Academy', agreements: 'Agreements', queue: 'Approvals & priority tasks', portfolio: 'Business portfolio', activity: 'Audit timeline', health: 'Platform health', events: 'Live system events' };
+const TITLES: Record<WidgetKey, string> = { revenue: 'Revenue & cash flow', leads: 'Lead generation', pipeline: 'Sales pipeline', operations: 'Workforce · BPO · Academy', agreements: 'Agreements', queue: 'Approvals & priority tasks', portfolio: 'Business portfolio', activity: 'Audit timeline', health: 'Platform health', events: 'Live system events' };
 const SPAN: Record<WidgetKey, string> = { revenue: 'w8', leads: 'w4', pipeline: 'w4', operations: 'w4', agreements: 'w4', queue: 'w6', portfolio: 'w6', activity: 'w6', health: 'w6', events: 'w12' };
 // default order pairs widgets of similar height on each row
 const PIPE_COLORS: Record<string, string> = { new: '#28e0ff', contacted: '#3a7bff', qualified: '#a78bfa', converted: '#d4a73a', lost: '#5d6a8f' };
@@ -28,13 +28,16 @@ export default function MissionControl() {
   const nav = useNavigate();
   const { me, events, tenantId } = useApp();
   const ov = useLoad(() => api('/mission/overview'), [tenantId]);
-  const ex = useLoad(() => api('/mission/executive'), [tenantId]);
   const net = useLoad(() => api('/mission/network'), [tenantId]);
   const scene = useLoad(() => api('/designer/effective/scene/command_center').then((r) => r.effective), [tenantId]);
   const [kinds, setKinds] = useState<NetNode['kind'][]>(KINDS.map((x) => x.k));
   const [sel, setSel] = useState<NetNode | null>(null);
   const [customize, setCustomize] = useState(false); const [drag, setDrag] = useState<WidgetKey | null>(null);
   const { layout, save, reset } = useLayout(me?.user.id);
+  const rangeKey = `aeth.dash.range.${me?.user.id ?? 'anon'}`;
+  const [range, setRangeState] = useState<number>(() => { try { const v = Number(localStorage.getItem(rangeKey)); return [7, 30, 90].includes(v) ? v : 30; } catch { return 30; } });
+  const setRange = (v: number) => { setRangeState(v); try { localStorage.setItem(rangeKey, String(v)); } catch { /* storage unavailable */ } };
+  const ex = useLoad(() => api(`/mission/executive?days=${range}`), [tenantId, range]);
   useEffect(() => { const t = setInterval(() => { ov.reload(); ex.reload(); }, 20000); return () => clearInterval(t); }, [tenantId]);  
   const nodes = useMemo(() => net.data?.nodes ?? [], [net.data]);
   const e = ex.data; const o = ov.data;
@@ -72,7 +75,7 @@ export default function MissionControl() {
           return all > linked ? <p className="fine">{all - linked} lead(s) are not linked to a business yet — assign them in CRM to attribute them here.</p> : null; })()}
         <table className="table compact"><tbody>{e.portfolio.slice(0, 6).map((b: any) => <tr key={b.id}><td><b>{b.name}</b><br /><small className="muted">{b.vertical.replace(/_/g, ' ')}{!tenantId ? ` · ${b.tenant_name}` : ''}</small></td><td className="num">{b.leads}<small className="muted"> leads</small></td><td className="num">{b.leads_30d}<small className="muted"> 30d</small></td><td className="num">{b.agreements_completed}<small className="muted"> signed</small></td></tr>)}</tbody></table>
         {e.portfolio.length > 6 && <button className="link small" onClick={() => nav('/tenants')}>All {e.portfolio.length} businesses →</button>}</>;
-      case 'activity': return <ol className="timeline">{e.activity.map((a: any) => <li key={a.seq}><span className="tl-dot" /><div><b>{a.action}</b><small>{a.actor_type}{a.target_type ? ` → ${a.target_type}` : ''} · #{a.seq}</small></div><time>{when(a.created_at)}</time></li>)}</ol>;
+      case 'activity': return <ol className="timeline" tabIndex={0} aria-label="Recent audit events">{e.activity.map((a: any) => <li key={a.seq}><span className="tl-dot" /><div><b>{a.action}</b><small>{a.actor_type}{a.target_type ? ` → ${a.target_type}` : ''} · #{a.seq}</small></div><time>{when(a.created_at)}</time></li>)}</ol>;
       case 'health': return o ? <div className="health-grid">
         <Health label="Database" ok={o.database.ok} value={`${o.database.latency_ms} ms`} />
         <Health label="Sun Studio gateway" ok={o.sunstudio.state === 'online' ? true : null} value={o.sunstudio.state} />
@@ -104,7 +107,7 @@ export default function MissionControl() {
               <div className="row between"><Badge tone="gold">{sel.kind}</Badge><button className="btn btn-ghost sm" aria-label="Close" onClick={() => setSel(null)}>×</button></div>
               <h3>{sel.label}</h3>
               {sel.sub && <p className="muted">{sel.sub}</p>}
-              {sel.kind === 'business' && e && (() => { const b = e.portfolio.find((x: any) => x.name === sel.label); return b ? <div className="ctx-stats"><span><b>{b.leads}</b> leads</span><span><b>{b.leads_30d}</b> in 30 days</span><span><b>{b.agreements_completed}</b> signed</span></div> : null; })()}
+              {sel.kind === 'business' && e && (() => { const b = e.portfolio.find((x: any) => x.name === sel.label); return b ? <div className="ctx-stats"><span><b>{b.leads}</b> leads</span><span><b>{b.leads_30d}</b> in {range} days</span><span><b>{b.agreements_completed}</b> signed</span></div> : null; })()}
               {sel.metric !== undefined && sel.kind !== 'business' && <p>{sel.metric} lead(s) recorded</p>}
               <button className="btn btn-gold" onClick={() => nav(sel.to)}>Open workspace</button>
             </div>
@@ -118,13 +121,13 @@ export default function MissionControl() {
               <ul className="controls">{e?.posture.controls.map((c: any) => <li key={c.key} className={c.ok === null ? 'na' : c.ok ? 'ok' : 'bad'} title={c.detail}><i />{c.label}</li>)}</ul></div>
           </div>
           <div className="kpi-grid">
-            <Kpi label="Revenue · 30d" value={k ? money(k.revenue30) : '…'} spark={k?.inbound} color="#d4a73a" onClick={() => nav('/finance')} />
-            <Kpi label="New leads · 30d" value={k?.created30 ?? '…'} hint={k?.convRate === null || !k ? 'no conversions yet' : `${k.convRate}% converted`} spark={k?.leads} color="#28e0ff" onClick={() => nav('/crm')} />
+            <Kpi label={`Revenue · ${range}d`} value={k ? money(k.revenue30) : '…'} spark={k?.inbound} color="#d4a73a" onClick={() => nav('/finance')} />
+            <Kpi label={`New leads · ${range}d`} value={k?.created30 ?? '…'} hint={k?.convRate === null || !k ? 'no conversions yet' : `${k.convRate}% converted`} spark={k?.leads} color="#28e0ff" onClick={() => nav('/crm')} />
             <Kpi label="Open pipeline" value={k?.open ?? '…'} hint="new · contacted · qualified" onClick={() => nav('/crm')} />
             <Kpi label="Needs attention" value={e ? e.approvals.length + (e.bpo.breached ?? 0) : '…'} hint={e ? `${e.approvals.length} approvals · ${e.bpo.breached} SLA breaches` : ''} tone={e && (e.approvals.length || e.bpo.breached) ? 'warn' : undefined} onClick={() => nav('/approvals')} />
           </div>
           <div className="pulse-card">
-            <header><span>PORTFOLIO PULSE</span><span>leads · 30 days</span></header>
+            <header><span>PORTFOLIO PULSE</span><span>leads · {range} days</span></header>
             <ul className="pulse-list">{e?.portfolio.map((b: any) => { const max = Math.max(1, ...e.portfolio.map((x: any) => x.leads_30d));
               return <li key={b.id}><button onClick={() => nav(`/crm?business_id=${b.id}`)}><span>{b.name}</span><b>{b.leads_30d}</b><span className="pulse-bar"><i style={{ width: `${(b.leads_30d / max) * 100}%` }} /></span></button></li>; })}</ul>
           </div>
@@ -135,6 +138,7 @@ export default function MissionControl() {
         <h2>Executive overview</h2>
         <small className="muted">Every figure is computed live from {tenantId ? 'this tenant’s' : 'all tenants’'} records.</small>
         <div className="spacer" />
+        <div className="seg" role="group" aria-label="Date range">{[7, 30, 90].map((d) => <button key={d} className={range === d ? 'active' : ''} aria-pressed={range === d} onClick={() => setRange(d)}>{d} days</button>)}</div>
         {customize && <>{layout.hidden.length > 0 && <select aria-label="Show hidden widget" value="" onChange={(ev) => save({ ...layout, hidden: layout.hidden.filter((h) => h !== ev.target.value) })}><option value="">Show hidden widget…</option>{layout.hidden.map((h) => <option key={h} value={h}>{TITLES[h]}</option>)}</select>}<button className="btn btn-ghost sm" onClick={reset}>Reset layout</button></>}
         <button className={`btn sm ${customize ? 'btn-gold' : ''}`} onClick={() => setCustomize(!customize)}>{customize ? 'Done' : 'Customize'}</button>
       </div>
@@ -142,7 +146,7 @@ export default function MissionControl() {
         {layout.order.filter((w) => !layout.hidden.includes(w)).map((w, i) => (
           <article key={w} className={`widget ${SPAN[w]} ${drag === w ? 'dragging' : ''}`} style={{ animationDelay: `${i * 45}ms` }} draggable={customize}
             onDragStart={() => setDrag(w)} onDragEnd={() => setDrag(null)} onDragOver={(ev) => { if (customize && drag) ev.preventDefault(); }} onDrop={() => drag && move(drag, w)}>
-            <header><h3>{TITLES[w]}</h3>{customize && <div className="w-tools">
+            <header><h3>{TITLES[w]}{(w === 'revenue' || w === 'leads') && ` · ${range} days`}</h3>{customize && <div className="w-tools">
               <button className="btn btn-ghost sm" aria-label={`Move ${TITLES[w]} earlier`} onClick={() => { const o2 = [...layout.order]; const j = o2.indexOf(w); if (j > 0) { [o2[j - 1], o2[j]] = [o2[j], o2[j - 1]]; save({ ...layout, order: o2 }); } }}>↑</button>
               <button className="btn btn-ghost sm" aria-label={`Move ${TITLES[w]} later`} onClick={() => { const o2 = [...layout.order]; const j = o2.indexOf(w); if (j < o2.length - 1) { [o2[j + 1], o2[j]] = [o2[j], o2[j + 1]]; save({ ...layout, order: o2 }); } }}>↓</button>
               <button className="btn btn-ghost sm" aria-label={`Hide ${TITLES[w]}`} onClick={() => save({ ...layout, hidden: [...layout.hidden, w] })}>Hide</button></div>}</header>

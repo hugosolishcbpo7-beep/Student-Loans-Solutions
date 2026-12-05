@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ah, AppError, badRequest, notFound } from '../lib/errors.js';
 import { requirePerm, requireTenant } from '../auth/service.js';
-import { withTenant } from '../db/pool.js';
+import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { bus } from '../events/bus.js';
 import { encrypt, decryptBuffer, sha256, currentKeyVersion } from '../sentinel/crypto.js';
@@ -15,21 +15,31 @@ export const businessRouter = Router();
 businessRouter.use(requireTenant);
 
 // ───── CRM: leads / prospects / customers ─────
+
+/** Foreign keys are checked by PostgreSQL WITHOUT row-level security, so every referenced id from a request must be proven
+ *  visible inside the caller's tenant before it is written (blocks forged cross-tenant references). */
+async function assertInTenant(db: Db, refs: { account_id?: string | null; owner_user_id?: string | null; business_id?: string | null; campaign_id?: string | null }) {
+  const checks: [string | null | undefined, string, string][] = [[refs.account_id, 'accounts', 'Account'], [refs.owner_user_id, 'users', 'Owner'], [refs.business_id, 'businesses', 'Business'], [refs.campaign_id, 'campaigns', 'Campaign']];
+  for (const [id, table, label] of checks) if (id && !(await db.query(`SELECT 1 FROM ${table} WHERE id = $1`, [id])).rowCount) throw badRequest(`${label} not found in this tenant`);
+}
 const leadIn = z.object({
   first_name: z.string().min(1).max(80), last_name: z.string().max(80).default(''),
   email: z.string().email().max(200).optional().or(z.literal('').transform(() => undefined)),
   phone: z.string().max(30).optional(), company: z.string().max(120).optional(),
-  source: z.string().max(60).default('manual'), business_id: z.string().uuid().optional(), campaign_id: z.string().uuid().optional(),
+  source: z.string().max(60).default('manual'), business_id: z.string().uuid().optional(), campaign_id: z.string().uuid().optional(), account_id: z.string().uuid().optional(),
   consent_marketing: z.boolean().default(false), custom: z.record(z.string(), z.unknown()).default({}),
 });
 
 businessRouter.get('/crm/leads', requirePerm('crm.read'), ah(async (req, res) => {
-  const q = z.object({ q: z.string().optional(), status: z.string().optional(), stage: z.string().optional(), business_id: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
+  const q = z.object({ q: z.string().optional(), status: z.string().optional(), stage: z.string().optional(), business_id: z.string().uuid().optional(), account_id: z.string().uuid().optional(), owner: z.string().optional(), archived: z.enum(['true', 'false']).default('false'), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
   res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
-    `SELECT l.*, b.name business_name, c.name campaign_name FROM leads l LEFT JOIN businesses b ON b.id = l.business_id LEFT JOIN campaigns c ON c.id = l.campaign_id
+    `SELECT l.*, b.name business_name, c.name campaign_name, a.name account_name, ou.display_name owner_name FROM leads l LEFT JOIN businesses b ON b.id = l.business_id LEFT JOIN campaigns c ON c.id = l.campaign_id
+       LEFT JOIN accounts a ON a.id = l.account_id LEFT JOIN users ou ON ou.id = l.owner_user_id
       WHERE ($1::text IS NULL OR (l.first_name || ' ' || l.last_name || ' ' || coalesce(l.email,'') || ' ' || coalesce(l.company,'')) ILIKE '%' || $1 || '%')
         AND ($2::text IS NULL OR l.status = $2) AND ($3::text IS NULL OR l.stage = $3) AND ($4::uuid IS NULL OR l.business_id = $4)
-      ORDER BY l.created_at DESC LIMIT $5`, [q.q ?? null, q.status ?? null, q.stage ?? null, q.business_id ?? null, q.limit])).rows));
+        AND ($6::uuid IS NULL OR l.account_id = $6) AND ($7::text IS NULL OR ($7 = 'none' AND l.owner_user_id IS NULL) OR l.owner_user_id::text = $7)
+        AND (l.archived_at IS NOT NULL) = $8
+      ORDER BY l.created_at DESC LIMIT $5`, [q.q ?? null, q.status ?? null, q.stage ?? null, q.business_id ?? null, q.limit, q.account_id ?? null, q.owner ?? null, q.archived === 'true'])).rows));
 }));
 
 businessRouter.post('/crm/leads', requirePerm('crm.write'), ah(async (req, res) => {
@@ -41,10 +51,11 @@ businessRouter.post('/crm/leads', requirePerm('crm.write'), ah(async (req, res) 
       const dup = await db.query(`SELECT id, first_name, last_name FROM leads WHERE lower(email) = lower($1) LIMIT 1`, [b.email]);
       if (dup.rowCount) throw new AppError(409, 'duplicate_lead', 'A lead with this email already exists', dup.rows[0]);
     }
+    await assertInTenant(db, { account_id: b.account_id, business_id: b.business_id, campaign_id: b.campaign_id });
     const l = (await db.query(
-      `INSERT INTO leads (tenant_id, business_id, campaign_id, first_name, last_name, email, phone, company, source, consent_marketing, custom, owner_user_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [p.tenantId, b.business_id ?? null, b.campaign_id ?? null, b.first_name, b.last_name, b.email ?? null, b.phone ?? null, b.company ?? null, b.source, b.consent_marketing, JSON.stringify(b.custom), p.userId])).rows[0];
+      `INSERT INTO leads (tenant_id, business_id, campaign_id, first_name, last_name, email, phone, company, source, consent_marketing, custom, owner_user_id, account_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+      [p.tenantId, b.business_id ?? null, b.campaign_id ?? null, b.first_name, b.last_name, b.email ?? null, b.phone ?? null, b.company ?? null, b.source, b.consent_marketing, JSON.stringify(b.custom), p.userId, b.account_id ?? null])).rows[0];
     await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_id) VALUES ($1,'lead',$2,'system','Lead created',$3)`, [p.tenantId, l.id, p.userId]);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.lead.created', targetType: 'lead', targetId: l.id });
     const runs = await runTriggered(db, p.tenantId!, 'lead.created', { type: 'lead', id: l.id, data: { ...l } });
@@ -66,11 +77,12 @@ businessRouter.get('/crm/leads/:id', requirePerm('crm.read'), ah(async (req, res
 
 businessRouter.patch('/crm/leads/:id', requirePerm('crm.write'), ah(async (req, res) => {
   const b = z.object({ status: z.enum(['new', 'contacted', 'qualified', 'converted', 'lost']).optional(), stage: z.enum(['lead', 'prospect', 'customer']).optional(),
-    owner_user_id: z.string().uuid().nullable().optional(), phone: z.string().max(30).optional(), company: z.string().max(120).optional(), consent_marketing: z.boolean().optional() }).parse(req.body);
+    owner_user_id: z.string().uuid().nullable().optional(), account_id: z.string().uuid().nullable().optional(), phone: z.string().max(30).optional(), company: z.string().max(120).optional(), consent_marketing: z.boolean().optional() }).parse(req.body);
   const p = req.principal!;
   res.json(await withTenant(p.tenantId!, async (db) => {
     const prev = (await db.query(`SELECT * FROM leads WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!prev) throw notFound('Lead not found');
+    await assertInTenant(db, { account_id: b.account_id, owner_user_id: b.owner_user_id });
     const sets = Object.entries(b).filter(([, v]) => v !== undefined);
     if (!sets.length) return prev;
     const l = (await db.query(`UPDATE leads SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, [req.params.id, ...sets.map(([, v]) => v)])).rows[0];
@@ -165,6 +177,70 @@ businessRouter.post('/approvals/:id/decide', ah(async (req, res) => {
   const b = z.object({ decision: z.enum(['approved', 'rejected']), reason: z.string().max(500).optional() }).parse(req.body);
   const { decideApproval } = await import('./sunstudio/bridge.js');
   res.json(await decideApproval(req.principal!, req.params.id, b.decision, b.reason));
+}));
+
+// ───── People who can own/work records (for owner and assignee pickers; no emails or roles exposed) ─────
+businessRouter.get('/crm/assignees', requirePerm('crm.read'), ah(async (req, res) => {
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
+    `SELECT u.id, u.display_name, bool_or('cases.write' = ANY(r.permissions)) can_work_cases FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id
+      WHERE u.status = 'active' AND r.key NOT IN ('customer','bpo_client','student') GROUP BY u.id ORDER BY u.display_name`)).rows));
+}));
+
+// ───── Lead archive / restore (soft; history and audit retained) ─────
+businessRouter.post('/crm/leads/:id/archive', requirePerm('crm.write'), ah(async (req, res) => {
+  const b = z.object({ archived: z.boolean(), reason: z.string().max(500).optional() }).parse(req.body); const p = req.principal!;
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const l = (await db.query(`UPDATE leads SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END, updated_at = now() WHERE id = $1 RETURNING id, archived_at`, [req.params.id, b.archived])).rows[0];
+    if (!l) throw notFound('Lead not found');
+    await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_id) VALUES ($1,'lead',$2,'system',$3,$4)`, [p.tenantId, l.id, b.archived ? `Archived${b.reason ? `: ${b.reason}` : ''}` : 'Restored from archive', p.userId]);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: b.archived ? 'crm.lead.archived' : 'crm.lead.restored', targetType: 'lead', targetId: l.id });
+    return l;
+  }));
+}));
+
+// ───── Accounts (companies) ─────
+const accountIn = z.object({ name: z.string().min(2).max(160), business_id: z.string().uuid().nullable().optional(), industry: z.string().max(80).nullable().optional(), website: z.string().max(200).nullable().optional(),
+  phone: z.string().max(30).nullable().optional(), notes: z.string().max(5000).nullable().optional(), owner_user_id: z.string().uuid().nullable().optional() });
+businessRouter.get('/crm/accounts', requirePerm('crm.read'), ah(async (req, res) => {
+  const q = z.object({ q: z.string().max(100).optional(), status: z.enum(['active', 'archived']).default('active') }).parse(req.query);
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
+    `SELECT a.*, b.name business_name, u.display_name owner_name, (SELECT count(*)::int FROM leads l WHERE l.account_id = a.id AND l.archived_at IS NULL) contacts,
+            (SELECT count(*)::int FROM cases c WHERE c.account_id = a.id) cases
+       FROM accounts a LEFT JOIN businesses b ON b.id = a.business_id LEFT JOIN users u ON u.id = a.owner_user_id
+      WHERE a.status = $2 AND ($1::text IS NULL OR a.name ILIKE '%' || $1 || '%' OR coalesce(a.industry,'') ILIKE '%' || $1 || '%') ORDER BY a.name LIMIT 500`, [q.q ?? null, q.status])).rows));
+}));
+businessRouter.post('/crm/accounts', requirePerm('crm.write'), ah(async (req, res) => {
+  const b = accountIn.parse(req.body); const p = req.principal!;
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    if ((await db.query(`SELECT 1 FROM accounts WHERE lower(name) = lower($1)`, [b.name])).rowCount) throw new AppError(409, 'duplicate_account', 'An account with this name already exists');
+    await assertInTenant(db, { owner_user_id: b.owner_user_id, business_id: b.business_id });
+    const a = (await db.query(`INSERT INTO accounts (tenant_id, name, business_id, industry, website, phone, notes, owner_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [p.tenantId, b.name, b.business_id ?? null, b.industry ?? null, b.website ?? null, b.phone ?? null, b.notes ?? null, b.owner_user_id ?? null])).rows[0];
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.account.created', targetType: 'account', targetId: a.id });
+    return a;
+  }));
+}));
+businessRouter.get('/crm/accounts/:id', requirePerm('crm.read'), ah(async (req, res) => {
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => {
+    const a = (await db.query(`SELECT a.*, u.display_name owner_name FROM accounts a LEFT JOIN users u ON u.id = a.owner_user_id WHERE a.id = $1`, [req.params.id])).rows[0];
+    if (!a) throw notFound('Account not found');
+    const contacts = (await db.query(`SELECT id, first_name, last_name, email, phone, status FROM leads WHERE account_id = $1 AND archived_at IS NULL ORDER BY first_name`, [a.id])).rows;
+    const cases = (await db.query(`SELECT id, case_number, title, status FROM cases WHERE account_id = $1 ORDER BY created_at DESC`, [a.id])).rows;
+    return { account: a, contacts, cases };
+  }));
+}));
+businessRouter.patch('/crm/accounts/:id', requirePerm('crm.write'), ah(async (req, res) => {
+  const b = accountIn.partial().extend({ status: z.enum(['active', 'archived']).optional() }).parse(req.body); const p = req.principal!;
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const sets = Object.entries(b).filter(([, v]) => v !== undefined);
+    if (!sets.length) throw badRequest('Nothing to update');
+    await assertInTenant(db, { owner_user_id: b.owner_user_id, business_id: b.business_id });
+    if (b.name && (await db.query(`SELECT 1 FROM accounts WHERE lower(name) = lower($1) AND id <> $2`, [b.name, req.params.id])).rowCount) throw new AppError(409, 'duplicate_account', 'An account with this name already exists');
+    const a = (await db.query(`UPDATE accounts SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, [req.params.id, ...sets.map(([, v]) => v)])).rows[0];
+    if (!a) throw notFound('Account not found');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: b.status === 'archived' ? 'crm.account.archived' : 'crm.account.updated', targetType: 'account', targetId: a.id, detail: { fields: sets.map(([k]) => k) } });
+    return a;
+  }));
 }));
 
 // ───── Documents: encrypted, tenant-separated, integrity-checked ─────

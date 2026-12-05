@@ -35,9 +35,10 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | `npm run seed` | Platform owner, Solis Holdings tenant + 9 business workspaces, demo tenant (labelled DEMO), platform defaults, SLS Service Agreement template |
 | `npm run build` / `npm start` | Build the client and serve everything from one local process |
 | `npm run dev` | Server with reload (run `npx vite --config client/vite.config.ts` for client hot reload on :5173) |
-| `npm test` | 140 automated tests against the real PostgreSQL test database (12 files) |
+| `npm test` | 162 automated tests against the real PostgreSQL test database (14 files) |
 | `npm run lint` | ESLint (typescript-eslint + react-hooks) |
-| `python3 tests/e2e/journeys.py` | 33 browser end-to-end checks in real Chrome against the running server |
+| `python3 tests/e2e/journeys.py` | 48 browser end-to-end checks in real Chrome against the running server |
+| `python3 tests/e2e/interaction_audit.py --base <url>` | Clicks every control on every page for every role at desktop/tablet/mobile; checks console, network, accessibility (axe-core), overflow. **Run against a restored copy** — it mutates data |
 | `npm run backup` / `npm run backup:verify -- <dir>` / `npm run restore -- <dir> <new_db>` | Encrypted backup, verified restore into a scratch DB, recovery into a NEW database |
 | `npm run import:pocketbase -- <pb_data/data.db> [pb_data/storage] [--dry-run]` | Move PocketBase data into Aetherion (idempotent; see docs/POCKETBASE_MIGRATION.md) |
 | `npm run import:pocketbase:verify -- <pb_data/data.db>` | Prove every PocketBase record is mapped to a live, unchanged Aetherion record |
@@ -58,6 +59,9 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | **Agreement Center / e-sign** with the Student Loan Solutions Service Agreement installed in the Student Loans Solutions workspace | Working | `tests/agreements.test.ts` + browser run |
 | Finance: double-entry ledger (DB-enforced balance, immutable), payment state machine, approvals, idempotency, reconciliation | Working | finance tests |
 | Sun Studio gateway: discovery, grants, Helios task hand-off, capability-token callbacks, CHRONOS access, status | Working against the documented contract; **not yet mapped to the real D:\AI interfaces** | `tests/sunstudio.test.ts` |
+| Applications & Case Management: per-business application forms (admin-defined), validation, state machine, assignment, encrypted documents, four-eyes decisions, append-only history, customer portal access | Working | `tests/cases-crm.test.ts` + E2E |
+| CRM accounts (companies), lead archive/restore, ownership and filters | Working | `tests/cases-crm.test.ts` + E2E |
+| Account security: MFA self-enable, recovery codes, verified phone enrollment, password change, session revoke | Working | `tests/account-security.test.ts` + E2E |
 | Executive command dashboard: live KPIs, Sentinel posture ring (real controls), revenue/lead/pipeline/agreement/operations widgets, customizable bento layout, drill-downs, command palette (Ctrl/⌘+K), notification centre | Working | `tests/executive.test.ts` + E2E |
 | Workforce scheduling (no overlaps, availability), attendance from real clock-ins, QA scorecards | Working | `tests/workforce-bpo.test.ts` + E2E |
 | BPO clients/campaigns/queues, priority pull-next (SKIP LOCKED), SLA, client report, BPO-client portal | Working | `tests/workforce-bpo.test.ts` + E2E |
@@ -76,4 +80,4 @@ authorized); real Sun Studio mapping (needs this repo opened in a session with a
 [Architecture](docs/ARCHITECTURE.md) · [Sun Studio integration](docs/SUNSTUDIO_INTEGRATION.md) · [Security](docs/SECURITY.md) ·
 [Agreement Center](docs/AGREEMENT_CENTER.md) · [System Designer](docs/SYSTEM_DESIGNER.md) · [3D environment](docs/3D.md) ·
 [Database & API](docs/DATABASE_AND_API.md) · [PocketBase migration](docs/POCKETBASE_MIGRATION.md) ·
-[Dashboard & visual system](docs/VISUAL_SYSTEM.md) · [Backup & restore](docs/BACKUP_AND_RESTORE.md) · [Operations modules](docs/OPERATIONS.md) · [Milestone report](docs/MILESTONE_REPORT.md)
+[Functional completion audit](docs/AETHERION_FUNCTIONAL_COMPLETION_AUDIT.md) · [Dashboard & visual system](docs/VISUAL_SYSTEM.md) · [Backup & restore](docs/BACKUP_AND_RESTORE.md) · [Operations modules](docs/OPERATIONS.md) · [Milestone report](docs/MILESTONE_REPORT.md)

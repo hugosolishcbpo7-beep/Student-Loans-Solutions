@@ -12,7 +12,7 @@ export interface NavEntry { to: string; label: string; group: string }
 
 export function CommandPalette({ entries }: { entries: NavEntry[] }) {
   const [open, setOpen] = useState(false); const [q, setQ] = useState(''); const [i, setI] = useState(0);
-  const [leads, setLeads] = useState<any[]>([]); const nav = useNavigate(); const { tenantId, can } = useApp(); const input = useRef<HTMLInputElement>(null);
+  const [leads, setLeads] = useState<any[]>([]); const [cases, setCases] = useState<any[]>([]); const [accounts, setAccounts] = useState<any[]>([]); const nav = useNavigate(); const { tenantId, can } = useApp(); const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen((o) => !o); } if (e.key === 'Escape') setOpen(false); };
     const onOpen = () => setOpen(true);
@@ -21,8 +21,12 @@ export function CommandPalette({ entries }: { entries: NavEntry[] }) {
   }, []);
   useEffect(() => { if (open) { setQ(''); setI(0); } }, [open]);
   useEffect(() => {
-    if (!open || q.trim().length < 2 || !tenantId || !can('crm.read')) { setLeads([]); return; }
-    const t = setTimeout(() => api(`/crm/leads?q=${encodeURIComponent(q.trim())}&limit=6`).then(setLeads).catch(() => setLeads([])), 180);
+    if (!open || q.trim().length < 2 || !tenantId) { setLeads([]); setCases([]); setAccounts([]); return; }
+    const term = encodeURIComponent(q.trim());
+    const t = setTimeout(() => {
+      if (can('crm.read')) { api(`/crm/leads?q=${term}&limit=6`).then(setLeads).catch(() => setLeads([])); api(`/crm/accounts?q=${term}`).then((r) => setAccounts(r.slice(0, 4))).catch(() => setAccounts([])); }
+      if (can('cases.read')) api(`/cases?q=${term}`).then((r) => setCases(r.slice(0, 5))).catch(() => setCases([]));
+    }, 180);
     return () => clearTimeout(t);
   }, [q, open, tenantId]);  
   const actions = useMemo(() => [
@@ -34,7 +38,9 @@ export function CommandPalette({ entries }: { entries: NavEntry[] }) {
   ].filter((a) => !a.perm || can(a.perm)), [can]);
   const s = q.trim().toLowerCase();
   const items = [
+    ...cases.map((c) => ({ label: `${c.case_number} — ${c.title}`, sub: `Application · ${c.status.replace(/_/g, ' ')}`, to: `/cases?case=${c.id}`, group: 'Applications' })),
     ...leads.map((l) => ({ label: `${l.first_name} ${l.last_name}`.trim(), sub: `${l.email ?? ''} · ${l.status}${l.business_name ? ` · ${l.business_name}` : ''}`, to: `/crm?lead=${l.id}`, group: 'Leads' })),
+    ...accounts.map((a) => ({ label: a.name, sub: `Account · ${a.contacts} contact(s)`, to: '/crm', group: 'Accounts' })),
     ...[...actions, ...entries].filter((e) => !s || e.label.toLowerCase().includes(s) || e.group.toLowerCase().includes(s)).map((e) => ({ ...e, sub: e.group })),
   ].slice(0, 14);
   const go = (to: string) => { setOpen(false); nav(to); };
@@ -42,7 +48,7 @@ export function CommandPalette({ entries }: { entries: NavEntry[] }) {
   return (
     <div className="palette-backdrop" onClick={() => setOpen(false)}>
       <div className="palette" role="dialog" aria-label="Search and quick actions" onClick={(e) => e.stopPropagation()}>
-        <input ref={input} autoFocus value={q} placeholder="Search workspaces, actions and leads…" aria-label="Search"
+        <input ref={input} autoFocus value={q} placeholder="Search applications, leads, accounts, workspaces and actions…" aria-label="Search"
           onChange={(e) => { setQ(e.target.value); setI(0); }}
           onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => Math.min(items.length - 1, x + 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setI((x) => Math.max(0, x - 1)); } if (e.key === 'Enter' && items[i]) go(items[i].to); }} />
         <ul role="listbox">{items.map((it, j) => <li key={`${it.group}-${it.to}-${j}`} role="option" aria-selected={j === i} className={j === i ? 'active' : ''} onMouseEnter={() => setI(j)} onClick={() => go(it.to)}>
@@ -61,7 +67,7 @@ export function NotificationBell() {
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [tenantId]);  
   useEffect(() => { if (events[0]?.type?.startsWith('security') || events[0]?.type?.startsWith('approval')) load(); }, [events[0]?.id]);  
   const items = data ? [
-    ...data.approvals.map((a: any) => ({ tone: 'warn', kind: 'Approval', text: a.summary, at: a.created_at, to: '/approvals' })),
+    ...data.approvals.map((a: any) => ({ tone: 'warn', kind: 'Approval', text: a.summary, at: a.created_at, to: `/approvals?focus=${a.id}` })),
     ...(data.bpo.breached ? [{ tone: 'bad', kind: 'SLA', text: `${data.bpo.breached} BPO item(s) past their SLA`, to: '/bpo' }] : []),
     ...(data.sec.critical_24h ? [{ tone: 'bad', kind: 'Security', text: `${data.sec.critical_24h} critical security event(s) in 24 h`, to: '/sentinel' }] : []),
     ...data.posture.controls.filter((c: any) => c.ok === false).map((c: any) => ({ tone: 'warn', kind: 'Sentinel', text: `${c.label}: ${c.detail}`, to: '/sentinel' })),

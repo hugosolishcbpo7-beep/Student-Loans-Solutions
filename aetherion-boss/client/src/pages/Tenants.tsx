@@ -32,7 +32,7 @@ export default function Tenants() {
             <Field label="Admin password (12+)"><input type="password" value={nt.password} onChange={(e) => setNt({ ...nt, password: e.target.value })} /></Field>
             <label className="check"><input type="checkbox" checked={nt.is_demo} onChange={(e) => setNt({ ...nt, is_demo: e.target.checked })} /> Demonstration tenant</label>
           </div>
-          <button className="btn btn-gold" onClick={() => run(async () => { await api('/platform/tenants', { body: { slug: nt.slug, name: nt.name, is_demo: nt.is_demo, admin: { email: nt.email, display_name: nt.display_name, password: nt.password } } }); tenants.reload(); refresh(); })}>Create tenant</button>
+          <button className="btn btn-gold" disabled={!/^[a-z0-9-]{2,60}$/.test(nt.slug) || nt.name.length < 2 || !/^\S+@\S+\.\S+$/.test(nt.email) || !nt.display_name || nt.password.length < 12} title="Slug (a-z, 0-9, -), name, administrator e-mail, name and a 12+ character password are required" onClick={() => run(async () => { await api('/platform/tenants', { body: { slug: nt.slug, name: nt.name, is_demo: nt.is_demo, admin: { email: nt.email, display_name: nt.display_name, password: nt.password } } }); tenants.reload(); refresh(); })}>Create tenant</button>
         </Panel>
       </>}
       {structure.data && <>
@@ -42,7 +42,7 @@ export default function Tenants() {
           {can('tenant.manage') && <div className="row wrap">
             <input placeholder="slug" value={nb.slug} onChange={(e) => setNb({ ...nb, slug: e.target.value })} /><input placeholder="Name" value={nb.name} onChange={(e) => setNb({ ...nb, name: e.target.value })} />
             <input placeholder="Vertical" value={nb.vertical} onChange={(e) => setNb({ ...nb, vertical: e.target.value })} /><input placeholder="Disclosures (optional)" value={nb.disclosures} onChange={(e) => setNb({ ...nb, disclosures: e.target.value })} />
-            <button className="btn btn-gold" onClick={() => run(async () => { await api('/tenant/businesses', { body: { ...nb, disclosures: nb.disclosures || undefined } }); setNb({ slug: '', name: '', vertical: '', disclosures: '' }); structure.reload(); })}>Add business</button></div>}
+            <button className="btn btn-gold" disabled={!/^[a-z0-9-]{2,60}$/.test(nb.slug) || nb.name.length < 2 || !nb.vertical} title="Slug (a-z, 0-9, -), name and vertical are required" onClick={() => run(async () => { await api('/tenant/businesses', { body: { ...nb, disclosures: nb.disclosures || undefined } }); setNb({ slug: '', name: '', vertical: '', disclosures: '' }); structure.reload(); })}>Add business</button></div>}
         </Panel>
         {can('users.manage') && <div className="grid-2">
           <Panel title="Users">
@@ -50,10 +50,10 @@ export default function Tenants() {
             <div className="form-grid">
               <input placeholder="Email" value={nu.email} onChange={(e) => setNu({ ...nu, email: e.target.value })} /><input placeholder="Name" value={nu.display_name} onChange={(e) => setNu({ ...nu, display_name: e.target.value })} />
               <input placeholder="Phone (for SMS PIN)" value={nu.phone} onChange={(e) => setNu({ ...nu, phone: e.target.value })} /><input type="password" placeholder="Password (12+)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
-              <select value={nu.role_key} onChange={(e) => setNu({ ...nu, role_key: e.target.value })}>{roles.data?.map((r: any) => <option key={r.key} value={r.key}>{r.name}</option>)}</select>
+              <select aria-label="Role" value={nu.role_key} onChange={(e) => setNu({ ...nu, role_key: e.target.value })}>{roles.data?.map((r: any) => <option key={r.key} value={r.key}>{r.name}</option>)}</select>
               <label className="check"><input type="checkbox" checked={nu.mfa_required} onChange={(e) => setNu({ ...nu, mfa_required: e.target.checked })} /> Require PIN</label>
             </div>
-            <button className="btn btn-gold" onClick={() => run(async () => { await api('/tenant/users', { body: { ...nu, phone: nu.phone || undefined } }); users.reload(); })}>Add user</button>
+            <button className="btn btn-gold" disabled={!/^\S+@\S+\.\S+$/.test(nu.email) || !nu.display_name || nu.password.length < 12 || !nu.role_key} title="E-mail, name, role and a 12+ character password are required" onClick={() => run(async () => { await api('/tenant/users', { body: { ...nu, phone: nu.phone || undefined } }); users.reload(); })}>Add user</button>
           </Panel>
           <RolesPanel roles={roles.data ?? []} onSaved={roles.reload} setErr={setErr} />
         </div>}
@@ -69,7 +69,7 @@ function RolesPanel({ roles, onSaved, setErr }: { roles: any[]; onSaved: () => v
     <table className="table compact"><tbody>{roles.map((x) => <tr key={x.id}><td><b>{x.name}</b>{x.is_system && <Badge>system</Badge>}</td><td><small>{x.permissions.join(', ')}</small></td></tr>)}</tbody></table>
     <div className="row wrap"><input placeholder="role_key" value={r.key} onChange={(e) => setR({ ...r, key: e.target.value })} /><input placeholder="Role name" value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} /></div>
     <div className="perm-grid">{Object.entries(perms.data?.permissions ?? {}).filter(([k]) => k !== 'platform.admin').map(([k, d]) => <label key={k} className="check" title={d as string}><input type="checkbox" checked={r.permissions.includes(k)} onChange={(e) => setR({ ...r, permissions: e.target.checked ? [...r.permissions, k] : r.permissions.filter((x) => x !== k) })} />{k}</label>)}</div>
-    <button className="btn btn-gold" onClick={async () => { setErr(null); try { await api('/tenant/roles', { body: r }); setR({ key: '', name: '', permissions: [] }); onSaved(); } catch (e) { setErr(e); } }}>Create role</button>
+    <button className="btn btn-gold" disabled={!/^[a-z][a-z0-9_]{1,40}$/.test(r.key) || r.name.length < 2 || !r.permissions.length} title="Key (lowercase), name and at least one permission are required" onClick={async () => { setErr(null); try { await api('/tenant/roles', { body: r }); setR({ key: '', name: '', permissions: [] }); onSaved(); } catch (e) { setErr(e); } }}>Create role</button>
     <p className="muted small">Enforced on the server. You cannot grant permissions you do not hold, and platform permissions cannot be granted by a tenant.</p>
   </Panel>;
 }

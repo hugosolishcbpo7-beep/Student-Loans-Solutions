@@ -54,7 +54,7 @@ export default function Designer() {
       <PageHeader glyph="designer" title="System Designer" subtitle="Configure the operating system without code: structured, validated, versioned, tenant-aware" />
       {!tenantId && <div className="error-note">Select a tenant (top bar) to design its environment. Platform defaults are read-only here.</div>}
       <div className="designer">
-        <nav className="designer-kinds">{KINDS.map(([k, label]) => <button key={k} className={`kind ${k === kind ? 'active' : ''}`} onClick={() => setKind(k)}>{label}</button>)}</nav>
+        <nav className="designer-kinds">{KINDS.map(([k, label]) => <button key={k} aria-pressed={k === kind} className={`kind ${k === kind ? 'active' : ''}`} onClick={() => setKind(k)}>{label}</button>)}</nav>
         <aside className="designer-list">
           <div className="row between"><b>{KINDS.find((k) => k[0] === kind)![1]}</b>{can('designer.write') && tenantId && <button className="btn sm btn-gold" onClick={startNew}>New</button>}</div>
           {list.data?.length === 0 && <Empty>Nothing yet.</Empty>}
@@ -67,7 +67,7 @@ export default function Designer() {
           {!sel ? <Empty>Select an item or create a new one.</Empty> : <>
             <div className="row wrap">
               <Field label="Key (permanent identifier)"><input value={sel.key} disabled={!!sel.id && sel.status !== undefined && list.data?.some((c: any) => c.key === sel.key)} onChange={(e) => setSel({ ...sel, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} placeholder="e.g. enrollment" /></Field>
-              <Field label="Scope"><select value={sel.scope_level} onChange={(e) => setSel({ ...sel, scope_level: e.target.value })}>{(meta.data?.scopes ?? []).filter((s: string) => s !== 'platform').map((s: string) => <option key={s}>{s}</option>)}</select></Field>
+              <Field label="Scope"><select aria-label="Scope level" value={sel.scope_level} onChange={(e) => setSel({ ...sel, scope_level: e.target.value })}>{(meta.data?.scopes ?? []).filter((s: string) => s !== 'platform').map((s: string) => <option key={s}>{s}</option>)}</select></Field>
             </div>
             <Builder kind={kind} doc={sel.doc} setDoc={(doc) => setSel({ ...sel, doc })} fieldTypes={meta.data?.field_types ?? []} />
             <ErrorNote error={err} />
@@ -102,7 +102,7 @@ function Builder({ kind, doc, setDoc, fieldTypes }: { kind: Kind; doc: any; setD
       const ent = pubEntities.find((e: any) => e.key === doc.entity)?.document as EntityDef | undefined;
       return <div className="stack">
         <div className="row wrap">
-          <Field label="Entity"><select value={doc.entity} onChange={(e) => up({ entity: e.target.value })}><option value="">—</option>{pubEntities.map((e: any) => <option key={e.key} value={e.key}>{e.document.label}</option>)}</select></Field>
+          <Field label="Entity"><select aria-label="Entity" value={doc.entity} onChange={(e) => up({ entity: e.target.value })}><option value="">—</option>{pubEntities.map((e: any) => <option key={e.key} value={e.key}>{e.document.label}</option>)}</select></Field>
           <Field label="Title"><input value={doc.title} onChange={(e) => up({ title: e.target.value })} /></Field>
           <label className="check"><input type="checkbox" checked={doc.customer_facing} onChange={(e) => up({ customer_facing: e.target.checked })} /> Customer-facing (hides internal fields)</label>
           <label className="check"><input type="checkbox" checked={doc.save_and_resume} onChange={(e) => up({ save_and_resume: e.target.checked })} /> Save and resume</label>
@@ -114,13 +114,13 @@ function Builder({ kind, doc, setDoc, fieldTypes }: { kind: Kind; doc: any; setD
               <b>{ent?.fields.find((x) => x.key === f.key)?.label ?? f.key}</b>
               <label className="check"><input type="checkbox" checked={!!f.visible_if} onChange={(e) => { const steps = structuredClone(doc.steps); steps[si].fields[fi].visible_if = e.target.checked ? { field: ent?.fields[0]?.key ?? '', op: 'eq', value: '' } : undefined; up({ steps }); }} /> Conditional</label>
               {f.visible_if && <>
-                <select value={f.visible_if.field} onChange={(e) => { const steps = structuredClone(doc.steps); steps[si].fields[fi].visible_if.field = e.target.value; up({ steps }); }}>{ent?.fields.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select>
-                <select value={f.visible_if.op} onChange={(e) => { const steps = structuredClone(doc.steps); steps[si].fields[fi].visible_if.op = e.target.value; up({ steps }); }}>{['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'not_empty'].map((o) => <option key={o}>{o}</option>)}</select>
+                <select aria-label="Condition field" value={f.visible_if.field} onChange={(e) => { const steps = structuredClone(doc.steps); steps[si].fields[fi].visible_if.field = e.target.value; up({ steps }); }}>{ent?.fields.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select>
+                <select aria-label="Condition operator" value={f.visible_if.op} onChange={(e) => { const steps = structuredClone(doc.steps); steps[si].fields[fi].visible_if.op = e.target.value; up({ steps }); }}>{['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'not_empty'].map((o) => <option key={o}>{o}</option>)}</select>
                 <input value={f.visible_if.value ?? ''} onChange={(e) => { const steps = structuredClone(doc.steps); steps[si].fields[fi].visible_if.value = e.target.value; up({ steps }); }} />
               </>}
               <button className="btn btn-ghost sm" onClick={() => { const steps = structuredClone(doc.steps); steps[si].fields.splice(fi, 1); up({ steps }); }}>×</button>
             </div>)}
-            {ent && <select value="" onChange={(e) => { if (!e.target.value) return; const steps = structuredClone(doc.steps); steps[si].fields.push({ key: e.target.value }); up({ steps }); }}>
+            {ent && <select aria-label="Add a field" value="" onChange={(e) => { if (!e.target.value) return; const steps = structuredClone(doc.steps); steps[si].fields.push({ key: e.target.value }); up({ steps }); }}>
               <option value="">+ Add field…</option>{ent.fields.filter((x) => !doc.steps.some((st: any) => st.fields.some((y: any) => y.key === x.key))).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select>}
           </Panel>))}
         <button className="btn" onClick={() => up({ steps: [...doc.steps, { title: `Step ${doc.steps.length + 1}`, fields: [] }] })}>+ Add step</button>
@@ -131,7 +131,7 @@ function Builder({ kind, doc, setDoc, fieldTypes }: { kind: Kind; doc: any; setD
       <Field label="Product name"><input value={doc.product_name} onChange={(e) => up({ product_name: e.target.value })} /></Field>
       <Field label="Tagline"><input value={doc.tagline ?? ''} onChange={(e) => up({ tagline: e.target.value })} /></Field>
       {['gold', 'cyan', 'blue', 'navy', 'background'].map((c) => <Field key={c} label={`Color · ${c}`}><input type="color" value={doc.colors?.[c] ?? '#000000'} onChange={(e) => up({ colors: { ...doc.colors, [c]: e.target.value } })} /></Field>)}
-      <Field label="Display font"><select value={doc.font_display ?? 'Cinzel'} onChange={(e) => up({ font_display: e.target.value })}>{['Cinzel', 'Inter', 'system'].map((f) => <option key={f}>{f}</option>)}</select></Field>
+      <Field label="Display font"><select aria-label="Display font" value={doc.font_display ?? 'Cinzel'} onChange={(e) => up({ font_display: e.target.value })}>{['Cinzel', 'Inter', 'system'].map((f) => <option key={f}>{f}</option>)}</select></Field>
       <Field label={`Animation intensity ${doc.animation_intensity ?? 0.8}`}><input type="range" min={0} max={1} step={0.05} value={doc.animation_intensity ?? 0.8} onChange={(e) => up({ animation_intensity: Number(e.target.value) })} /></Field>
     </div>;
     case 'scene': return <div className="stack">
@@ -166,7 +166,7 @@ function EntityBuilder({ doc, up, fieldTypes, entities }: { doc: any; up: (p: an
     <div className="row wrap">
       <Field label="Label"><input value={doc.label} onChange={(e) => up({ label: e.target.value })} /></Field>
       <Field label="Plural"><input value={doc.plural} onChange={(e) => up({ plural: e.target.value })} /></Field>
-      <Field label="Title field"><select value={doc.title_field} onChange={(e) => up({ title_field: e.target.value })}>{doc.fields.map((f: any) => <option key={f.key} value={f.key}>{f.label}</option>)}</select></Field>
+      <Field label="Title field"><select aria-label="Title field" value={doc.title_field} onChange={(e) => up({ title_field: e.target.value })}>{doc.fields.map((f: any) => <option key={f.key} value={f.key}>{f.label}</option>)}</select></Field>
       <Field label="Statuses (comma-separated, first = initial)"><input value={(doc.statuses ?? []).join(', ')} onChange={(e) => up({ statuses: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} /></Field>
     </div>
     <table className="table compact fields-table"><thead><tr><th /><th>Key</th><th>Label</th><th>Type</th><th>Req</th><th>Uniq</th><th>Search</th><th>Internal</th><th>Options / formula / reference</th><th /></tr></thead>
@@ -174,11 +174,11 @@ function EntityBuilder({ doc, up, fieldTypes, entities }: { doc: any; up: (p: an
         <td><button className="btn btn-ghost sm" disabled={!i} onClick={() => move(i, -1)}>↑</button><button className="btn btn-ghost sm" disabled={i === doc.fields.length - 1} onClick={() => move(i, 1)}>↓</button></td>
         <td><input value={f.key} onChange={(e) => setF(i, { key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></td>
         <td><input value={f.label} onChange={(e) => setF(i, { label: e.target.value })} /></td>
-        <td><select value={f.type} onChange={(e) => setF(i, { type: e.target.value })}>{fieldTypes.map((t) => <option key={t}>{t}</option>)}</select></td>
+        <td><select aria-label="Field type" value={f.type} onChange={(e) => setF(i, { type: e.target.value })}>{fieldTypes.map((t) => <option key={t}>{t}</option>)}</select></td>
         {(['required', 'unique', 'searchable', 'internal_only'] as const).map((k) => <td key={k}><input type="checkbox" checked={!!f[k]} onChange={(e) => setF(i, { [k]: e.target.checked })} /></td>)}
         <td>{['dropdown', 'multi_select'].includes(f.type) ? <input placeholder="Option A, Option B" value={(f.options ?? []).join(', ')} onChange={(e) => setF(i, { options: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
           : f.type === 'formula' ? <input placeholder="balance * fee_pct / 100" value={f.formula ?? ''} onChange={(e) => setF(i, { formula: e.target.value })} />
-          : f.type === 'reference' ? <select value={f.ref_entity ?? ''} onChange={(e) => setF(i, { ref_entity: e.target.value })}><option value="">—</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select>
+          : f.type === 'reference' ? <select aria-label="Related entity" value={f.ref_entity ?? ''} onChange={(e) => setF(i, { ref_entity: e.target.value })}><option value="">—</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select>
           : ['number', 'currency', 'percentage'].includes(f.type) ? <span className="row"><input type="number" placeholder="min" value={f.min ?? ''} onChange={(e) => setF(i, { min: e.target.value === '' ? undefined : Number(e.target.value) })} /><input type="number" placeholder="max" value={f.max ?? ''} onChange={(e) => setF(i, { max: e.target.value === '' ? undefined : Number(e.target.value) })} /></span> : null}</td>
         <td><button className="btn btn-ghost sm" onClick={() => up({ fields: doc.fields.filter((_: any, j: number) => j !== i) })}>×</button></td>
       </tr>)}</tbody></table>
@@ -194,19 +194,19 @@ function WorkflowBuilder({ doc, up, entities }: { doc: any; up: (p: any) => void
   return <div className="stack">
     <div className="row wrap">
       <Field label="Name"><input value={doc.name} onChange={(e) => up({ name: e.target.value })} /></Field>
-      <Field label="Trigger"><select value={doc.trigger.event} onChange={(e) => up({ trigger: { ...doc.trigger, event: e.target.value } })}>{['record.created', 'record.updated', 'lead.created', 'manual'].map((t) => <option key={t}>{t}</option>)}</select></Field>
-      {doc.trigger.event.startsWith('record') || doc.trigger.event === 'manual' ? <Field label="Entity"><select value={doc.trigger.entity ?? ''} onChange={(e) => up({ trigger: { ...doc.trigger, entity: e.target.value || undefined } })}><option value="">—</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select></Field> : null}
+      <Field label="Trigger"><select aria-label="Trigger event" value={doc.trigger.event} onChange={(e) => up({ trigger: { ...doc.trigger, event: e.target.value } })}>{['record.created', 'record.updated', 'lead.created', 'manual'].map((t) => <option key={t}>{t}</option>)}</select></Field>
+      {doc.trigger.event.startsWith('record') || doc.trigger.event === 'manual' ? <Field label="Entity"><select aria-label="Trigger entity" value={doc.trigger.entity ?? ''} onChange={(e) => up({ trigger: { ...doc.trigger, entity: e.target.value || undefined } })}><option value="">—</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select></Field> : null}
       <Field label="Retries per step"><input type="number" min={0} max={5} value={doc.max_retries} onChange={(e) => up({ max_retries: Number(e.target.value) })} /></Field>
       <label className="check"><input type="checkbox" checked={doc.enabled} onChange={(e) => up({ enabled: e.target.checked })} /> Enabled</label>
     </div>
     <ol className="wf-steps">{doc.steps.map((s: any, i: number) => <li key={i} className="wf-step">
       <div className="row wrap"><Badge tone="gold">{i + 1}</Badge>
         <input value={s.id} onChange={(e) => setS(i, { id: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} aria-label="Step id" />
-        <select value={s.type} onChange={(e) => { const steps = [...doc.steps]; steps[i] = { ...blank(e.target.value, i + 1), id: s.id }; up({ steps }); }}>{STEP_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
+        <select aria-label="Step type" value={s.type} onChange={(e) => { const steps = [...doc.steps]; steps[i] = { ...blank(e.target.value, i + 1), id: s.id }; up({ steps }); }}>{STEP_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
         {s.type === 'condition' && <>if <input placeholder="field" value={s.condition.field} onChange={(e) => setS(i, { condition: { ...s.condition, field: e.target.value } })} />
-          <select value={s.condition.op} onChange={(e) => setS(i, { condition: { ...s.condition, op: e.target.value } })}>{['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'not_empty'].map((o) => <option key={o}>{o}</option>)}</select>
+          <select aria-label="Condition operator" value={s.condition.op} onChange={(e) => setS(i, { condition: { ...s.condition, op: e.target.value } })}>{['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'empty', 'not_empty'].map((o) => <option key={o}>{o}</option>)}</select>
           <input placeholder="value" value={s.condition.value ?? ''} onChange={(e) => setS(i, { condition: { ...s.condition, value: e.target.value } })} />
-          else <select value={s.on_false} onChange={(e) => setS(i, { on_false: e.target.value })}><option value="stop">stop</option><option value="continue">continue</option></select></>}
+          else <select aria-label="When the condition is false" value={s.on_false} onChange={(e) => setS(i, { on_false: e.target.value })}><option value="stop">stop</option><option value="continue">continue</option></select></>}
         {s.type === 'set_status' && <input placeholder="status" value={s.status} onChange={(e) => setS(i, { status: e.target.value })} />}
         {s.type === 'set_field' && <><input placeholder="field" value={s.field} onChange={(e) => setS(i, { field: e.target.value })} />=<input placeholder="value" value={s.value ?? ''} onChange={(e) => setS(i, { value: e.target.value })} /></>}
         {s.type === 'create_task' && <><input placeholder="title" value={s.title} onChange={(e) => setS(i, { title: e.target.value })} />due in <input type="number" min={1} value={s.due_in_hours ?? ''} onChange={(e) => setS(i, { due_in_hours: e.target.value ? Number(e.target.value) : undefined })} />h</>}
@@ -214,7 +214,7 @@ function WorkflowBuilder({ doc, up, entities }: { doc: any; up: (p: any) => void
         {s.type === 'require_approval' && <input placeholder="what needs approval" value={s.summary} onChange={(e) => setS(i, { summary: e.target.value })} />}
         <button className="btn btn-ghost sm" onClick={() => up({ steps: doc.steps.filter((_: any, j: number) => j !== i) })}>×</button>
       </div></li>)}</ol>
-    <select value="" onChange={(e) => e.target.value && up({ steps: [...doc.steps, blank(e.target.value, doc.steps.length + 1)] })}><option value="">+ Add step…</option>{STEP_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
+    <select aria-label="Add a step" value="" onChange={(e) => e.target.value && up({ steps: [...doc.steps, blank(e.target.value, doc.steps.length + 1)] })}><option value="">+ Add step…</option>{STEP_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
   </div>;
 }
 
@@ -238,10 +238,10 @@ function DashboardBuilder({ doc, up, entities }: { doc: any; up: (p: any) => voi
     </div>
     {doc.widgets.map((w: any, i: number) => <div key={i} className="row wrap field-row">
       <input value={w.title} onChange={(e) => setW(i, { title: e.target.value })} />
-      <select value={w.type} onChange={(e) => setW(i, { type: e.target.value })}>{['metric', 'chart', 'table', 'status', 'list', 'activity', 'kanban', 'network3d'].map((t) => <option key={t}>{t}</option>)}</select>
-      <select value={w.source} onChange={(e) => setW(i, { source: e.target.value, group_by: undefined })}>{allSources.map((s) => <option key={s}>{s}</option>)}</select>
-      {w.source === 'records' ? <select value={w.entity ?? ''} onChange={(e) => setW(i, { entity: e.target.value, group_by: 'status' })}><option value="">entity…</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select>
-        : <select value={w.group_by ?? ''} onChange={(e) => setW(i, { group_by: e.target.value })}><option value="">group by…</option>{sources.data?.[w.source]?.group_by.map((g: string) => <option key={g}>{g}</option>)}</select>}
+      <select aria-label="Widget type" value={w.type} onChange={(e) => setW(i, { type: e.target.value })}>{['metric', 'chart', 'table', 'status', 'list', 'activity', 'kanban', 'network3d'].map((t) => <option key={t}>{t}</option>)}</select>
+      <select aria-label="Data source" value={w.source} onChange={(e) => setW(i, { source: e.target.value, group_by: undefined })}>{allSources.map((s) => <option key={s}>{s}</option>)}</select>
+      {w.source === 'records' ? <select aria-label="Entity" value={w.entity ?? ''} onChange={(e) => setW(i, { entity: e.target.value, group_by: 'status' })}><option value="">entity…</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select>
+        : <select aria-label="Group by" value={w.group_by ?? ''} onChange={(e) => setW(i, { group_by: e.target.value })}><option value="">group by…</option>{sources.data?.[w.source]?.group_by.map((g: string) => <option key={g}>{g}</option>)}</select>}
       W<input type="number" min={1} max={12} value={w.w} onChange={(e) => setW(i, { w: Number(e.target.value) })} /> H<input type="number" min={1} max={8} value={w.h} onChange={(e) => setW(i, { h: Number(e.target.value) })} />
       <button className="btn btn-ghost sm" onClick={() => up({ widgets: doc.widgets.filter((_: any, j: number) => j !== i) })}>×</button></div>)}
     <button className="btn" onClick={() => up({ widgets: [...doc.widgets, { id: `widget_${doc.widgets.length + 1}`, type: 'metric', title: 'Total leads', source: 'leads', group_by: 'status', x: 0, y: Math.max(0, ...doc.widgets.map((w: any) => w.y + w.h)), w: 3, h: 2 }] })}>+ Add widget</button>
@@ -256,10 +256,10 @@ function ReportBuilder({ doc, up, entities }: { doc: any; up: (p: any) => void; 
   return <div className="stack">
     <div className="row wrap">
       <Field label="Name"><input value={doc.name} onChange={(e) => up({ name: e.target.value })} /></Field>
-      <Field label="Source"><select value={doc.source} onChange={(e) => up({ source: e.target.value, group_by: '' })}>{[...Object.keys(sources.data ?? {}).filter((s) => ['leads', 'tasks', 'payments', 'journal_lines'].includes(s)), 'records'].map((s) => <option key={s}>{s}</option>)}</select></Field>
-      {doc.source === 'records' && <Field label="Entity"><select value={doc.entity ?? ''} onChange={(e) => up({ entity: e.target.value })}><option value="">—</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select></Field>}
-      <Field label="Group by">{doc.source === 'records' ? <input value={doc.group_by} onChange={(e) => up({ group_by: e.target.value })} placeholder="field key or status" /> : <select value={doc.group_by} onChange={(e) => up({ group_by: e.target.value })}><option value="">—</option>{src?.group_by.map((g: string) => <option key={g}>{g}</option>)}</select>}</Field>
-      <Field label="Metric"><select value={doc.metric} onChange={(e) => up({ metric: e.target.value })}><option>count</option><option>sum</option></select></Field>
+      <Field label="Source"><select aria-label="Data source" value={doc.source} onChange={(e) => up({ source: e.target.value, group_by: '' })}>{[...Object.keys(sources.data ?? {}).filter((s) => ['leads', 'tasks', 'payments', 'journal_lines'].includes(s)), 'records'].map((s) => <option key={s}>{s}</option>)}</select></Field>
+      {doc.source === 'records' && <Field label="Entity"><select aria-label="Entity" value={doc.entity ?? ''} onChange={(e) => up({ entity: e.target.value })}><option value="">—</option>{entities.map((x) => <option key={x.key}>{x.key}</option>)}</select></Field>}
+      <Field label="Group by">{doc.source === 'records' ? <input value={doc.group_by} onChange={(e) => up({ group_by: e.target.value })} placeholder="field key or status" /> : <select aria-label="Group by" value={doc.group_by} onChange={(e) => up({ group_by: e.target.value })}><option value="">—</option>{src?.group_by.map((g: string) => <option key={g}>{g}</option>)}</select>}</Field>
+      <Field label="Metric"><select aria-label="Metric" value={doc.metric} onChange={(e) => up({ metric: e.target.value })}><option>count</option><option>sum</option></select></Field>
       {doc.metric === 'sum' && <Field label="Sum field"><input value={doc.sum_field ?? ''} onChange={(e) => up({ sum_field: e.target.value })} placeholder={src?.sum.join(' | ') ?? 'numeric field'} /></Field>}
       <button className="btn" onClick={run}>Run on live data</button>
     </div>

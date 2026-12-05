@@ -11,6 +11,8 @@ const isTest = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(4100),
+  /** IANA zone used to bucket dashboard days ("today" for the business). Validated; inlined into SQL only after this check. */
+  REPORTING_TIMEZONE: z.string().regex(/^[A-Za-z]+(?:[/_+-][A-Za-z0-9]+)*$/).default('America/Los_Angeles'),
   DATABASE_OWNER_URL: z.string().url(),
   DATABASE_APP_URL: z.string().url(),
   AETHERION_KEY_DIR: z.string().min(1),
