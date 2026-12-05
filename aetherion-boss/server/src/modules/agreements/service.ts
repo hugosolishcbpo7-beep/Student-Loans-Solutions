@@ -135,8 +135,10 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   return { ...pk, snapshot_sha256: snapshot };
 }
 
-async function packetContext(db: Db, packetId: string) {
-  const pk = (await db.query(`SELECT * FROM agreement_packets WHERE id = $1`, [packetId])).rows[0];
+/** Load a packet and everything needed to act on it. `lock` takes the packet row lock first, so signing, countersigning,
+ * voiding and completion on one packet are serialized: a void and a signature can never interleave. */
+async function packetContext(db: Db, packetId: string, lock = false) {
+  const pk = (await db.query(`SELECT * FROM agreement_packets WHERE id = $1 ${lock ? 'FOR UPDATE' : ''}`, [packetId])).rows[0];
   if (!pk) throw notFound('Agreement packet not found');
   const t = (await db.query(`SELECT * FROM agreement_templates WHERE id = $1`, [pk.template_id])).rows[0];
   const payload = JSON.parse(decrypt(pk.values_enc, `agreement:${pk.id}`)) as { values: Record<string, string>; draft_schedule: { date: string; amount: string }[] };
@@ -223,7 +225,9 @@ export async function signerConsent(tok: { signerId: string; packetId: string; t
 const signIn = z.object({
   intent: z.literal(true),
   signature_name: z.string().min(2).max(120),
-  signature_image: z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).max(300_000).optional(),
+  signature_image: z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).max(300_000)
+    .refine((v) => { const b = Buffer.from(v.slice(v.indexOf(',') + 1), 'base64'); return b.length >= 67 && b.length <= 200_000 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); },
+      'The signature image must be a PNG of at most 200 KB').optional(),
   points: z.array(z.string()).min(1),
 });
 
@@ -244,11 +248,16 @@ async function applyMarks(db: Db, tenantId: string, packetId: string, signer: an
 export async function signerSign(tok: { signerId: string; packetId: string; tenantId: string }, body: unknown, ev: { ip: string; ua: string }) {
   const b = signIn.parse(body);
   return withTenant(tok.tenantId, async (db) => {
-    const { pk, signers } = await packetContext(db, tok.packetId);
+    const { pk, signers } = await packetContext(db, tok.packetId, true);   // lock: serialized with void / countersign
     const me = signers.find((s) => s.id === tok.signerId);
+    if (!me) throw new AppError(404, 'not_found', 'Signer not found');
+    // Re-check under the lock: the packet may have been voided/expired, or the link revoked, after the link was opened.
+    if (['voided', 'expired'].includes(pk.status)) throw new AppError(409, 'invalid_state', `This agreement has been ${pk.status} and can no longer be signed`);
+    if (pk.status === 'completed') throw new AppError(409, 'completed', 'Agreement already completed');
+    if (pk.status === 'draft') throw new AppError(409, 'invalid_state', 'This agreement has not been issued for signature');
+    if (me.token_revoked_at || !me.token_expires_at || new Date(me.token_expires_at) <= new Date()) throw new AppError(410, 'link_inactive', 'This signing link is no longer active');
     if (!me.consented_at) throw new AppError(409, 'consent_required', 'Electronic records consent is required before signing');
     if (me.signed_at) throw new AppError(409, 'already_signed', 'Already signed');
-    if (pk.status === 'completed') throw new AppError(409, 'completed', 'Agreement already completed');
     const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
     if (norm(b.signature_name) !== norm(me.name)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as shown: ${me.name}`);
     await applyMarks(db, tok.tenantId, tok.packetId, me, b.points, `signer:${me.id}`, { ip: ev.ip });
@@ -261,11 +270,18 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
 
 export async function countersign(db: Db, p: Principal, packetId: string, body: unknown) {
   const b = signIn.parse(body);
-  const { pk, signers } = await packetContext(db, packetId);
+  const { pk, signers } = await packetContext(db, packetId, true);   // lock: serialized with client signing / void
   const me = signers.find((s) => s.role === 'company');
   if (!me || me.user_id !== p.userId) throw forbidden('Only the assigned company signer can countersign');
   if (me.signed_at) throw new AppError(409, 'already_signed', 'Already signed');
   if (['voided', 'expired', 'completed', 'draft'].includes(pk.status)) throw new AppError(409, 'invalid_state', `Packet is ${pk.status}`);
+  // Signing order: every client-side signer signs first; the company countersigns last.
+  const waiting = signers.filter((s) => s.role !== 'company' && !s.signed_at);
+  if (waiting.length) throw new AppError(409, 'client_signature_required', 'The client must sign before the company countersigns');
+  // The typed name must be the countersigner's own current account name (not merely the name stored on the packet).
+  const account = (await db.query(`SELECT display_name FROM users WHERE id = $1 AND status = 'active'`, [p.userId])).rows[0];
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!account || norm(b.signature_name) !== norm(account.display_name)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${account?.display_name ?? ''}`);
   await applyMarks(db, pk.tenant_id, packetId, me, b.points, `user:${p.userId}`, {});
   await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3 WHERE id = $1`, [me.id, b.signature_name.trim(), b.signature_image ?? null]);
   return finalizeIfComplete(db, packetId);
@@ -299,7 +315,7 @@ async function finalizeIfComplete(db: Db, packetId: string) {
 }
 
 export async function voidPacket(db: Db, p: Principal, packetId: string, reason: string) {
-  const { pk, t } = await packetContext(db, packetId);
+  const { pk, t } = await packetContext(db, packetId, true);   // lock: a void waits for an in-flight signature, then re-checks
   if (['completed', 'voided'].includes(pk.status)) throw new AppError(409, 'invalid_state', `Packet is ${pk.status}`);
   await db.query(`UPDATE agreement_packets SET status = 'voided', voided_at = now(), void_reason = $2 WHERE id = $1`, [packetId, reason]);
   await db.query(`UPDATE agreement_signers SET token_revoked_at = now() WHERE packet_id = $1`, [packetId]);
