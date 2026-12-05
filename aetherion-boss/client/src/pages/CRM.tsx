@@ -4,7 +4,7 @@ import { api, when, download } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, PageHeader, Panel, statusTone, useLoad } from '../components/ui';
 import { NewCase, caseTone } from './Cases';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 
 const STATUSES = ['new', 'contacted', 'qualified', 'converted', 'lost'];
 
@@ -12,7 +12,7 @@ export default function CRM() {
   const { can } = useApp();
   const [params] = useSearchParams();
   const [q, setQ] = useState(''); const [status, setStatus] = useState(''); const [business, setBusiness] = useState(params.get('business_id') ?? ''); const [tab, setTab] = useState<'leads' | 'accounts' | 'archived'>('leads'); const [owner, setOwner] = useState('');
-  const me = useApp().me;
+  const me = useApp().me; const navTo = useNavigate();
   const structure = useLoad(() => api('/tenant/structure'));
   const camps = useLoad(() => api('/marketing/campaigns'));
   const leads = useLoad(() => api(`/crm/leads?${new URLSearchParams({ ...(q ? { q } : {}), ...(status ? { status } : {}), ...(business ? { business_id: business } : {}), ...(owner ? { owner: owner === 'me' ? me!.user.id : owner } : {}), ...(tab === 'archived' ? { archived: 'true' } : {}) })}`), [owner, tab, q, status, business]);
@@ -36,7 +36,7 @@ export default function CRM() {
       <Panel>
         {leads.data?.length === 0 ? <Empty>No leads yet. Create one, import a list, or capture leads through a published form.</Empty> : (
           <table className="table"><thead><tr><th>Name</th><th>Account / company</th><th>Email</th><th>Owner</th><th>Business</th><th>Source</th><th>Stage</th><th>Status</th><th>Created</th></tr></thead>
-            <tbody>{leads.data?.map((l: any) => <tr key={l.id} onClick={() => setOpen(l.id)} className="clickable">
+            <tbody>{leads.data?.map((l: any) => <tr key={l.id} onClick={() => setOpen(l.id)} onDoubleClick={() => navTo(`/crm/clients/${l.id}`)} title="Click for quick view · double-click to open the client file" className="clickable">
               <td>{l.first_name} {l.last_name}</td><td>{l.account_name ?? l.company}</td><td>{l.email}</td><td>{l.owner_name ?? <span className="muted">—</span>}</td><td>{l.business_name}</td><td>{l.source}{l.campaign_name && <small className="muted"> · {l.campaign_name}</small>}</td>
               <td><Badge tone="gold">{l.stage}</Badge></td><td><Badge tone={statusTone(l.status)}>{l.status}</Badge></td><td>{when(l.created_at)}</td></tr>)}</tbody></table>)}
       </Panel>
@@ -85,7 +85,7 @@ function LeadDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const l = d.data?.lead;
   return (
     <div className="drawer" role="dialog" aria-label="Lead details">
-      <div className="row between"><h2>{l ? `${l.first_name} ${l.last_name}` : '…'}</h2><button className="btn btn-ghost" onClick={onClose}>Close</button></div>
+      <div className="row between"><h2>{l ? `${l.first_name} ${l.last_name}` : '…'}</h2><span className="row">{l && <Link className="btn btn-gold sm" to={`/crm/clients/${l.id}`}>Open client file</Link>}<button className="btn btn-ghost" onClick={onClose}>Close</button></span></div>
       {l && <>
         <p className="muted">{l.email} · {l.phone} · {l.company}</p>
         {can('crm.write') && <div className="row wrap">

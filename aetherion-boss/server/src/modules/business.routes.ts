@@ -94,7 +94,7 @@ businessRouter.patch('/crm/leads/:id', requirePerm('crm.write'), ah(async (req, 
 }));
 
 businessRouter.post('/crm/leads/:id/activities', requirePerm('crm.write'), ah(async (req, res) => {
-  const b = z.object({ kind: z.enum(['note', 'call', 'email', 'meeting']), body: z.string().min(1).max(5000) }).parse(req.body);
+  const b = z.object({ kind: z.enum(['note', 'call', 'email', 'meeting', 'sms']), body: z.string().min(1).max(5000) }).parse(req.body);
   const p = req.principal!;
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
     if (!(await db.query(`SELECT 1 FROM leads WHERE id = $1`, [req.params.id])).rowCount) throw notFound('Lead not found');

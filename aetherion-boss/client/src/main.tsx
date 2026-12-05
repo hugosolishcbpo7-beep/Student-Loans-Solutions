@@ -28,6 +28,7 @@ const Agreements = lazy(() => import('./pages/Agreements'));
 const Sign = lazy(() => import('./pages/Sign'));
 const Workforce = lazy(() => import('./pages/Workforce'));
 const Cases = lazy(() => import('./pages/Cases'));
+const ClientFile = lazy(() => import('./pages/ClientFile'));
 const Account = lazy(() => import('./pages/Account'));
 const BPO = lazy(() => import('./pages/BPO'));
 const Academy = lazy(() => import('./pages/Academy'));
@@ -188,6 +189,7 @@ function Shell() {
               <Route path="/" element={<MissionControl />} />
               <Route path="/tenants" element={<Tenants />} />
               <Route path="/crm" element={<CRM />} />
+              <Route path="/crm/clients/:id" element={<ClientFile />} />
               <Route path="/marketing" element={<Marketing />} />
               <Route path="/tasks" element={<Tasks />} />
               <Route path="/documents" element={<Documents />} />
