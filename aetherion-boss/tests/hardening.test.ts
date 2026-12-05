@@ -26,9 +26,9 @@ describe('Encryption-key guard', () => {
 
   it('refuses to start when keys are missing, replaced, incomplete, or absent while encrypted data exists; records on first run', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'b-'));
-    const data = ['client_bank_accounts.account_enc'];
+    const data = [{ source: 'client_bank_accounts.account_enc', purpose: 'data' as const }];
     expect(() => decideKeyring('abc', keyDirStatus(dir), data, dir)).toThrow(/missing.*will not generate new keys.*client_bank_accounts/s);
-    expect(() => decideKeyring(null, keyDirStatus(dir), data, dir)).toThrow(/is empty, but the database already contains encrypted data/);
+    expect(() => decideKeyring(null, keyDirStatus(dir), data, dir)).toThrow(/missing data-v1\.key, but the database already contains data encrypted with it/);
     writeKeys(dir); const full = keyDirStatus(dir);
     expect(full.missing).toEqual([]);
     expect(() => decideKeyring('0'.repeat(64), full, data, dir)).toThrow(/not the keys this database was encrypted with/);
@@ -39,9 +39,21 @@ describe('Encryption-key guard', () => {
     fs.rmSync(path.join(dir, 'data-v1.key'));
     const partial = keyDirStatus(dir);
     expect(partial.missing).toEqual(['data-v1.key']);
-    expect(() => decideKeyring(null, partial, data, dir)).toThrow(/incomplete \(missing: data-v1\.key\)/);
+    expect(() => decideKeyring(null, partial, data, dir)).toThrow(/missing data-v1\.key, but the database already contains data encrypted with it/);
     expect(() => decideKeyring(full.fingerprint, partial, data, dir)).toThrow(/missing: data-v1\.key/);
     expect(decideKeyring(null, partial, [], dir)).toBe('record');                   // nothing encrypted yet: safe to complete the ring
+  });
+
+  it('keys are created lazily: a missing key nothing depends on is fine; a missing key that data needs is not', () => {
+    // Fresh install where the seed stored only documents: only file-v1.key exists (this is what CI looks like).
+    const dir = fs.mkdtempSync(path.join(tmp, 'c-'));
+    fs.writeFileSync(path.join(dir, 'file-v1.key'), crypto.randomBytes(32).toString('base64'));
+    const docs = [{ source: 'documents (encrypted files)', purpose: 'file' as const }];
+    expect(decideKeyring(null, keyDirStatus(dir), docs, dir)).toBe('record');
+    // …but if the file key were the one missing, the documents could not be read: refuse.
+    const dir2 = fs.mkdtempSync(path.join(tmp, 'd-'));
+    fs.writeFileSync(path.join(dir2, 'data-v1.key'), crypto.randomBytes(32).toString('base64'));
+    expect(() => decideKeyring(null, keyDirStatus(dir2), docs, dir2)).toThrow(/missing file-v1\.key.*documents \(encrypted files\) \[file\]/s);
   });
 
   it('inventories every column and store that depends on the keys, including bank accounts', async () => {
@@ -51,7 +63,8 @@ describe('Encryption-key guard', () => {
     await a.patch(`/api/crm/clients/${l}/profile`).send({ ssn: '111-22-3333' }).expect(200);
     await a.post(`/api/crm/clients/${l}/sms`).send({ body: 'hello' }).expect(201);
     const found = await withPlatform((db) => encryptedDataInventory(db));
-    expect(found).toEqual(expect.arrayContaining(['client_bank_accounts.account_enc', 'leads.ssn_enc', 'outbox_messages.body_enc']));
+    expect(found).toEqual(expect.arrayContaining([
+      { source: 'client_bank_accounts.account_enc', purpose: 'data' }, { source: 'leads.ssn_enc', purpose: 'data' }, { source: 'outbox_messages.body_enc', purpose: 'data' }]));
   });
 });
 
