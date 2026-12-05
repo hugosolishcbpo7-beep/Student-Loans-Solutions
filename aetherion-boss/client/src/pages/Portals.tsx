@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, download, when } from '../api';
+import { api, download, money, when } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, PageHeader, Panel, Stat, useLoad } from '../components/ui';
 import { itemTone, ClientReport } from './BPO';
@@ -68,6 +68,7 @@ export function CustomerPortal() {
       <main className="cp-main">
         <ErrorNote error={err ?? me.error} />
         {c && <section className="cp-card"><h2>Hello, {c.first_name}</h2><p>Your file status: <b>{c.status}</b> · stage <b>{c.stage}</b></p>{c.disclosures && <p className="cp-disclosure">{c.disclosures}</p>}</section>}
+        <CustomerProgram onError={setErr} />
         <CustomerApplications onError={setErr} />
         <CustomerProfile phone={c?.phone ?? ''} onSaved={me.reload} />
         <section className="cp-card"><h3>Agreements</h3>{ag.data?.length === 0 ? <p className="muted">No agreements yet.</p> :
@@ -146,6 +147,42 @@ export function PortalInbox() {
 }
 
 const CP_STATUS: Record<string, string> = { draft: 'Being prepared', submitted: 'Submitted', in_review: 'In review', pending_documents: 'Documents needed', approved: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn', closed: 'Closed' };
+/** The client's own program: savings progress, debts, deposit schedule, and settlement offers they can approve. */
+function CustomerProgram({ onError }: { onError: (e: unknown) => void }) {
+  const p = useLoad(() => api('/portal/customer/program'));
+  const [ok, setOk] = useState('');
+  if (!p.data || (!p.data.enrollment && p.data.debts.length === 0)) return null;
+  const { enrollment: e, deposits, debts, offers } = p.data;
+  const total = deposits.reduce((s: number, d: any) => s + d.amount_minor, 0);
+  const next = deposits.find((d: any) => d.status === 'scheduled');
+  const pending = offers.filter((o: any) => o.status === 'proposed');
+  const fee = (o: any) => { const debt = debts.find((d: any) => d.id === o.debt_id); return e ? Math.round(((debt?.enrolled_balance_minor ?? o.current_balance_minor) * e.fee_bp) / 10000) : 0; };
+  const approve = async (o: any) => {
+    const f = fee(o);
+    const text = `Approve settlement with ${o.creditor_name}?\n\nYou pay ${money(o.amount_minor)} in ${o.installments} payment(s) starting ${String(o.first_payment_date).slice(0, 10)}, instead of ${money(o.current_balance_minor)}.\nOur fee for this settlement: ${money(f)}.\n\nYour approval is recorded as your authorization.`;
+    if (!window.confirm(text)) return;
+    setOk(''); try { await api(`/portal/customer/offers/${o.id}/approve`, { body: { confirm: true } }); setOk(`Settlement with ${o.creditor_name} approved.`); p.reload(); } catch (x) { onError(x); }
+  };
+  return <section className="cp-card" aria-label="My program">
+    <h3>My program {p.data.client_no && <small className="muted">· {p.data.client_no}</small>}</h3>
+    {ok && <p className="ok-text" role="status">{ok}</p>}
+    {e && <>
+      <p>{e.program.replace(/_/g, ' ')} · <b>{e.status}</b> · {e.term_months} monthly deposits of {money(e.monthly_deposit_minor)}</p>
+      <div className="cp-progress" role="progressbar" aria-label="Savings progress" aria-valuemin={0} aria-valuemax={total} aria-valuenow={p.data.saved_minor}>
+        <span style={{ width: `${total ? Math.min(100, (p.data.saved_minor / total) * 100) : 0}%` }} /></div>
+      <p className="small">Saved <b>{money(p.data.saved_minor)}</b> of {money(total)}{next && <> · next deposit {money(next.amount_minor)} on {String(next.due_date).slice(0, 10)}</>}</p>
+    </>}
+    {pending.length > 0 && <div className="cp-offers"><h4>Settlement offers awaiting your approval</h4>
+      {pending.map((o: any) => <div key={o.id} className="cp-offer">
+        <div><b>{o.creditor_name}</b><br /><small>{money(o.amount_minor)} instead of {money(o.current_balance_minor)} ({Math.round((1 - o.amount_minor / Math.max(1, o.current_balance_minor)) * 100)}% less) · {o.installments} payment(s) from {String(o.first_payment_date).slice(0, 10)}{o.expires_on && ` · offer expires ${String(o.expires_on).slice(0, 10)}`} · fee {money(fee(o))}</small></div>
+        <button className="btn btn-gold sm" onClick={() => approve(o)}>Approve</button></div>)}</div>}
+    <h4>My debts</h4>
+    <table className="table compact"><tbody>{debts.map((d: any) => <tr key={d.id}><td>{d.creditor_name}{d.account_last4 && <small className="muted"> …{d.account_last4}</small>}</td><td className="num">{money(d.current_balance_minor)}</td><td><Badge tone={d.status === 'settled' ? 'ok' : d.status === 'in_negotiation' ? 'cyan' : 'muted'}>{d.status.replace(/_/g, ' ')}</Badge></td></tr>)}</tbody></table>
+    {deposits.length > 0 && <details><summary>Deposit schedule ({deposits.length})</summary>
+      <table className="table compact"><tbody>{deposits.map((d: any) => <tr key={d.seq}><td>#{d.seq}</td><td>{String(d.due_date).slice(0, 10)}</td><td className="num">{money(d.amount_minor)}</td><td>{d.status}</td></tr>)}</tbody></table></details>}
+  </section>;
+}
+
 function CustomerApplications({ onError }: { onError: (e: unknown) => void }) {
   const list = useLoad(() => api('/portal/customer/cases'));
   const [busy, setBusy] = useState<string | null>(null); const [done, setDone] = useState('');

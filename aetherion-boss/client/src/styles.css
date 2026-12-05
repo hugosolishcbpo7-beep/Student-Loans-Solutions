@@ -398,3 +398,7 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .table td.num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 1100px) { .cf-grid { grid-template-columns: 1fr; } .cf-profile { position: static; } }
 @media (max-width: 640px) { .cf-two, .form-grid.two, .form-grid.three { grid-template-columns: 1fr; } }
+/* Client portal — my program (light theme) */
+.cp-progress { height: 10px; border-radius: 999px; background: #e4e8f2; overflow: hidden; margin: 8px 0 4px; } .cp-progress span { display: block; height: 100%; background: linear-gradient(90deg, #1f6bff, #28b5a0); border-radius: 999px; }
+.cp-offers { margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: #fff8e6; border: 1px solid #f0d58a; } .cp-offers h4 { margin: 0 0 6px; color: #13205a; }
+.cp-offer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid #f0e2b8; } .cp-offer:first-of-type { border-top: 0; } .cp-offer small { color: #4a5578; }
