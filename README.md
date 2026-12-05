@@ -11,11 +11,11 @@
 - Agreement Center backend foundation: docs/agreement-center-backend.md
 - System Designer foundation: docs/system-designer-foundation.md
 
-The binding backend decision is self-hosted PostgreSQL with Aetherion-owned identity, authorization, CRM, Agreement Center, System Designer, audit, workflow, reporting, and operational services. PocketBase is a legacy source system only and is not the target for new features.
+The binding backend decision is self-hosted PostgreSQL with Aetherion-owned identity, authorization, CRM, Agreement Center, System Designer, audit, workflow, reporting, and operational services. There is no third-party or secondary backend; Aetherion BOSS on PostgreSQL is the only system of record.
 
-## Existing project preservation
+## Data preservation
 
-Existing PocketBase CRM records, user identities, Agreement Center packets, legacy agreements, signed documents, audit evidence, System Designer configurations, migrations, hooks, and file assets must be inventoried, exported, checksummed, reconciled, and preserved before cutover. Do not reset or delete legacy data. Production/customer-data migration and deployment require explicit owner authorization.
+Do not reset or delete customer records, signed documents, audit evidence or System Designer history. Production data changes and deployment require explicit owner authorization. Backups are encrypted and verified by restore (`aetherion-boss/docs/BACKUP_AND_RESTORE.md`).
 
 ## Engineering principles
 
@@ -29,4 +29,4 @@ Existing PocketBase CRM records, user identities, Agreement Center packets, lega
 
 ## Current build slice
 
-**First-party platform core — source foundation.** The PostgreSQL schema, tenant transaction helper, checksummed migration runner, scrypt password primitive, and tenant-scoped Student Loans lead repository are included on feature/aetherion-first-party-core. They are not yet wired to a live database or integrated into the existing UI/API. Do not treat these source files as a production-ready PocketBase replacement.
+**Aetherion BOSS (`aetherion-boss/`)** is the application: Express and PostgreSQL 16 with forced row-level security, one migration system (`aetherion-boss/server/migrations`), and the React client. Setup, commands and test status are in `aetherion-boss/README.md`. The public website (`apps/web`) has no database: it forwards sign-in, the CRM and agreement signing to Aetherion and posts inquiries to Aetherion's intake API.

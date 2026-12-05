@@ -23,6 +23,8 @@ code, pre { font-family: var(--mono); font-size: 12px; }
 .btn { background: linear-gradient(180deg, rgba(40, 60, 110, .9), rgba(18, 30, 62, .9)); border: 1px solid rgba(139, 154, 192, .35); border-radius: 8px; padding: 7px 14px; cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
 .btn:hover { border-color: var(--cyan); } .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-gold { background: linear-gradient(180deg, var(--gold-hi), var(--gold) 45%, #8a6118); color: #1b1203; border-color: #f2cf73; font-weight: 600; box-shadow: 0 0 18px rgba(212, 167, 58, .35); }
+.btn-link { background: none; border: 0; padding: 2px 0; color: var(--gold); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; justify-self: center; font: inherit; font-size: 13px; }
+.btn-link:hover, .btn-link:focus-visible { color: var(--gold-hi); }
 .btn-ghost { background: transparent; } .btn-warn { border-color: var(--warn); } .btn.sm { padding: 3px 9px; font-size: 12px; }
 .link { background: none; border: 0; color: var(--cyan); cursor: pointer; padding: 0; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; border: 1px solid currentColor; margin: 0 2px; }

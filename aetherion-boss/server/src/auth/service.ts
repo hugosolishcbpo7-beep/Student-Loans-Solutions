@@ -1,5 +1,4 @@
 import argon2 from 'argon2';
-import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
 import { withPlatform, type Db } from '../db/pool.js';
@@ -43,11 +42,8 @@ export async function login(email: string, password: string, ip: string, ua: str
     const u = r.rows[0];
     // Constant-ish time: always run a verify even for unknown users.
     const hash = u?.password_hash ?? (await dummyHash());
-    // Accounts imported from PocketBase keep their bcrypt hash (tagged legacy-bcrypt$) until first successful login,
-    // when it is replaced by Argon2id. A disabled legacy hash never verifies.
-    const legacy = hash.startsWith('legacy-bcrypt$');
-    const ok = legacy ? (hash !== 'legacy-bcrypt$disabled' && await bcrypt.compare(password, hash.slice('legacy-bcrypt$'.length)).catch(() => false))
-      : await argon2.verify(hash, password).catch(() => false);
+    // Argon2id only. A non-Argon2id value (e.g. 'reset-required') never verifies; that account uses password reset.
+    const ok = await argon2.verify(hash, password).catch(() => false);
     if (!u || !ok || u.status !== 'active' || (u.locked_until && new Date(u.locked_until) > new Date())) {
       if (u) {
         const fails = u.failed_logins + 1;
@@ -59,10 +55,6 @@ export async function login(email: string, password: string, ip: string, ua: str
       return null; // failure is recorded (committed) before the error is raised
     }
     await db.query('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1', [u.id]);
-    if (legacy) {
-      await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [u.id, await hashPassword(password)]);
-      await securityEvent(db, u.tenant_id, 'password.upgraded_from_legacy', 'info', { user_id: u.id, from: 'bcrypt', to: 'argon2id' });
-    }
     const token = randomToken();
     const s = await db.query(
       `INSERT INTO sessions (user_id, tenant_id, token_hash, mfa_verified, ip, user_agent, expires_at)
@@ -95,6 +87,49 @@ export async function revokeSession(sessionId: string, actor: Principal) {
     await db.query('UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [sessionId]);
     await audit(db, { tenantId: actor.homeTenantId, actorType: 'user', actorId: actor.userId, action: 'auth.logout', targetType: 'session', targetId: sessionId });
   });
+}
+
+export const RESET_TTL_MS = 30 * 60 * 1000;
+
+/** Forgotten-password request. Always succeeds from the caller's point of view (no account enumeration). For an active
+ *  account it stores only the SHA-256 of a random single-use token, invalidates earlier open requests, and places the
+ *  reset link in the encrypted outbox (external delivery follows EXTERNAL_DELIVERY_ENABLED). */
+export async function requestPasswordReset(email: string, ip: string, baseUrl: string) {
+  await withPlatform(async (db) => {
+    const u = (await db.query('SELECT id, tenant_id, email, status FROM users WHERE lower(email) = lower($1)', [email])).rows[0];
+    if (!u || u.status !== 'active') { await securityEvent(db, null, 'password_reset.unknown_or_inactive', 'info', { ip }); return; }
+    await db.query('UPDATE password_resets SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL', [u.id]);
+    const token = randomToken();
+    const r = (await db.query(
+      `INSERT INTO password_resets (user_id, tenant_id, token_hash, requested_ip, expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(secs => $5)) RETURNING id`,
+      [u.id, u.tenant_id, sha256(token), ip.slice(0, 100), RESET_TTL_MS / 1000])).rows[0];
+    const body = `A password reset was requested for your Aetherion account. Open this link within 30 minutes to choose a new password:\n${baseUrl}/reset-password#${token}\nIf you did not request this, ignore this message; your password is unchanged.`;
+    await db.query(
+      `INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status) VALUES ($1,'email',$2,$3,$4,$5)`,
+      [u.tenant_id, u.email, 'Aetherion password reset', encrypt(body, `outbox:${u.email}`), config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local']);
+    await audit(db, { tenantId: u.tenant_id, actorType: 'user', actorId: u.id, action: 'auth.password_reset.requested', targetType: 'password_reset', targetId: r.id, detail: { ip } });
+  });
+}
+
+/** Complete a reset: single use, unexpired, active account. Sets an Argon2id hash, clears lockout, consumes every open
+ *  reset for the account and revokes all of its sessions. MFA is still required at the next sign-in. */
+export async function completePasswordReset(token: string, newPassword: string, ip: string) {
+  validatePasswordStrength(newPassword);
+  const hash = await hashPassword(newPassword);
+  return withPlatform(async (db) => {
+    const r = (await db.query(
+      `SELECT pr.*, u.status FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = $1 FOR UPDATE OF pr`, [sha256(token)])).rows[0];
+    if (!r || r.consumed_at || new Date(r.expires_at) <= new Date() || r.status !== 'active') {
+      await securityEvent(db, r?.tenant_id ?? null, 'password_reset.rejected', 'warning', { ip, reason: !r ? 'unknown' : r.consumed_at ? 'used' : r.status !== 'active' ? 'inactive' : 'expired' });
+      return null;
+    }
+    await db.query('UPDATE users SET password_hash = $2, failed_logins = 0, locked_until = NULL WHERE id = $1', [r.user_id, hash]);
+    await db.query('UPDATE password_resets SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL', [r.user_id]);
+    const s = await db.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [r.user_id]);
+    await audit(db, { tenantId: r.tenant_id, actorType: 'user', actorId: r.user_id, action: 'auth.password_reset.completed', targetType: 'password_reset', targetId: r.id, detail: { sessions_revoked: s.rowCount } });
+    await securityEvent(db, r.tenant_id, 'password.reset', 'info', { user_id: r.user_id, ip });
+    return { ok: true as const };
+  }).then((r) => { if (!r) throw new AppError(400, 'reset_invalid', 'This reset link is invalid or has expired. Request a new one.'); return r; });
 }
 
 /** Create a PIN challenge on exactly one channel. The PIN is HMAC-protected at rest; the

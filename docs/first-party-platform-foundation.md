@@ -10,7 +10,7 @@ Aetherion BOSS is a first-party application and domain platform. Its business ru
 
 The primary relational database is self-hosted PostgreSQL. Aetherion owns the schema, migrations, repositories, business services, authorization policy, backups, and restore procedures. PostgreSQL is an open-source database engine, not a hosted SaaS dependency.
 
-PocketBase is a legacy source system only. It is no longer authoritative and must not receive new product features. Existing PocketBase collections, files, IDs, user records, agreements, signed evidence, and System Designer configurations are preserved for controlled export and migration. The old data store remains untouched until a verified import, reconciliation, backup, and owner-approved cutover are complete.
+There is no secondary or third-party backend. Aetherion BOSS (`aetherion-boss/`) is the only system of record, with one migration system (`aetherion-boss/server/migrations`).
 
 ## First-party ownership
 
@@ -57,4 +57,4 @@ No production/customer-data migration is authorized by the presence of a SQL mig
 
 ## Acceptance status
 
-The initial schema, transaction helper, migration runner, scrypt password primitive, and tenant-scoped CRM repository are source implementations only. They are not yet database-applied, integration-tested, production-verified, or a completed PocketBase replacement. Do not mark any migration, module, security control, or cutover complete without test output and a verification record.
+Implementation and verification status is tracked in `docs/AETHERION_BOSS_BLUEPRINT_COMPLIANCE_MATRIX.md` (automated tests against real PostgreSQL in CI). Do not mark any module, security control, or cutover complete without test output and a verification record.

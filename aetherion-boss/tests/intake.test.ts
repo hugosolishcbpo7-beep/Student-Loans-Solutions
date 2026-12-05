@@ -1,4 +1,4 @@
-/** Public intake (replaces the website's PocketBase lead collection) — real PostgreSQL. */
+/** Public intake (website inquiries into the CRM) — real PostgreSQL. */
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import { getCtx, makeUser, ownerClient } from './helpers.js';

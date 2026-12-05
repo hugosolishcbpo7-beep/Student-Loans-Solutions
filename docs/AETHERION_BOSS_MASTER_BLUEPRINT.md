@@ -12,10 +12,9 @@
 > - `apps/pocketbase` and all PocketBase client code in `apps/web` are deleted. The public website posts inquiries to
 >   Aetherion's first-party intake API (`POST /api/public/intake/inquiries`, per-business intake keys stored hashed);
 >   `/login`, `/crm` and `/sign/:token` forward to Aetherion (`AETHERION_PUBLIC_URL`).
-> - Existing PocketBase data is **not** deleted by this change. It is moved with the tested importer
->   (`npm run legacy:pocketbase:import` in `aetherion-boss/`, see `aetherion-boss/docs/POCKETBASE_MIGRATION.md`) once the owner
->   provides a copy of the production `pb_data` folder and approves the cut-over. Until then the production site keeps
->   running its currently deployed version; nothing is deployed from this branch without owner approval.
+> - The owner confirmed (2026-12-05) that the retired system held no real customer records, so no data migration is
+>   required; the one-time import tooling has been removed. CI (`scripts/check-no-pocketbase.sh`) fails if it, its SDK,
+>   a second database or a second migration system ever returns. Nothing is deployed from this branch without owner approval.
 
 | Document control | Value |
 |---|---|
@@ -25,7 +24,7 @@
 | Canonical status | Authoritative master architecture and requirements baseline |
 | Scope | Portfolio operations, external customers, business modules, platform services and integrations |
 | Current engineering priority | Milestone 02 — Secure Authentication, Server-Managed Sessions and CRM Data Access Migration |
-| Legacy source system | PocketBase 0.42.3 is retained only for controlled export and migration; it is not authoritative |
+| Legacy source system | None. Aetherion BOSS on PostgreSQL is the only system of record (see the architecture decision above) |
 
 This document is the single canonical master blueprint for Aetherion BOSS. It defines product-wide intent, boundaries, mandatory capabilities, security constraints, and the implementation roadmap. Detailed subsystem specifications remain in their supporting documents and are linked here rather than copied.
 
@@ -110,7 +109,7 @@ Client users must see only their own organization's permitted information and ca
 ### 4.1 Architectural principles
 
 - **One coherent platform, bounded domains:** modules integrate through stable internal services and explicit contracts rather than duplicating business rules.
-- **Authoritative backend:** Aetherion first-party domain services backed by self-hosted PostgreSQL are authoritative. PocketBase is a legacy source system only.
+- **Authoritative backend:** Aetherion first-party domain services backed by self-hosted PostgreSQL are authoritative. There is no legacy or secondary backend.
 - **Server-side trust:** authentication, authorization, tenant scoping, financial actions, provider credentials, webhook validation, and privileged configuration are enforced server-side.
 - **Configuration over forks:** business-specific variation should be expressed through validated configuration, permissions, workflows, and versioned schemas where appropriate.
 - **Additive evolution:** migrations are additive and reversible; existing data and legacy collections are preserved unless a separately approved migration explicitly defines safe transformation.
@@ -392,7 +391,7 @@ Configuration lifecycle must support **draft → validation → preview → publ
 
 These are permanent constraints across the platform:
 
-1. **First-party backend is authoritative.** Aetherion-owned server services and self-hosted PostgreSQL are the authoritative application and CRM foundation. PocketBase is a legacy source system only; no new product feature may depend on it. No mandatory paid hosted database or hosted SaaS business platform is permitted.
+1. **First-party backend is authoritative.** Aetherion-owned server services and self-hosted PostgreSQL are the authoritative application and CRM foundation. No product feature may depend on a third-party backend. No mandatory paid hosted database or hosted SaaS business platform is permitted.
 2. **Self-hosted and local-first support.** Preserve the ability to develop and deploy in self-hosted environments and avoid unnecessary hosted-service dependencies.
 3. **Server-managed authentication.** Use secure opaque session identifiers, server-side validation, expiration, revocation, HttpOnly/Secure/SameSite cookies, CSRF and Origin protections, and MFA-ready flows. No bearer session token in localStorage, sessionStorage, or IndexedDB.
 4. **Server-side authorization.** Enforce active session, user status, membership, legal entity/tenant, role, module permissions, record ownership/assignment, and requested operation on every protected server action.
@@ -412,7 +411,6 @@ These are permanent constraints across the platform:
 - **Primary database:** self-hosted PostgreSQL, with Aetherion-owned schemas, checksummed SQL migrations, server-side data access, and row-level security.
 - **Server runtime:** Node.js for the existing React Router/Express application. Record the supported Node.js runtime and package-manager versions in release evidence.
 - **Open-source dependencies:** permitted only after license, maintenance, security, and transitive dependency review. Database drivers and protocols are infrastructure libraries, not hosted database services.
-- **Legacy PocketBase:** the repository's historical marker declares server version **0.42.3** and the web app previously depended on the PocketBase JavaScript SDK. These are source-system facts only; neither is the target architecture for new features.
 - Verify the local PostgreSQL server version, migration checksums, least-privilege runtime role, and integration-test results in each environment before accepting a release.
 - Record verified runtime versions and compatibility test results in release evidence.
 
@@ -502,7 +500,7 @@ This blueprint establishes approved requirements; it does not certify implementa
 | BPO external-client campaign management | Required; planned | No complete campaign-management implementation is claimed |
 | Workforce Assurance | Required; planned in phases | No full workforce-monitoring implementation is claimed |
 
-PocketBase 0.42.3 is the historical source-system version marker, not the runtime target. PostgreSQL runtime, migrations, import, and cutover still require verification. No external financial or communications rail is pre-approved or considered available until explicitly approved and tested.
+PostgreSQL runtime, migrations, backup and restore are verified by automated tests in CI; production cut-over still requires owner approval. No external financial or communications rail is pre-approved or considered available until explicitly approved and tested.
 
 ## 16. Change control
 

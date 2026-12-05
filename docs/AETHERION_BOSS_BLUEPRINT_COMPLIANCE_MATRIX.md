@@ -25,8 +25,8 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | IMPLEMENTED | 2 |
 | PARTIAL | 24 |
 | NOT IMPLEMENTED | 8 |
-| BLOCKED | 5 |
-| **Total requirements tracked** | **49** |
+| BLOCKED | 4 |
+| **Total requirements tracked** | **48** |
 
 ## Matrix
 
@@ -38,7 +38,7 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-2.2 | Distinct legal entity / brand / unit / campaign concepts | businesses, BPO campaigns | 001, 005 | `workforce-bpo.test.ts` | PARTIAL | Legal entity and brand are not modelled separately from business. |
 | BP-2.3 | Portfolio and tenant boundaries | RLS on every business table; `withTenant` | all migrations (`FORCE ROW LEVEL SECURITY`) | `isolation.test.ts`; cross-tenant checks in client-file, crm-modules, intake, esign-acceptance | VERIFIED | Cross-tenant reads/writes return 404 across CRM, agreements, intake, billing. |
 | BP-3 | BPO Help Center & external-client delivery | `workforce.routes.ts` (BPO clients, campaigns, queues), BPO client portal | 005 | `workforce-bpo.test.ts` | PARTIAL | Billable services, client invoicing and campaign profitability not built. |
-| BP-4.1 | First-party architecture, no third-party backend | `aetherion-boss/` on PostgreSQL; PocketBase removed (Appendix A) | 001–013 | CI `aetherion-boss.yml` | VERIFIED | Appendix A. |
+| BP-4.1 | First-party architecture, no third-party backend | `aetherion-boss/` on PostgreSQL; one migration system; CI guard `scripts/check-no-pocketbase.sh` (Appendix A) | 001–014 | CI `aetherion-boss.yml`, website workflow | VERIFIED | Appendix A. |
 | BP-4.3 | Data-domain boundaries | module routers per domain | — | module test files | IMPLEMENTED | No formal domain-contract tests. |
 
 ### §5–6 Finance and payments
@@ -72,7 +72,6 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-7.4e | Evidence, hash chain, signed PDF integrity, certificate | `appendEvent`, `verifyEvents`, `finalizeIfComplete`, `readDocument` | `agreement_events` | `agreements`, `esign-acceptance` | VERIFIED | PDF hash = packet record = completion event; altered file refused; chain verifies. |
 | BP-7.4f | Signature placement fidelity | `pdf.ts` `stampAgreement` | — | page and mark counts only | PARTIAL | Visual placement not machine-verified; needs review against the approved legal source. |
 | BP-7.4g | Delivery, reminders, failure visibility | encrypted outbox (held locally) | `outbox_messages` | outbox assertions | BLOCKED | No SMTP/SMS provider authorized; nothing is sent or claimed as sent. Retries/reminders not built. |
-| BP-7.4h | Legacy `agreements` preservation | PocketBase importer (isolated) | 006 | `pocketbase-import.test.ts` (sample data) | BLOCKED | Needs the production `pb_data` copy and owner approval. |
 | BP-7.4i | Approved source legal packet (24-page DOCX vs 25-page PDF) | — | — | — | BLOCKED | Owner/legal must supply the approved source; no pages or coordinates are invented. |
 | BP-7.5 | Client Portal | `portal.routes.ts`, `clientfile.routes.ts`, `Portals.tsx` | 005, 009 | `academy-portals`, `client-file`, `esign-acceptance` | PARTIAL | Profile, documents, agreements + signed PDF, messages, program, offer approval verified. Invoices and payment history not built. |
 | BP-7.6 | Workforce Assurance | `workforce.routes.ts` | 005 | `workforce-bpo.test.ts` | PARTIAL | Activity tracking, disclosed screenshots, desktop agent not built. |
@@ -89,43 +88,27 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-7.17 / §8 | System Designer | `designer/service.ts`, `Designer.tsx` | 001 | `designer.test.ts` | PARTIAL | Draft/validate/publish/rollback, entities, forms, workflows verified; layout/pipeline/template designers incomplete. |
 | BP-7.18 | Backup & recovery | `ops/backup.ts` | `backup_runs` (005) | `backup.test.ts` (CI; needs `pg_dump`) | PARTIAL | Encrypted DB backup, signed manifest and verified restore pass in CI. File-asset coverage and recovery objectives not verified here. |
 | BP-7.19 | Integrations & offline | intake API, Sun Studio gateway | 003, 013 | `intake`, `sunstudio` (stub) | PARTIAL | Intake verified; offline sync not built. |
-| BP-7.20 / §17 | Sentinel: identity, MFA, sessions, authorization, encryption, audit | `auth/*`, `sentinel/*`, `keyguard.ts` | 001, 002, 008, 011 | `identity`, `account-security`, `finance-sentinel`, `hardening` | VERIFIED | Argon2id, server sessions, MFA + recovery codes, RLS, AES-256-GCM, hash-chained audit, key guard (server and CLI). |
+| BP-7.20 / §17 | Sentinel: identity, MFA, sessions, authorization, encryption, audit | `auth/*`, `sentinel/*`, `keyguard.ts` | 001, 002, 008, 011, 014 | `identity`, `account-security`, `password-reset`, `resilience`, `finance-sentinel`, `hardening` | VERIFIED | Argon2id only, server sessions, self-service password reset (hashed single-use token, sessions revoked), MFA + recovery codes, RLS, AES-256-GCM, hash-chained audit, key guard (server and CLI). |
 | BP-17.4/17.8 | Key Management Vault, secrets management | file key ring + guard | 011 | `hardening.test.ts` | PARTIAL | No envelope/KMS or secret-rotation service. |
 | BP-11 | Shared design system, 3D, reduced motion | `client/src/three/*`, `styles.css` | — | manual browser checks | IMPLEMENTED | No automated visual/accessibility regression suite. |
 | BP-SS | Sun Studio integration | `sunstudio/gateway.ts` (contract) | 003 | `sunstudio.test.ts` (stub only) | BLOCKED | Sun Studio at `D:\AI` exposes only Mission Control `/api/status`, `/api/health`, `/api/integrations` (not running); no Helios/CHRONOS API exists yet. Not claimed operational. |
 
-## Appendix A — PocketBase removal verification (release blocker G)
+## Appendix A — PocketBase retirement (decision record)
 
-Commands (repository root):
+Owner decisions, 2026-12-05: PocketBase is permanently retired, and the retired system held no real customer records,
+so no data migration is required. BP-7.4h (legacy agreements preservation) is withdrawn for that reason.
 
-```
-git grep -l -i -E "pocketbase|pb_data|PB_URL|VITE_POCKETBASE|pb_hooks|pb_migrations" -- .
-grep -ci pocketbase bun.lock aetherion-boss/package-lock.json        → 0 / 0
-ls node_modules/pocketbase ; ls apps/web/node_modules/pocketbase     → not present (fresh bun install)
-(cd aetherion-boss && npm ls pocketbase)                             → (empty)
-git grep -n -i pocketbase -- .github                                 → no matches
-git ls-files | grep -iE "dockerfile|compose|\.env"                   → ops/postgres/docker-compose.yml (PostgreSQL only); .env.example files have no PocketBase variables
-```
+Removed across the branch: `apps/pocketbase/` and every PocketBase client, auth, CRM, signing and realtime path in
+`apps/web` (commits `dfc792e`, `2c7ee31`); the competing website database layer `apps/web/db`, `apps/web/src/platform`
+and its scripts (`a9ba58d`); and finally the one-time importer (`aetherion-boss/legacy-migration/`), its test, migration
+`006_legacy_pocketbase_import.sql` (tables dropped by `014`, which refuses if they hold rows), the bcrypt compatibility
+path and the `bcryptjs` dependency (accounts are Argon2id only; anything else must use password reset), and all
+PocketBase operational, migration and milestone documents.
 
-Removed: `apps/pocketbase/` (25 files); the website's PocketBase client, auth, CRM, signing, realtime handler and password
-reset (44 files, commit `dfc792e`); the `pocketbase` npm package; PocketBase lint rules; PocketBase error parsing in
-`use-form-submission.ts`; PocketBase API URL patterns in `plugins/horizons-runtime/client.ts` (commit `2c7ee31`).
-
-Removed in the retirement milestone (see `docs/POCKETBASE_RETIREMENT.md`): the competing website database layer
-`apps/web/db/` (12 migrations, role script) and `apps/web/src/platform/` (pool, migration runner, identity and lead
-repositories, 7 tests), `apps/web/scripts/verify-db-role.mjs`, `ops/postgres/provision-roles.sql`, the website `pg`
-dependency, and the PocketBase importer commands in the ops CLI. The operational scan is `scripts/check-no-pocketbase.sh`
-and runs in both workflows.
-
-| Remaining reference | Classification | Reason |
-|---|---|---|
-| `aetherion-boss/legacy-migration/pocketbase/` (`importer.ts`, `cli.ts`), `package.json` (`legacy:pocketbase:*`), `migrations/006_legacy_pocketbase_import.sql`, `tests/pocketbase-import.test.ts`, `docs/POCKETBASE_MIGRATION.md` | LEGACY MIGRATION ONLY | Isolated one-time utility reading a copied `pb_data/data.db` (SQLite, read-only). Not imported by the server, client, ops CLI or website (enforced by the scan). Kept until the import is reconciled and approved. |
-| `aetherion-boss/server/src/auth/service.ts` (comment) | LEGACY MIGRATION ONLY | Imported accounts keep their bcrypt hash until first login, then are rehashed with Argon2id. |
-| `.gitignore` (`apps/pocketbase/pb_data/`) | LEGACY MIGRATION ONLY | Safeguard so a local copy of customer data is never committed. |
-| `aetherion-boss/server/src/modules/intake.routes.ts`, `013_public_intake.sql`, `client/src/pages/Tenants.tsx`, `tests/intake.test.ts` | DOCUMENTATION ONLY | Comments stating first-party code replaces PocketBase; no executable use. |
-| `README.md`, `aetherion-boss/README.md`, `docs/*.md`, `ops/postgres/README.md` | DOCUMENTATION ONLY | History and migration documentation; the master blueprint records the retirement decision. |
-| `apps/web` (all files) | — | No mentions remain. |
-| — | ACTIVE DEPENDENCY | **None found.** |
+Enforcement: `scripts/check-no-pocketbase.sh` runs first in both workflows and fails on any PocketBase dependency,
+import, API call, configuration or service; on any mention outside this decision record, the master blueprint's
+decision note and the guard itself; on any SQL migration outside `aetherion-boss/server/migrations`; and on any
+database driver, ORM or hosted-backend package outside `aetherion-boss`.
 
 ## Appendix B — Encryption key dependency inventory (part C)
 
@@ -155,8 +138,8 @@ file key). The server and the ops CLI both run the guard; key generation is then
   **failed** at "Apply first-party database migrations" (`role "aetherion_owner" does not exist`); later steps were
   **skipped**. The migrations it applied belonged to `apps/web/db`, a second PostgreSQL design whose only live use was
   `/api/health/ready`.
-- Resolution: every capability of `apps/web/db` was accounted for in Aetherion BOSS (see `docs/POCKETBASE_RETIREMENT.md`),
-  the health check now probes Aetherion, and the layer was removed. The workflow now runs the operational PocketBase
+- Resolution: every capability of `apps/web/db` was accounted for in Aetherion BOSS (Appendix A),
+  the health check now probes Aetherion, and the layer was removed. The workflow now runs the operational backend
   scan, a frozen-lockfile install, the website tests, typecheck, lint, production build and a bundle inspection, and runs
   on this branch when website files change.
 

@@ -4,7 +4,7 @@
 
 The System Designer is a first-party Aetherion domain. Its UI, server routes, configuration validation, role/permission enforcement, workflow execution, persistence, audit, publishing, version history, and rollback are owned by the platform. Browser clients must never write directly to privileged configuration tables or execute workflow actions.
 
-The earlier PocketBase migration 1795900000 introduced a legacy schema foundation only. Those collections are source data for inventory and controlled migration; they are not the new authoritative configuration store. Existing configurations and version history must be exported, checksummed, mapped, and preserved before cutover.
+Configurations, drafts and immutable published versions are stored in PostgreSQL by Aetherion BOSS (`aetherion-boss/server/src/modules/designer/`); version history is preserved and rollback creates a new version.
 
 Application server routes must authenticate the requesting employee, verify an explicitly assigned super_admin or tenant-level configuration permission, validate every configuration payload, and record publication and rollback events. A generic admin role is never equivalent to Super Admin.
 

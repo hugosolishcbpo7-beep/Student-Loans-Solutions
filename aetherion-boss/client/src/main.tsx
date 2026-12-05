@@ -68,6 +68,11 @@ function Login() {
   };
   const requestPin = async (channel: 'email' | 'sms') => { setErr(null); try { setChallenge(await api('/auth/pin/request', { body: { channel } })); } catch (x) { setErr(x); } };
   const verify = async (e: React.FormEvent) => { e.preventDefault(); setErr(null); try { await api('/auth/pin/verify', { body: { challenge_id: challenge.challenge_id, pin } }); await refresh(); } catch (x) { setErr(x); } };
+  const [forgot, setForgot] = useState(false); const [sent, setSent] = useState<string | null>(null);
+  const requestReset = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try { const r = await api<{ message: string }>('/auth/password-reset/request', { body: { email } }); setSent(r.message); } catch (x) { setErr(x); } finally { setBusy(false); }
+  };
   return (
     <div className="login">
       <div className="login-bg"><Globe nodes={[]} height="100%" /></div>
@@ -76,11 +81,23 @@ function Login() {
         <Glyph3D kind="emblem" size={120} />
         <h1 className="brand">AETHERION</h1>
         <p className="brand-sub">Business Operating System · Solis Software Development</p>
-        {!mfaPending ? (
+        {!mfaPending && forgot ? (
+          sent ? (
+            <div className="stack"><p role="status">{sent}</p><button className="btn" onClick={() => { setForgot(false); setSent(null); }}>Back to sign in</button></div>
+          ) : (
+            <form onSubmit={requestReset} className="stack">
+              <p>Enter your account email. If it belongs to an active account, a single-use reset link valid for 30 minutes is sent to it.</p>
+              <label className="field"><span>Email</span><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></label>
+              <button className="btn btn-gold" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'}</button>
+              <button type="button" className="btn" onClick={() => { setForgot(false); setErr(null); }}>Back to sign in</button>
+            </form>
+          )
+        ) : !mfaPending ? (
           <form onSubmit={submit} className="stack">
             <label className="field"><span>Email</span><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
             <label className="field"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
             <button className="btn btn-gold" disabled={busy}>{busy ? 'Verifying…' : 'Enter Command Center'}</button>
+            <button type="button" className="btn-link" onClick={() => { setForgot(true); setErr(null); }}>Forgot your password?</button>
           </form>
         ) : !challenge ? (
           <div className="stack">
@@ -95,6 +112,41 @@ function Login() {
             <button className="btn btn-gold">Verify</button>
           </form>
         )}
+        <ErrorNote error={err} />
+      </div>
+    </div>
+  );
+}
+
+/** Public page opened from the reset email. The token is in the URL fragment, so it is never sent in request logs or Referer. */
+function ResetPassword() {
+  // Captured once: the fragment is removed from the address bar below, and later re-renders must keep the token.
+  const [token] = useState(() => window.location.hash.slice(1));
+  const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
+  const [err, setErr] = useState<unknown>(null); const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
+  useEffect(() => { if (token) history.replaceState(null, '', window.location.pathname); }, [token]); // remove the token from the address bar
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(null);
+    if (pw !== pw2) { setErr(new Error('The two passwords do not match.')); return; }
+    setBusy(true);
+    try { await api('/auth/password-reset/complete', { body: { token, new_password: pw } }); setDone(true); } catch (x) { setErr(x); } finally { setBusy(false); }
+  };
+  return (
+    <div className="login">
+      <div className="login-card">
+        <Glyph3D kind="emblem" size={96} />
+        <h1 className="brand">AETHERION</h1>
+        <p className="brand-sub">Choose a new password</p>
+        {!token ? <p>This reset link is incomplete. Request a new one from the sign-in page.</p>
+          : done ? (
+            <div className="stack"><p role="status">Your password has been changed and every existing session was signed out. Sign in with the new password; your verification PIN is still required.</p><a className="btn btn-gold" href="/">Go to sign in</a></div>
+          ) : (
+            <form onSubmit={submit} className="stack">
+              <label className="field"><span>New password (at least 12 characters)</span><input type="password" autoComplete="new-password" minLength={12} value={pw} onChange={(e) => setPw(e.target.value)} required autoFocus /></label>
+              <label className="field"><span>Repeat new password</span><input type="password" autoComplete="new-password" minLength={12} value={pw2} onChange={(e) => setPw2(e.target.value)} required /></label>
+              <button className="btn btn-gold" disabled={busy}>{busy ? 'Saving…' : 'Set new password'}</button>
+            </form>
+          )}
         <ErrorNote error={err} />
       </div>
     </div>
@@ -234,6 +286,7 @@ function Shell() {
 function Root() {
   const { me, loading } = useApp(); useDisabledHints();
   const path = window.location.pathname;
+  if (path === '/reset-password') return <ResetPassword />;
   if (path.startsWith('/sign/') || path.startsWith('/portal/activate/') || path.startsWith('/verify/'))
     return <Suspense fallback={null}><Routes><Route path="/sign/:token" element={<Sign />} /><Route path="/portal/activate/:token" element={<ActivatePortal />} /><Route path="/verify/:serial" element={<VerifyCertificate />} /></Routes></Suspense>;
   if (loading) return <div className="loading"><Glyph3D kind="emblem" size={110} /></div>;

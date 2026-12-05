@@ -1,5 +1,5 @@
 /**
- * Public intake — first-party replacement for the website's PocketBase lead collection.
+ * Public intake — websites submit inquiries straight into the Aetherion CRM (first-party).
  * A website's server calls POST /api/public/intake/inquiries with `Authorization: Bearer <intake key>`. The key
  * identifies the tenant and business; only its SHA-256 hash is stored. Inquiries become CRM leads (or attach to the
  * existing client with the same email), are rate-limited, and are written to the audit chain. Responses never expose

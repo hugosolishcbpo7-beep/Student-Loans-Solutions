@@ -31,7 +31,6 @@ The earlier "97 tests" figure belonged to an older state of this project; it is 
 | Executive dashboard, posture ring, command palette, notifications | yes | yes | yes | yes |
 | 3D command environment, shared stage, backdrop, charts, adaptive quality, context-loss recovery | yes | E2E | yes | real-GPU performance not yet measured |
 | Workforce, BPO, Academy, customer/employee/BPO-client/student portals | yes | yes | yes | Academy content needs review |
-| PocketBase → PostgreSQL importer | yes | yes (fixture) | — | **run on real pb_data not yet done** |
 | Sun Studio gateway | contract implementation | yes (contract stub) | — | **blocked: needs access to D:\AI** |
 
 ## Defects found and fixed in this session
@@ -48,6 +47,5 @@ The earlier "97 tests" figure belonged to an older state of this project; it is 
 * **Real Sun Studio integration** — open this repository in a Claude Code session on the computer with `D:\AI` (or connect that
   folder) to map Helios/CHRONOS/AETHER CORE/Sol endpoints and run a real task; no stand-in is reported as integration.
 * **Asset discovery on local drives** — same requirement.
-* **PocketBase cut-over** — run the dry run on a copy of production `pb_data`, then the authorized cut-over (see POCKETBASE_MIGRATION.md).
 * **External e-mail/SMS delivery**, **TLS for non-local exposure**, **legal review of the agreement template and Academy content**.
 * **Magnific assets** — reference only; licensed downloads need owner purchase/approval (see VISUAL_SYSTEM.md).

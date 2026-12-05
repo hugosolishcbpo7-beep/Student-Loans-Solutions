@@ -1,4 +1,4 @@
--- Public intake: websites submit inquiries to Aetherion (replaces the website's PocketBase 'leads' collection writes).
+-- Public intake: websites submit inquiries to Aetherion's CRM.
 -- Each key belongs to one business; only its SHA-256 hash is stored. The plaintext is shown once, at creation.
 CREATE TABLE intake_keys (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

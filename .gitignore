@@ -1,11 +1,8 @@
 # Files matched here are not saved with the project and are not published with the site.
-# The platform ignores node_modules, build output, PocketBase data and its own archives even if
+# The platform ignores node_modules, build output and its own archives even if
 # their lines are removed. Add only what can be regenerated: tool installs, caches, test reports, logs.
 node_modules/
 dist/
-# Retired PocketBase (replaced by Aetherion BOSS): keep ignoring any local data folder so customer data is never committed.
-apps/pocketbase/pb_data/
-apps/pocketbase/pocketbase
 vault/sessions/
 vault/temp/SESSION_JOURNAL.md
 export.zip

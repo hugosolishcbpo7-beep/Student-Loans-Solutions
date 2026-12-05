@@ -17,7 +17,7 @@ const normalize = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 async function checkPassword(db: Db, userId: string, password: string) {
   const u = (await db.query('SELECT password_hash FROM users WHERE id = $1', [userId])).rows[0];
-  const ok = u && !u.password_hash.startsWith('legacy-bcrypt$') && await argon2.verify(u.password_hash, password).catch(() => false);
+  const ok = u && await argon2.verify(u.password_hash, password).catch(() => false);
   if (!ok) { await securityEvent(db, null, 'account.reauth_failed', 'warning', { user_id: userId }); throw new AppError(401, 'reauth_failed', 'Current password is incorrect'); }
 }
 

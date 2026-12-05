@@ -12,7 +12,6 @@ Environment: Node 22.23, PostgreSQL 16.15, real Chrome (software WebGL). No acce
 PARTIAL: real-GPU 3D performance, key-recovery drill, separate productivity scoring. BLOCKED (external/approval): real Sun Studio
 interfaces, agreement use with real customers (legal review), Academy content approval, outbound e-mail/SMS, payment-network
 money movement. Sun Studio's contract-level gateway row counts as PASS only for the contract; real integration is the BLOCKED row.
-Separately BLOCKED pending approval: PocketBase production cut-over (§4).
 
 ## 1. Inventory
 
@@ -90,7 +89,7 @@ Findings from the first crawl that were **fixed** in this pass (second and final
 | MFA recovery codes (10, hashed, single use, re-auth to issue, revoke on reissue) | PASS | `T:account-security`, E2E |
 | Verified phone enrollment (PIN to the new number) | PASS | `T:account-security` |
 | Password change (re-auth, strength, signs out other sessions) | PASS | `T:account-security` |
-| Legacy (PocketBase) bcrypt → Argon2id upgrade on login | PASS | `T:pocketbase-import` |
+| Password reset (single-use hashed token, sessions revoked, no enumeration) | PASS | `T:password-reset` |
 | Server-side RBAC; privilege-escalation guard | PASS | `T:identity`, `T:cases-crm` |
 | Tenant isolation (API + forced RLS + forged references) | PASS | `T:isolation`, `T:cases-crm` (forged cross-tenant FK ids rejected) |
 | Audit chain (hash-chained, append-only, verify) | PASS | `T:finance-sentinel`, `T:cases-crm` (case history append-only) |
@@ -203,7 +202,7 @@ Findings from the first crawl that were **fixed** in this pass (second and final
 * Transactions roll back on failure (failed decisions, invalid transitions leave no partial writes — `T:cases-crm`, `T:finance-sentinel`).
 * Backups: encrypted, HMAC-signed manifest, verified restore into a scratch database, recovery only into a new database; this audit itself ran on databases restored from fresh backups (64 tables, 1 064 rows, audit chain intact).
 * Secrets: none in source; `.env`, `.secrets`, key directory and local databases are excluded from the repository and ZIP.
-* **PocketBase:** not used by Aetherion. The importer is tested; the production cut-over and removal of `apps/pocketbase` from the existing repository are **BLOCKED pending owner approval** (`docs/POCKETBASE_MIGRATION.md`).
+* **Backend:** Aetherion runs only on its own server and PostgreSQL; no third-party backend is used or installed (CI-enforced).
 
 ## 5. Test totals (final pass)
 | Suite | Result |
@@ -219,7 +218,6 @@ Findings from the first crawl that were **fixed** in this pass (second and final
 
 ## 6. Remaining limitations (honest list)
 1. Real Sun Studio interfaces and local-drive asset discovery — require local access to `D:\AI`.
-2. PocketBase production cut-over and repository integration — require owner approval and a copy of production `pb_data`.
-3. External e-mail/SMS delivery, TLS for non-local exposure, payment-network connection — require owner authorization.
+2. External e-mail/SMS delivery, TLS for non-local exposure, payment-network connection — require owner authorization.
 4. Legal review of the agreement template; review of the Academy starter curriculum.
 5. Real-GPU performance profiling of the 3D environment.

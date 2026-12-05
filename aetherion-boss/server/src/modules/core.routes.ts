@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { ah, AppError, badRequest, forbidden } from '../lib/errors.js';
-import { externalGuard, authenticate, requirePerm, requireTenant, login, revokeSession, requestPin, verifyPin, SESSION_COOKIE, hashPassword, validatePasswordStrength } from '../auth/service.js';
+import { externalGuard, authenticate, requirePerm, requireTenant, login, revokeSession, requestPin, verifyPin, SESSION_COOKIE, hashPassword, validatePasswordStrength, requestPasswordReset, completePasswordReset } from '../auth/service.js';
 import { rateLimit } from '../auth/ratelimit.js';
 import { securityOverview, changePassword, enableMfa, issueRecoveryCodes, useRecoveryCode, requestPhoneEnrollment, verifyPhoneEnrollment } from '../auth/account.js';
 import { withPlatform, withTenant, withScope, pingDb } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { PERMISSIONS, SYSTEM_ROLES } from '../auth/permissions.js';
-import { config } from '../config.js';
+import { config, publicBaseUrl } from '../config.js';
 import { bootstrapTenant } from '../db/bootstrap.js';
 import { bus } from '../events/bus.js';
 
@@ -29,6 +29,18 @@ coreRouter.post('/auth/login', loginIpLimiter, loginLimiter, ah(async (req, res)
   const s = await login(b.email, b.password, req.ip ?? '', req.get('user-agent') ?? '');
   res.cookie(SESSION_COOKIE, s.token, { httpOnly: true, sameSite: 'strict', secure: config.NODE_ENV === 'production', expires: s.expiresAt, path: '/' });
   res.json({ ok: true, mfa_required: s.mfaRequired, expires_at: s.expiresAt, token: req.get('x-aetherion-client') === 'api' ? s.token : undefined });
+}));
+// Forgotten password: identical response whether or not the account exists; per-IP and per-address limits.
+const resetIpLimiter = rateLimit({ windowMs: 60 * 60_000, max: config.NODE_ENV === 'test' ? 200 : 20 });
+const resetAddrLimiter = rateLimit({ windowMs: 60 * 60_000, max: 3, key: (req) => `reset|${String(req.body?.email ?? '').toLowerCase()}` });
+coreRouter.post('/auth/password-reset/request', resetIpLimiter, resetAddrLimiter, ah(async (req, res) => {
+  const b = z.object({ email: z.string().email().max(200) }).strict().parse(req.body);
+  await requestPasswordReset(b.email, req.ip ?? '', publicBaseUrl(req));
+  res.status(202).json({ ok: true, message: 'If an active account uses this address, a reset link has been sent. It expires in 30 minutes.' });
+}));
+coreRouter.post('/auth/password-reset/complete', resetIpLimiter, ah(async (req, res) => {
+  const b = z.object({ token: z.string().min(20).max(200), new_password: z.string().min(1).max(200) }).strict().parse(req.body);
+  res.json(await completePasswordReset(b.token, b.new_password, req.ip ?? ''));
 }));
 coreRouter.post('/auth/logout', authenticate({ allowUnverifiedMfa: true }), ah(async (req, res) => {
   await revokeSession(req.principal!.sessionId, req.principal!);

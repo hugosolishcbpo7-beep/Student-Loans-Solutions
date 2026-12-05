@@ -2,7 +2,7 @@
 
 This stack is only the database dependency. It does not deploy the application or
 switch production traffic. PostgreSQL 16 is the sole Aetherion database; there is no
-PocketBase or other secondary backend.
+secondary backend.
 
 The single application is `aetherion-boss/` and its single migration system is
 `aetherion-boss/server/migrations` (applied by `npm run migrate`). The public website

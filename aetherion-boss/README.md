@@ -40,8 +40,6 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | `python3 tests/e2e/journeys.py` | 48 browser end-to-end checks in real Chrome against the running server |
 | `python3 tests/e2e/interaction_audit.py --base <url>` | Clicks every control on every page for every role at desktop/tablet/mobile; checks console, network, accessibility (axe-core), overflow. **Run against a restored copy** — it mutates data |
 | `npm run backup` / `npm run backup:verify -- <dir>` / `npm run restore -- <dir> <new_db>` | Encrypted backup, verified restore into a scratch DB, recovery into a NEW database |
-| `npm run legacy:pocketbase:import -- <pb_data/data.db> [pb_data/storage] [--dry-run]` | Move PocketBase data into Aetherion (idempotent; see docs/POCKETBASE_MIGRATION.md) |
-| `npm run legacy:pocketbase:verify -- <pb_data/data.db>` | Prove every PocketBase record is mapped to a live, unchanged Aetherion record |
 | `npm run typecheck` | TypeScript checks (server + client) |
 | `npm run outbox` | Read the encrypted local outbox (PIN codes, signing links) while external delivery is disabled |
 
@@ -68,7 +66,8 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | MCA Financing Academy: courses, lessons (minimum study time), server-graded exams, verifiable certificates | Working (starter curriculum must be reviewed) | `tests/academy-portals.test.ts` + E2E |
 | Customer portal (activation, agreements, signing, uploads, secure messages), employee portal (clock, queue, QA, learning) | Working | `tests/academy-portals.test.ts` + E2E |
 | Encrypted scheduled backups with verified restore and safe recovery | Working | `tests/backup.test.ts` + E2E |
-| PocketBase → PostgreSQL importer (users with transparent bcrypt→Argon2id upgrade, leads, agreements, packets, audit events, files) | Working against a PocketBase-shaped fixture; **not yet run on the production pb_data** | `tests/pocketbase-import.test.ts` |
+| Self-service password reset (single-use hashed token, 30 min, sessions revoked, no account enumeration) | Working | `tests/password-reset.test.ts` |
+| Database outage and recovery; realtime events | Working | `tests/resilience.test.ts` |
 | Shared 3D stage (one WebGL context for all glyphs/charts), holographic backdrop, 3D data charts, adaptive resolution, GPU context-loss recovery | Working | E2E + screenshots |
 
 Not built yet: TLS termination for non-local exposure; external email/SMS delivery (held in the encrypted local outbox until
@@ -79,5 +78,5 @@ authorized); real Sun Studio mapping (needs this repo opened in a session with a
 
 [Architecture](docs/ARCHITECTURE.md) · [Sun Studio integration](docs/SUNSTUDIO_INTEGRATION.md) · [Security](docs/SECURITY.md) ·
 [Agreement Center](docs/AGREEMENT_CENTER.md) · [System Designer](docs/SYSTEM_DESIGNER.md) · [3D environment](docs/3D.md) ·
-[Database & API](docs/DATABASE_AND_API.md) · [PocketBase migration](docs/POCKETBASE_MIGRATION.md) ·
+[Database & API](docs/DATABASE_AND_API.md) ·
 [Functional completion audit](docs/AETHERION_FUNCTIONAL_COMPLETION_AUDIT.md) · [Dashboard & visual system](docs/VISUAL_SYSTEM.md) · [Backup & restore](docs/BACKUP_AND_RESTORE.md) · [Operations modules](docs/OPERATIONS.md) · [Milestone report](docs/MILESTONE_REPORT.md)

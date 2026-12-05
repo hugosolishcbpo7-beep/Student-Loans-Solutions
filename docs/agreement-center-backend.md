@@ -1,8 +1,8 @@
 # Agreement Center backend foundation
 
-## Legacy source records
+## Signing store
 
-The earlier PocketBase implementation introduced agreement_packets, agreement_audit_events, agreement_email_outbox, client_activities, and the legacy agreements collection. These records and file assets are source data for controlled export and reconciliation. They are not the new secure signing store. The first-party PostgreSQL target is introduced by apps/web/db/migrations/0001_platform_core.sql; application services and the data importer still need completion.
+Agreement packets, signers, signature events (hash-chained), signed PDFs and completion certificates are stored by Aetherion BOSS in PostgreSQL (`aetherion-boss/server/migrations/004_agreement_center.sql`) and its encrypted document store; the service is `aetherion-boss/server/src/modules/agreements/`.
 
 ## Security primitives
 
