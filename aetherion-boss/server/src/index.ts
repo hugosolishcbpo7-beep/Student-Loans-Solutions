@@ -4,12 +4,12 @@ import { logger } from './lib/logger.js';
 import { migrate } from './db/migrate.js';
 import { appPool, withPlatform } from './db/pool.js';
 import { guardKeyring } from './sentinel/keyguard.js';
-import { initKeys } from './sentinel/crypto.js';
+import { initKeys, lockKeyGeneration } from './sentinel/crypto.js';
 import { startBackupScheduler } from './ops/backup.js';
 
 await migrate((m) => logger.info(m));
 try {
-  const k = await withPlatform((db) => guardKeyring(db, config.AETHERION_KEY_DIR, initKeys));
+  const k = await withPlatform((db) => guardKeyring(db, config.AETHERION_KEY_DIR, initKeys, lockKeyGeneration));
   logger.info(k === 'record' ? 'encryption key ring fingerprint recorded' : 'encryption key ring verified');
 } catch (e) {
   logger.error((e as Error).message);

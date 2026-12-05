@@ -35,6 +35,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   if (bp?.type === 'entity.too.large') return res.status(413).json({ error: { code: 'payload_too_large', message: 'Request body too large', event_id } });
   const pgErr = err as { code?: string; message?: string };
   if (pgErr?.code === '23505') return res.status(409).json({ error: { code: 'conflict', message: 'Duplicate value', event_id } });
+  if (pgErr?.code === '23514') return res.status(409).json({ error: { code: 'constraint_violation', message: 'The change conflicts with a data-integrity rule; reload and try again', event_id } });
   if (pgErr?.code === '42501') return res.status(403).json({ error: { code: 'forbidden', message: 'Row-level security denied the operation', event_id } });
   if (pgErr?.code === 'P0001') return res.status(422).json({ error: { code: 'rule_violation', message: pgErr.message, event_id } });
   const e = err as Error;

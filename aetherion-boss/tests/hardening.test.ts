@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { decideKeyring, keyringFingerprint } from '../server/src/sentinel/keyguard.js';
+import { decideKeyring, keyringFingerprint, keyDirStatus, encryptedDataInventory } from '../server/src/sentinel/keyguard.js';
+import { withPlatform } from '../server/src/db/pool.js';
 import { publicBaseUrl } from '../server/src/config.js';
 import { getCtx, makeUser } from './helpers.js';
 
@@ -23,15 +24,34 @@ describe('Encryption-key guard', () => {
     expect(keyringFingerprint(dir)).toBe(fp);
   });
 
-  it('refuses to start when keys are missing, replaced, or absent while encrypted data exists; records on first run', () => {
+  it('refuses to start when keys are missing, replaced, incomplete, or absent while encrypted data exists; records on first run', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'b-'));
-    expect(() => decideKeyring('abc', null, true, dir)).toThrow(/missing.*will not generate new keys/s);
-    writeKeys(dir); const fp = keyringFingerprint(dir)!;
-    expect(() => decideKeyring('0'.repeat(64), fp, true, dir)).toThrow(/not the keys this database was encrypted with/);
-    expect(() => decideKeyring(null, null, true, dir)).toThrow(/already contains encrypted data/);
-    expect(decideKeyring(fp, fp, true, dir)).toBe('ok');
-    expect(decideKeyring(null, fp, true, dir)).toBe('record');     // existing install upgrading: keys present → record them
-    expect(decideKeyring(null, null, false, dir)).toBe('record');  // brand-new install
+    const data = ['client_bank_accounts.account_enc'];
+    expect(() => decideKeyring('abc', keyDirStatus(dir), data, dir)).toThrow(/missing.*will not generate new keys.*client_bank_accounts/s);
+    expect(() => decideKeyring(null, keyDirStatus(dir), data, dir)).toThrow(/is empty, but the database already contains encrypted data/);
+    writeKeys(dir); const full = keyDirStatus(dir);
+    expect(full.missing).toEqual([]);
+    expect(() => decideKeyring('0'.repeat(64), full, data, dir)).toThrow(/not the keys this database was encrypted with/);
+    expect(decideKeyring(full.fingerprint, full, data, dir)).toBe('ok');
+    expect(decideKeyring(null, full, data, dir)).toBe('record');                    // existing install upgrading: keys present → record them
+    expect(decideKeyring(null, keyDirStatus(fs.mkdtempSync(path.join(tmp, 'n-'))), [], dir)).toBe('record');   // brand-new install
+    // Incomplete key directory: one key file lost.
+    fs.rmSync(path.join(dir, 'data-v1.key'));
+    const partial = keyDirStatus(dir);
+    expect(partial.missing).toEqual(['data-v1.key']);
+    expect(() => decideKeyring(null, partial, data, dir)).toThrow(/incomplete \(missing: data-v1\.key\)/);
+    expect(() => decideKeyring(full.fingerprint, partial, data, dir)).toThrow(/missing: data-v1\.key/);
+    expect(decideKeyring(null, partial, [], dir)).toBe('record');                   // nothing encrypted yet: safe to complete the ring
+  });
+
+  it('inventories every column and store that depends on the keys, including bank accounts', async () => {
+    const ctx = await getCtx(); const a = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+    const l = (await a.post('/api/crm/leads').send({ first_name: 'Key', last_name: 'Inventory', phone: '6195550100' }).expect(201)).body.lead.id;
+    await a.post(`/api/crm/clients/${l}/bank-accounts`).send({ holder_name: 'Key Inventory', bank_name: 'Chase', account_type: 'checking', routing_number: '021000021', account_number: '123456789' }).expect(201);
+    await a.patch(`/api/crm/clients/${l}/profile`).send({ ssn: '111-22-3333' }).expect(200);
+    await a.post(`/api/crm/clients/${l}/sms`).send({ body: 'hello' }).expect(201);
+    const found = await withPlatform((db) => encryptedDataInventory(db));
+    expect(found).toEqual(expect.arrayContaining(['client_bank_accounts.account_enc', 'leads.ssn_enc', 'outbox_messages.body_enc']));
   });
 });
 

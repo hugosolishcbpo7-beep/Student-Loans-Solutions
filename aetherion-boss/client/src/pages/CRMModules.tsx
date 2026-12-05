@@ -59,9 +59,10 @@ export function CrmCalendar() {
   const shift = (n: number) => setMonth(new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + n, 1)));
   return <Shell active="Calendar" title={month.toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })} actions={<div className="row wrap">
     <button className="btn sm" onClick={() => shift(-1)} aria-label="Previous month">←</button><button className="btn sm" onClick={() => shift(1)} aria-label="Next month">→</button>
-    <label className="check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Only mine</label>
+    <label className="check" title="Shows items assigned to you or on clients you own (primary or secondary), plus every unassigned appointment, task and client obligation — so unowned deadlines are never hidden."><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Mine + unassigned</label>
     {can('crm.write') && !form && <button className="btn btn-gold" onClick={() => setForm({ title: '', kind: 'call', date: new Date().toISOString().slice(0, 10), time: '10:00', minutes: '30', lead: null, q: '' })}>New appointment</button>}</div>}>
-    <p className="slf-hint">Appointments plus every dated obligation on client files: deposits, validation deadlines, offer expirations, first settlement payments and tasks.</p>
+    <p className="slf-hint">Appointments plus every dated obligation on client files: deposits, validation deadlines, offer expirations, first settlement payments and tasks.
+      {mine ? ' Showing items assigned to you, items on clients you own, and everything unassigned.' : ' Showing everything in this workspace.'}</p>
     <ErrorNote error={err ?? ev.error} />
     {form && <NewAppointment form={form} setForm={setForm} onDone={() => { setForm(null); ev.reload(); }} onError={setErr} />}
     {ev.data?.length === 0 ? <Empty>Nothing scheduled this month.</Empty> : byDay.map(([dayLabel, items]) => <section key={dayLabel} className="cal-day"><h4>{dayLabel}</h4>
@@ -93,18 +94,41 @@ function NewAppointment({ form, setForm, onDone, onError }: { form: any; setForm
 }
 
 // ═════════ Billing ═════════
+const BILLING_STAGES: [string, string, string][] = [
+  ['earned', 'Earned', 'Settlement accepted; waiting for the client\'s first settlement payment'],
+  ['eligible', 'Eligible', 'Client paid the creditor; the fee may now be collected'],
+  ['payment_recorded', 'Payment recorded', 'Fee payment entered; awaiting verification by a second person'],
+  ['payment_verified', 'Payment verified', 'Verified; revenue posted to the ledger'],
+  ['collected', 'Collected', 'Funds received; cash posted to the ledger'],
+  ['reconciled', 'Reconciled', 'Ledger postings confirmed'],
+  ['exception', 'Exception', 'Payment failed, reversed, refunded or disputed — see Finance'],
+];
+const STAGE_TONE: Record<string, any> = { earned: 'muted', eligible: 'gold', payment_recorded: 'blue', payment_verified: 'cyan', collected: 'ok', reconciled: 'ok', exception: 'bad' };
 export function CrmBilling() {
-  const { can } = useApp(); const nav = useNavigate(); const [status, setStatus] = useState(''); const [err, setErr] = useState<unknown>(null);
+  const { can, me } = useApp(); const nav = useNavigate(); const [status, setStatus] = useState(''); const [err, setErr] = useState<unknown>(null);
+  const [recording, setRecording] = useState<any>(null);
   const b = useLoad(() => api(`/crm/billing${status ? `?status=${status}` : ''}`), [status]);
-  return <Shell active="Billing" title="Billing" actions={<select aria-label="Fee status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All fees</option><option value="earned">Earned</option><option value="collectable">Collectable</option><option value="collected">Collected</option></select>}>
-    <p className="slf-hint">Program fees are earned only when a settlement is accepted with the client's authorization, and become collectable only after the client's first payment under that settlement.</p>
+  const step = async (id: string, path: string, body: unknown = {}) => { setErr(null); try { await api(`/crm/offers/${id}/fee-payment${path}`, { body }); setRecording(null); b.reload(); } catch (e) { setErr(e); } };
+  const stage = (k: string) => BILLING_STAGES.find(([s]) => s === k);
+  return <Shell active="Billing" title="Billing" actions={<select aria-label="Fee status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All fees</option>{BILLING_STAGES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}>
+    <p className="slf-hint">A fee is earned when a settlement is accepted with the client's authorization and becomes eligible only after the client's first payment under that settlement. Collection runs through Finance: record the payment, a second person verifies it, then it is collected and reconciled against the ledger.</p>
     <ErrorNote error={err ?? b.error} />
-    {b.data && <div className="stat-grid wide"><Stat label="Earned — awaiting first payment" value={money(b.data.totals.earned_minor)} /><Stat label="Collectable" value={money(b.data.totals.collectable_minor)} /><Stat label="Collected" value={money(b.data.totals.collected_minor)} /></div>}
-    {b.data?.rows.length === 0 ? <Empty>No fees in this view.</Empty> : <table className="table"><thead><tr><th>Client</th><th>Creditor</th><th className="num">Settlement</th><th className="num">Fee</th><th>Accepted</th><th>First payment</th><th>Status</th><th /></tr></thead>
+    {b.data && <div className="stat-grid wide">{BILLING_STAGES.filter(([k]) => k !== 'exception' || b.data.totals.exception_minor > 0).map(([k, t, hint]) => <Stat key={k} label={t} value={money(b.data.totals[`${k}_minor`] ?? 0)} hint={hint} />)}</div>}
+    {recording && <div className="note"><b>Record fee payment — {money(recording.fee_minor)} from {recording.first_name} {recording.last_name}</b><div className="form-grid">
+      <Field label="Method"><select aria-label="Payment method" value={recording.method} onChange={(e) => setRecording({ ...recording, method: e.target.value })}>{[['ach', 'ACH'], ['check', 'Check'], ['wire', 'Wire'], ['card_terminal', 'Card terminal'], ['cash', 'Cash']].map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+      <Field label="Reference (check #, trace #…)"><input value={recording.reference} onChange={(e) => setRecording({ ...recording, reference: e.target.value })} /></Field>
+      <Field label="Received on"><input type="date" max={new Date().toISOString().slice(0, 10)} value={recording.received_on} onChange={(e) => setRecording({ ...recording, received_on: e.target.value })} /></Field></div>
+      <div className="row"><button className="btn btn-gold" disabled={recording.reference.trim().length < 3 || !recording.received_on} onClick={() => step(recording.id, '', { method: recording.method, reference: recording.reference.trim(), received_on: recording.received_on })}>Record payment</button>
+        <button className="btn btn-ghost" onClick={() => setRecording(null)}>Cancel</button></div></div>}
+    {b.data?.rows.length === 0 ? <Empty>No fees in this view.</Empty> : <table className="table"><thead><tr><th>Client</th><th>Creditor</th><th className="num">Settlement</th><th className="num">Fee</th><th>Client's first payment</th><th>Fee payment</th><th>Stage</th><th /></tr></thead>
       <tbody>{b.data?.rows.map((r: any) => <tr key={r.id}><td><button className="link" onClick={() => nav(`/crm/clients/${r.lead_id}`)}><b>{r.client_no}</b> {r.first_name} {r.last_name}</button></td><td>{r.creditor_name}</td>
-        <td className="num">{money(r.amount_minor)}</td><td className="num">{money(r.fee_minor)}</td><td>{d10(r.decided_at)}</td><td>{r.first_payment_made_on ? d10(r.first_payment_made_on) : <span className="muted">due {d10(r.first_payment_date)}</span>}</td>
-        <td><Badge tone={r.billing_status === 'collected' ? 'ok' : r.billing_status === 'collectable' ? 'gold' : 'muted'}>{r.billing_status}</Badge></td>
-        <td>{r.billing_status === 'collectable' && can('finance.post') && <button className="btn sm btn-gold" onClick={async () => { try { await api(`/crm/offers/${r.id}/collect-fee`, { body: {} }); b.reload(); } catch (e) { setErr(e); } }}>Collect fee</button>}</td></tr>)}</tbody></table>}
+        <td className="num">{money(r.amount_minor)}</td><td className="num">{money(r.fee_minor)}</td><td>{r.first_payment_made_on ? d10(r.first_payment_made_on) : <span className="muted">due {d10(r.first_payment_date)}</span>}</td>
+        <td className="small">{r.fee_payment_id ? <>{r.payment_reference}<br /><span className="muted">{r.payment_state}{r.payment_recorded_by_name ? ` · recorded by ${r.payment_recorded_by_name}` : ''}</span></> : '—'}</td>
+        <td><Badge tone={STAGE_TONE[r.billing_status]}>{stage(r.billing_status)?.[1] ?? r.billing_status}</Badge></td>
+        <td>{r.billing_status === 'eligible' && can('finance.post') && <button className="btn sm btn-gold" onClick={() => setRecording({ ...r, method: 'ach', reference: '', received_on: new Date().toISOString().slice(0, 10) })}>Record payment</button>}
+          {r.billing_status === 'payment_recorded' && can('finance.approve') && <button className="btn sm btn-gold" disabled={r.payment_recorded_by === me?.user.id} title={r.payment_recorded_by === me?.user.id ? 'A different person must verify a payment you recorded' : undefined} onClick={() => step(r.id, '/verify')}>Verify payment</button>}
+          {r.billing_status === 'payment_verified' && can('finance.post') && <button className="btn sm btn-gold" onClick={() => step(r.id, '/collect')}>Mark collected</button>}
+          {r.billing_status === 'collected' && can('finance.approve') && <button className="btn sm" onClick={() => step(r.id, '/reconcile')}>Reconcile</button>}</td></tr>)}</tbody></table>}
   </Shell>;
 }
 

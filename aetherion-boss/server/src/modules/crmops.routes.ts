@@ -80,27 +80,27 @@ crmOpsRouter.get('/crm/calendar', requirePerm('crm.read'), ah(async (req, res) =
     const rows = (await db.query(`
       SELECT 'appointment' source, a.id, a.kind, a.title, a.starts_at at, a.ends_at, a.status, a.lead_id, l.client_seq, ${who} client_name, u.display_name assigned_name
         FROM client_appointments a LEFT JOIN leads l ON l.id = a.lead_id LEFT JOIN users u ON u.id = a.assigned_user_id
-        WHERE a.starts_at >= $1::date AND a.starts_at < $2::date + 1 AND ($3::uuid IS NULL OR a.lead_id = $3) AND ($4::uuid IS NULL OR a.assigned_user_id = $4)
+        WHERE a.starts_at >= $1::date AND a.starts_at < $2::date + 1 AND ($3::uuid IS NULL OR a.lead_id = $3) AND ($4::uuid IS NULL OR a.assigned_user_id = $4 OR a.assigned_user_id IS NULL OR l.owner_user_id = $4)
       UNION ALL
       SELECT 'deposit', d.id, 'deposit', 'Deposit #' || d.seq || ' ' || to_char(d.amount_minor / 100.0, 'FM$999,999,990.00'), d.due_date::timestamptz, NULL, d.status, e.lead_id, l.client_seq, ${who}, NULL
         FROM program_deposits d JOIN program_enrollments e ON e.id = d.enrollment_id JOIN leads l ON l.id = e.lead_id
-        WHERE d.due_date BETWEEN $1::date AND $2::date AND e.status IN ('active','paused') AND ($3::uuid IS NULL OR e.lead_id = $3) AND $4::uuid IS NULL
+        WHERE d.due_date BETWEEN $1::date AND $2::date AND e.status IN ('active','paused') AND ($3::uuid IS NULL OR e.lead_id = $3) AND ($4::uuid IS NULL OR l.owner_user_id = $4 OR l.secondary_owner_user_id = $4 OR l.owner_user_id IS NULL)
       UNION ALL
       SELECT 'validation', c.id, 'deadline', 'Validation response due — ' || coalesce(c.collector_name, c.creditor_name), c.validation_due_on::timestamptz, NULL, c.validation_status, c.lead_id, l.client_seq, ${who}, NULL
         FROM client_debts c JOIN leads l ON l.id = c.lead_id
-        WHERE c.validation_status = 'requested' AND c.validation_due_on BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR c.lead_id = $3) AND $4::uuid IS NULL
+        WHERE c.validation_status = 'requested' AND c.validation_due_on BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR c.lead_id = $3) AND ($4::uuid IS NULL OR l.owner_user_id = $4 OR l.secondary_owner_user_id = $4 OR l.owner_user_id IS NULL)
       UNION ALL
       SELECT 'offer_expiry', o.id, 'deadline', 'Offer expires — ' || d.creditor_name, o.expires_on::timestamptz, NULL, o.status, o.lead_id, l.client_seq, ${who}, NULL
         FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
-        WHERE o.status = 'proposed' AND o.expires_on BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR o.lead_id = $3) AND $4::uuid IS NULL
+        WHERE o.status = 'proposed' AND o.expires_on BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR o.lead_id = $3) AND ($4::uuid IS NULL OR l.owner_user_id = $4 OR l.secondary_owner_user_id = $4 OR l.owner_user_id IS NULL)
       UNION ALL
       SELECT 'settlement_payment', o.id, 'deadline', 'First settlement payment — ' || d.creditor_name, o.first_payment_date::timestamptz, NULL, o.status, o.lead_id, l.client_seq, ${who}, NULL
         FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
-        WHERE o.status = 'accepted' AND o.first_payment_made_on IS NULL AND o.first_payment_date BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR o.lead_id = $3) AND $4::uuid IS NULL
+        WHERE o.status = 'accepted' AND o.first_payment_made_on IS NULL AND o.first_payment_date BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR o.lead_id = $3) AND ($4::uuid IS NULL OR l.owner_user_id = $4 OR l.secondary_owner_user_id = $4 OR l.owner_user_id IS NULL)
       UNION ALL
       SELECT 'task', t.id, 'task', t.title, t.due_at, NULL, t.status, CASE WHEN t.related_type = 'lead' THEN t.related_id END, l.client_seq, CASE WHEN l.id IS NOT NULL THEN ${who} END, u.display_name
         FROM tasks t LEFT JOIN leads l ON t.related_type = 'lead' AND l.id = t.related_id LEFT JOIN users u ON u.id = t.assignee_user_id
-        WHERE t.due_at >= $1::date AND t.due_at < $2::date + 1 AND t.status NOT IN ('done','cancelled') AND ($3::uuid IS NULL OR (t.related_type = 'lead' AND t.related_id = $3)) AND ($4::uuid IS NULL OR t.assignee_user_id = $4)
+        WHERE t.due_at >= $1::date AND t.due_at < $2::date + 1 AND t.status NOT IN ('done','cancelled') AND ($3::uuid IS NULL OR (t.related_type = 'lead' AND t.related_id = $3)) AND ($4::uuid IS NULL OR t.assignee_user_id = $4 OR t.assignee_user_id IS NULL)
       ORDER BY at`, [q.from, q.to, L, U])).rows;
     return rows.map((r) => ({ ...r, client_no: r.client_seq ? clientNo(r.client_seq) : null }));
   }));
@@ -130,17 +130,104 @@ crmOpsRouter.patch('/crm/appointments/:aid', requirePerm('crm.write'), ah(async 
   }));
 }));
 
-// ═════════ Billing: earned → collectable (first settlement payment made) → collected ═════════
+// ═════════ Billing ═════════
+// earned → eligible (client's first settlement payment) → payment recorded → payment verified (four-eyes; revenue
+// posted) → collected (cash posted) → reconciled. Every financial step goes through the payments state machine and
+// the double-entry ledger; nothing becomes "collected" by flipping a flag.
+export const BILLING_STATUSES = ['earned', 'eligible', 'payment_recorded', 'payment_verified', 'collected', 'reconciled', 'exception'] as const;
+const BILLING_SQL = `CASE WHEN o.first_payment_made_on IS NULL THEN 'earned' WHEN o.fee_payment_id IS NULL THEN 'eligible'
+  WHEN pm.state IN ('initiated','authorized') THEN 'payment_recorded' WHEN pm.state = 'captured' THEN 'payment_verified'
+  WHEN pm.state IN ('settled','paid_out') THEN 'collected' WHEN pm.state = 'reconciled' THEN 'reconciled' ELSE 'exception' END`;
 crmOpsRouter.get('/crm/billing', requirePerm('finance.read'), ah(async (req, res) => {
-  const status = z.enum(['earned', 'collectable', 'collected']).optional().parse(req.query.status || undefined);
+  const status = z.enum(BILLING_STATUSES).optional().parse(req.query.status || undefined);
   res.json(await withTenant(P(req).tenantId!, async (db) => {
-    const rows = (await db.query(`SELECT o.id, o.lead_id, o.amount_minor, o.fee_minor, o.decided_at, o.first_payment_date, o.first_payment_made_on, o.fee_collected_at,
-        d.creditor_name, l.first_name, l.last_name, l.client_seq,
-        CASE WHEN o.fee_collected_at IS NOT NULL THEN 'collected' WHEN o.first_payment_made_on IS NOT NULL THEN 'collectable' ELSE 'earned' END billing_status
+    const rows = (await db.query(`SELECT o.id, o.lead_id, o.amount_minor, o.fee_minor, o.decided_at, o.first_payment_date, o.first_payment_made_on, o.fee_collected_at, o.fee_payment_id,
+        pm.state payment_state, pm.reference payment_reference, pm.created_by payment_recorded_by, ru.display_name payment_recorded_by_name,
+        d.creditor_name, l.first_name, l.last_name, l.client_seq, ${BILLING_SQL} billing_status
       FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
+        LEFT JOIN payments pm ON pm.id = o.fee_payment_id LEFT JOIN users ru ON ru.id = pm.created_by
       WHERE o.status = 'accepted' AND coalesce(o.fee_minor, 0) > 0 ORDER BY o.decided_at DESC LIMIT 1000`)).rows.map((r) => ({ ...r, client_no: clientNo(r.client_seq) }));
-    const sum = (s: string) => rows.filter((r) => r.billing_status === s).reduce((t, r) => t + r.fee_minor, 0);
-    return { totals: { earned_minor: sum('earned'), collectable_minor: sum('collectable'), collected_minor: sum('collected') }, rows: status ? rows.filter((r) => r.billing_status === status) : rows };
+    const totals = Object.fromEntries(BILLING_STATUSES.map((s) => [`${s}_minor`, rows.filter((r) => r.billing_status === s).reduce((t, r) => t + r.fee_minor, 0)]));
+    return { totals, rows: status ? rows.filter((r) => r.billing_status === status) : rows };
+  }));
+}));
+
+/** Lock the settlement and its fee payment; shared by the fee-payment steps. */
+async function feeContext(db: Db, offerId: string) {
+  const o = (await db.query(`SELECT o.*, d.creditor_name, l.first_name, l.last_name, l.client_seq FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
+    WHERE o.id = $1 FOR UPDATE OF o`, [offerId])).rows[0];
+  if (!o) throw notFound('Settlement not found');
+  if (o.status !== 'accepted' || !(o.fee_minor > 0)) throw conflict('There is no fee on this settlement');
+  const pay = o.fee_payment_id ? (await db.query(`SELECT * FROM payments WHERE id = $1 FOR UPDATE`, [o.fee_payment_id])).rows[0] : null;
+  return { o, pay };
+}
+const actorOf = (p: NonNullable<Request['principal']>) => ({ tenantId: p.tenantId!, type: 'user' as const, id: p.userId, perms: p.permissions });
+
+/** Step 1 — record the client's fee payment (creates an 'initiated' payment; no revenue is recognised yet). */
+crmOpsRouter.post('/crm/offers/:offerId/fee-payment', requirePerm('finance.post'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  const b = z.object({ method: z.enum(['ach', 'check', 'wire', 'card_terminal', 'cash']), reference: z.string().trim().min(3).max(80), received_on: date }).strict().parse(req.body);
+  if (b.received_on > today()) throw badRequest('The received date cannot be in the future');
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    const { o, pay } = await feeContext(db, offerId);
+    if (!o.first_payment_made_on) throw new AppError(409, 'fee_not_eligible', 'The fee becomes collectable only after the client has made at least one payment under the settlement');
+    if (pay) throw conflict('A fee payment is already recorded for this settlement');
+    if (b.received_on < iso(o.first_payment_made_on)) throw badRequest('The fee cannot be received before the client\'s first settlement payment');
+    const { createPayment } = await import('./finance/service.js');
+    const r = await createPayment(db, p, { reference: `FEE ${clientNo(o.client_seq)} ${b.method.toUpperCase()} ${b.reference}`.slice(0, 120), direction: 'inbound', amount_minor: o.fee_minor,
+      currency: 'USD', counterparty: `${o.first_name} ${o.last_name}`.trim(), idempotency_key: `crm-fee:${offerId}` });
+    await db.query(`UPDATE settlement_offers SET fee_payment_id = $2 WHERE id = $1`, [offerId, r.payment.id]);
+    await activity(db, p, o.lead_id, 'settlement', `Fee payment of ${fmt(o.fee_minor)} recorded for the ${o.creditor_name} settlement (${b.method}, received ${b.received_on}) — awaiting verification`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fee.payment_recorded', targetType: 'settlement_offer', targetId: offerId, detail: { payment_id: r.payment.id, method: b.method, received_on: b.received_on } });
+    return { payment_id: r.payment.id, billing_status: 'payment_recorded' };
+  }));
+}));
+
+/** Step 2 — a second person verifies the payment: initiated → authorized → captured (revenue posted to the ledger). */
+crmOpsRouter.post('/crm/offers/:offerId/fee-payment/verify', requirePerm('finance.approve'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const { o, pay } = await feeContext(db, offerId);
+    if (!pay) throw conflict('Record the fee payment first');
+    if (pay.state !== 'initiated') throw conflict(`The payment is already ${pay.state}`);
+    if (pay.created_by === p.userId) throw new AppError(403, 'four_eyes', 'The person who recorded the payment cannot verify it');
+    const { transitionPayment } = await import('./finance/service.js');
+    await transitionPayment(db, actorOf(p), pay.id, 'authorized', { note: 'Fee payment verified' });
+    await transitionPayment(db, actorOf(p), pay.id, 'captured', { note: 'Fee payment verified — revenue recognised' });
+    await activity(db, p, o.lead_id, 'settlement', `Fee payment of ${fmt(o.fee_minor)} verified for the ${o.creditor_name} settlement`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fee.payment_verified', targetType: 'settlement_offer', targetId: offerId, detail: { payment_id: pay.id } });
+    return { payment_id: pay.id, billing_status: 'payment_verified' };
+  }));
+}));
+
+/** Step 3 — funds are in the bank: captured → settled (cash posted). Only now is the fee "collected". */
+crmOpsRouter.post('/crm/offers/:offerId/fee-payment/collect', requirePerm('finance.post'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const { o, pay } = await feeContext(db, offerId);
+    if (!pay || pay.state !== 'captured') throw new AppError(409, 'payment_not_verified', 'Only a verified fee payment can be marked collected');
+    const { transitionPayment } = await import('./finance/service.js');
+    await transitionPayment(db, actorOf(p), pay.id, 'settled', { note: 'Fee funds received' });
+    await db.query(`UPDATE settlement_offers SET fee_collected_at = now(), fee_collected_by = $2 WHERE id = $1`, [offerId, p.userId]);
+    await activity(db, p, o.lead_id, 'settlement', `Fee ${fmt(o.fee_minor)} collected for the ${o.creditor_name} settlement`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fee.collected', targetType: 'settlement_offer', targetId: offerId, detail: { payment_id: pay.id } });
+    return { payment_id: pay.id, billing_status: 'collected' };
+  }));
+}));
+
+/** Step 4 — reconcile: confirm the ledger holds exactly the expected postings, then settled → reconciled. */
+crmOpsRouter.post('/crm/offers/:offerId/fee-payment/reconcile', requirePerm('finance.approve'), ah(async (req, res) => {
+  const p = P(req); const offerId = uuid.parse(req.params.offerId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const { o, pay } = await feeContext(db, offerId);
+    if (!pay || pay.state !== 'settled') throw new AppError(409, 'payment_not_collected', 'Only a collected fee can be reconciled');
+    const posted = (await db.query(`SELECT idempotency_key FROM journal_entries WHERE idempotency_key = ANY($1::text[])`, [[`payment:${pay.id}:captured`, `payment:${pay.id}:settled`]])).rows.map((r) => r.idempotency_key);
+    if (posted.length !== 2) throw new AppError(409, 'ledger_mismatch', `Ledger postings missing for this payment (found ${posted.length} of 2); investigate before reconciling`);
+    const { transitionPayment } = await import('./finance/service.js');
+    await transitionPayment(db, actorOf(p), pay.id, 'reconciled', { note: 'Fee reconciled against ledger' });
+    await activity(db, p, o.lead_id, 'settlement', `Fee ${fmt(o.fee_minor)} for the ${o.creditor_name} settlement reconciled`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fee.reconciled', targetType: 'settlement_offer', targetId: offerId, detail: { payment_id: pay.id } });
+    return { payment_id: pay.id, billing_status: 'reconciled' };
   }));
 }));
 crmOpsRouter.post('/crm/offers/:offerId/first-payment', requirePerm('crm.write'), ah(async (req, res) => {
@@ -159,20 +246,6 @@ crmOpsRouter.post('/crm/offers/:offerId/first-payment', requirePerm('crm.write')
     return r;
   }));
 }));
-crmOpsRouter.post('/crm/offers/:offerId/collect-fee', requirePerm('finance.post'), ah(async (req, res) => {
-  const p = P(req); const offerId = uuid.parse(req.params.offerId);
-  res.json(await withTenant(p.tenantId!, async (db) => {
-    const o = (await db.query(`SELECT o.*, d.creditor_name FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id WHERE o.id = $1 FOR UPDATE OF o`, [offerId])).rows[0];
-    if (!o) throw notFound('Settlement not found');
-    if (o.status !== 'accepted') throw conflict('Fees exist only on accepted settlements');
-    if (!o.first_payment_made_on) throw new AppError(409, 'fee_not_collectable', 'The fee can be collected only after the client has made at least one payment under the settlement');
-    if (o.fee_collected_at) throw conflict('Fee already collected');
-    const r = (await db.query(`UPDATE settlement_offers SET fee_collected_at = now(), fee_collected_by = $2 WHERE id = $1 RETURNING *`, [offerId, p.userId])).rows[0];
-    await activity(db, p, o.lead_id, 'settlement', `Fee ${fmt(o.fee_minor ?? 0)} collected for the ${o.creditor_name} settlement`);
-    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fee.collected', targetType: 'settlement_offer', targetId: offerId, detail: { fee_minor: o.fee_minor } });
-    return r;
-  }));
-}));
 
 // ═════════ SMS (outbox: held locally until external delivery is authorized) ═════════
 crmOpsRouter.post('/crm/clients/:id/sms', requirePerm('crm.write'), ah(async (req, res) => {
@@ -184,7 +257,8 @@ crmOpsRouter.post('/crm/clients/:id/sms', requirePerm('crm.write'), ah(async (re
     const status = config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local';
     const m = (await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status, lead_id, sent_by) VALUES ($1,'sms',$2,NULL,$3,$4,$5,$6) RETURNING id, delivery_status, created_at`,
       [p.tenantId, phone, encrypt(b.body, `outbox:${phone}`), status, id, p.userId])).rows[0];
-    await activity(db, p, id, 'sms', `SMS to ${phone} (${status === 'held_local' ? 'held in local outbox — external delivery not enabled' : 'queued for delivery'}): ${b.body}`);
+    // History records a reference, masked recipient and delivery status — never the message text (kept encrypted in the outbox).
+    await activity(db, p, id, 'sms', `SMS ${String(m.id).slice(0, 8)} to …${phone.slice(-4)} — ${status === 'held_local' ? 'held in the encrypted local outbox (external delivery not enabled)' : 'queued for delivery'} · ${b.body.length} characters`);
     return m;
   }));
 }));
@@ -235,7 +309,7 @@ crmOpsRouter.post('/crm/clients/:id/bank-accounts', requirePerm('crm.write'), ah
     routing_number: z.string().regex(/^\d{9}$/, 'Routing number must be 9 digits'), account_number: z.string().regex(/^\d{4,17}$/, 'Account number must be 4–17 digits'), is_primary: z.boolean().default(false) }).strict().parse(req.body);
   if (!validRouting(b.routing_number)) throw badRequest('That routing number fails the ABA checksum — check it with the client');
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
-    await lead(db, id);
+    await lockClient(db, id);   // serializes concurrent account changes for this client
     const first = !(await db.query(`SELECT 1 FROM client_bank_accounts WHERE lead_id = $1 AND removed_at IS NULL`, [id])).rowCount;
     const primary = b.is_primary || first;
     if (primary) await db.query(`UPDATE client_bank_accounts SET is_primary = false WHERE lead_id = $1 AND is_primary`, [id]);
@@ -259,13 +333,39 @@ crmOpsRouter.post('/crm/bank-accounts/:baId/reveal', requirePerm('crm.pii'), ah(
     return { account_number: decrypt(a.account_enc, `bank:${a.id}`) };
   }));
 }));
+/** Row lock on the client: concurrent add / remove / make-primary requests for one client run one at a time. */
+async function lockClient(db: Db, leadId: string) {
+  if (!(await db.query(`SELECT 1 FROM leads WHERE id = $1 FOR UPDATE`, [leadId])).rowCount) throw notFound('Client not found');
+}
+async function activeAccount(db: Db, baId: string) {
+  const a = (await db.query(`SELECT id, lead_id, bank_name, account_last4, is_primary FROM client_bank_accounts WHERE id = $1 AND removed_at IS NULL`, [baId])).rows[0];
+  if (!a) throw notFound('Bank account not found');
+  await lockClient(db, a.lead_id);
+  return (await db.query(`SELECT id, lead_id, bank_name, account_last4, is_primary FROM client_bank_accounts WHERE id = $1 AND removed_at IS NULL`, [baId])).rows[0] ?? (() => { throw notFound('Bank account not found'); })();
+}
+crmOpsRouter.post('/crm/bank-accounts/:baId/primary', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const baId = uuid.parse(req.params.baId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const a = await activeAccount(db, baId);
+    if (!a.is_primary) {
+      await db.query(`UPDATE client_bank_accounts SET is_primary = false WHERE lead_id = $1 AND is_primary`, [a.lead_id]);
+      await db.query(`UPDATE client_bank_accounts SET is_primary = true WHERE id = $1`, [baId]);
+      await activity(db, p, a.lead_id, 'profile', `Primary bank account changed to ${a.bank_name} …${a.account_last4}`);
+      await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.bank_account.primary', targetType: 'client_bank_account', targetId: baId });
+    }
+    return { primary: baId };
+  }));
+}));
 crmOpsRouter.delete('/crm/bank-accounts/:baId', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const baId = uuid.parse(req.params.baId);
   res.json(await withTenant(p.tenantId!, async (db) => {
-    const a = (await db.query(`UPDATE client_bank_accounts SET removed_at = now(), removed_by = $2, is_primary = false WHERE id = $1 AND removed_at IS NULL RETURNING lead_id, bank_name, account_last4`, [baId, p.userId])).rows[0];
-    if (!a) throw notFound('Bank account not found');
-    await activity(db, p, a.lead_id, 'profile', `Bank account removed: ${a.bank_name} …${a.account_last4}`);
-    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.bank_account.removed', targetType: 'client_bank_account', targetId: baId });
-    return { removed: true };
+    const a = await activeAccount(db, baId);
+    await db.query(`UPDATE client_bank_accounts SET removed_at = now(), removed_by = $2, is_primary = false WHERE id = $1`, [baId, p.userId]);
+    // Removing the primary promotes the most recently added remaining account, so the client is never left without one.
+    let promoted: any = null;
+    if (a.is_primary) promoted = (await db.query(`UPDATE client_bank_accounts SET is_primary = true WHERE id = (SELECT id FROM client_bank_accounts WHERE lead_id = $1 AND removed_at IS NULL ORDER BY created_at DESC, id LIMIT 1) RETURNING id, bank_name, account_last4`, [a.lead_id])).rows[0] ?? null;
+    await activity(db, p, a.lead_id, 'profile', `Bank account removed: ${a.bank_name} …${a.account_last4}${promoted ? `; ${promoted.bank_name} …${promoted.account_last4} is now primary` : ''}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.bank_account.removed', targetType: 'client_bank_account', targetId: baId, detail: { promoted: promoted?.id ?? null } });
+    return { removed: true, new_primary: promoted?.id ?? null };
   }));
 }));

@@ -29,6 +29,9 @@ function loadRing(purpose: Purpose): KeyRing {
   const dir = keyDir();
   const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${purpose}-v`) && f.endsWith('.key'));
   if (files.length === 0) {
+    // After the startup key guard has verified the key ring, a missing key is an operational fault — never paper over
+    // it with a fresh key, which would make existing encrypted data unreadable.
+    if (keyGenerationLocked) throw new Error(`Encryption key "${purpose}" is missing from ${dir}. Restore the key directory from backup; Aetherion will not generate a replacement key.`);
     fs.writeFileSync(path.join(dir, `${purpose}-v1.key`), crypto.randomBytes(32).toString('base64'), { mode: 0o600 });
     files.push(`${purpose}-v1.key`);
   }
@@ -45,6 +48,11 @@ function loadRing(purpose: Purpose): KeyRing {
 }
 
 export function initKeys() { PURPOSES.forEach(loadRing); }
+
+let keyGenerationLocked = false;
+/** Called by the startup key guard once the key ring is verified: from then on missing keys are never auto-generated. */
+export function lockKeyGeneration() { keyGenerationLocked = true; }
+export const isKeyGenerationLocked = () => keyGenerationLocked;
 
 export function rotateKey(purpose: Purpose): number {
   const ring = loadRing(purpose);

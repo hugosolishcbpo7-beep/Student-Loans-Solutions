@@ -236,7 +236,8 @@ function BankAccounts({ leadId, holder, run, onError }: { leadId: string; holder
     {list.data?.length === 0 ? <Empty>No bank accounts on file.</Empty> : <table className="table"><thead><tr><th>Bank</th><th>Holder</th><th>Type</th><th>Routing</th><th>Account</th><th /></tr></thead>
       <tbody>{list.data?.map((a: any) => <tr key={a.id}><td><b>{a.bank_name}</b>{a.is_primary && <> <Badge tone="gold">primary</Badge></>}</td><td>{a.holder_name}</td><td>{a.account_type}</td><td className="nowrap">{a.routing_number}</td>
         <td className="nowrap"><code>{shown[a.id] ?? `••••${a.account_last4}`}</code>{!shown[a.id] && can('crm.pii') && <button className="btn sm btn-ghost" onClick={() => reveal(a.id)}>Reveal</button>}</td>
-        <td>{can('crm.write') && <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${a.bank_name} ••••${a.account_last4}?`)) act(() => api(`/crm/bank-accounts/${a.id}`, { method: 'DELETE' }), 'Bank account removed'); }}>Remove</button>}</td></tr>)}</tbody></table>}
+        <td>{can('crm.write') && <span className="row">{!a.is_primary && <button className="btn sm btn-ghost" onClick={() => act(() => api(`/crm/bank-accounts/${a.id}/primary`, { body: {} }), 'Primary account changed')}>Make primary</button>}
+          <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${a.bank_name} ••••${a.account_last4}?${a.is_primary && list.data.length > 1 ? ' The most recently added remaining account becomes primary.' : ''}`)) act(() => api(`/crm/bank-accounts/${a.id}`, { method: 'DELETE' }), 'Bank account removed'); }}>Remove</button></span>}</td></tr>)}</tbody></table>}
   </div>;
 }
 
