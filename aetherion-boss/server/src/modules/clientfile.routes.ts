@@ -92,9 +92,10 @@ async function acceptOffer(db: Db, p: { tenantId: string | null; userId: string 
 clientFileRouter.get('/crm/clients/:id/file', requirePerm('crm.read'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
   res.json(await withTenant(p.tenantId!, async (db) => {
-    const l = (await db.query(`SELECT l.*, b.name business_name, o.display_name owner_name, s.display_name secondary_owner_name, a.name account_name
+    const l = (await db.query(`SELECT l.*, b.name business_name, o.display_name owner_name, s.display_name secondary_owner_name, a.name account_name, cp.name campaign_name,
+        EXISTS (SELECT 1 FROM portal_customers pc WHERE pc.lead_id = l.id) has_portal
       FROM leads l LEFT JOIN businesses b ON b.id = l.business_id LEFT JOIN users o ON o.id = l.owner_user_id LEFT JOIN users s ON s.id = l.secondary_owner_user_id
-      LEFT JOIN accounts a ON a.id = l.account_id WHERE l.id = $1`, [id])).rows[0];
+      LEFT JOIN accounts a ON a.id = l.account_id LEFT JOIN campaigns cp ON cp.id = l.campaign_id WHERE l.id = $1`, [id])).rows[0];
     if (!l) throw notFound('Client not found');
     const { ssn_enc: _omit, ...profile } = l;
     const debts = (await db.query(`SELECT * FROM client_debts WHERE lead_id = $1 ORDER BY (status IN ('withdrawn','excluded')), created_at`, [id])).rows;
@@ -134,6 +135,14 @@ clientFileRouter.get('/crm/clients/:id/file', requirePerm('crm.read'), ah(async 
       history: (await db.query(`SELECT a.*, u.display_name actor_name FROM activities a LEFT JOIN users u ON u.id::text = a.actor_id WHERE a.subject_type = 'lead' AND a.subject_id = $1 ORDER BY a.created_at DESC LIMIT 300`, [id])).rows,
       tasks: (await db.query(`SELECT * FROM tasks WHERE related_type = 'lead' AND related_id = $1 ORDER BY (status IN ('done','cancelled')), due_at NULLS LAST`, [id])).rows,
       cases: (await db.query(`SELECT c.id, c.case_number, c.title, c.status, c.updated_at, t.name type_name FROM cases c JOIN case_types t ON t.id = c.case_type_id WHERE c.lead_id = $1 ORDER BY c.updated_at DESC`, [id])).rows,
+      documents: (await db.query(`SELECT id, name, category, mime, size_bytes, version, created_at FROM documents WHERE related_type = 'lead' AND related_id = $1 ORDER BY created_at DESC`, [id])).rows,
+      agreements: (await db.query(`SELECT id, title, status, created_at, completed_at FROM agreement_packets WHERE lead_id = $1 ORDER BY created_at DESC`, [id])).rows,
+      validation: {
+        requested: debts.filter((d) => d.validation_status === 'requested').length,
+        overdue: debts.filter((d) => d.validation_status === 'requested' && d.validation_due_on && isoDate(d.validation_due_on) < new Date().toISOString().slice(0, 10)).length,
+        validated: debts.filter((d) => d.validation_status === 'validated').length,
+        not_validated: debts.filter((d) => ['not_validated', 'no_response'].includes(d.validation_status)).length,
+      },
     };
   }));
 }));
@@ -143,6 +152,7 @@ const profileBody = z.object({
   first_name: z.string().min(1).max(80).optional(), last_name: z.string().max(80).optional(),
   email: z.string().email().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
   file_type: z.enum(FILE_TYPES).optional(),
+  business_id: uuid.nullable().optional(),
   secondary_owner_user_id: uuid.nullable().optional(),
   dob: date.nullable().optional(),
   ssn: z.string().transform((v) => v.replace(/[\s-]/g, '')).pipe(z.string().regex(/^\d{9}$/, 'SSN must be 9 digits')).nullable().optional(),
@@ -158,6 +168,7 @@ clientFileRouter.patch('/crm/clients/:id/profile', requirePerm('crm.write'), ah(
       const ok = (await db.query(`SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2 AND status = 'active'`, [b.secondary_owner_user_id, p.tenantId])).rowCount;
       if (!ok) throw badRequest('Secondary assignment must be an active user of this tenant');
     }
+    if (b.business_id && !(await db.query(`SELECT 1 FROM businesses WHERE id = $1`, [b.business_id])).rowCount) throw badRequest('Company assignment must be a business of this tenant');   // RLS scopes to tenant
     const sets: [string, unknown][] = Object.entries(b).filter(([k, v]) => v !== undefined && k !== 'ssn');
     if (b.ssn !== undefined) {
       sets.push(['ssn_enc', b.ssn === null ? null : encrypt(b.ssn, `ssn:${id}`)]);
@@ -230,6 +241,44 @@ clientFileRouter.patch('/crm/debts/:debtId', requirePerm('crm.write'), ah(async 
     await activity(db, p, d.lead_id, 'debt', `Debt updated: ${d.creditor_name} — ${sets.map(([k]) => k.replace(/_/g, ' ')).join(', ')}${b.status && b.status !== prev.status ? ` (${prev.status} → ${b.status})` : ''}`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.debt.updated', targetType: 'client_debt', targetId: d.id, detail: { fields: sets.map(([k]) => k) } });
     return d;
+  }));
+}));
+
+// ═════════ Debt validation (request → 30-day window → response / no response) ═════════
+clientFileRouter.post('/crm/debts/:debtId/validation', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const debtId = uuid.parse(req.params.debtId);
+  const today = new Date().toISOString().slice(0, 10);
+  const b = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('request'), date: date.optional(), notes: z.string().max(2000).optional() }).strict(),
+    z.object({ action: z.literal('response'), result: z.enum(['validated', 'not_validated']), date: date.optional(), notes: z.string().max(2000).optional() }).strict(),
+    z.object({ action: z.literal('no_response'), notes: z.string().max(2000).optional() }).strict(),
+  ]).parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const d = (await db.query(`SELECT * FROM client_debts WHERE id = $1 FOR UPDATE`, [debtId])).rows[0];
+    if (!d) throw notFound('Debt not found');
+    const on = 'date' in b && b.date ? b.date : today;
+    if (on > today) throw badRequest('The date cannot be in the future');
+    let sql: string; let args: unknown[]; let note: string;
+    if (b.action === 'request') {
+      if (!['not_requested', 'no_response'].includes(d.validation_status)) throw conflict(`Validation is already ${d.validation_status.replace('_', ' ')}`);
+      sql = `validation_status = 'requested', validation_requested_on = $2, validation_response_on = NULL`; args = [on];
+      note = `Validation requested from ${d.collector_name ?? d.creditor_name} on ${on}; response due ${isoDate(new Date(Date.parse(on) + 30 * 864e5))}`;
+    } else if (b.action === 'response') {
+      if (!['requested', 'no_response'].includes(d.validation_status)) throw conflict('Request validation before recording a response');
+      if (on < isoDate(d.validation_requested_on)) throw badRequest('The response cannot predate the request');
+      sql = `validation_status = $2, validation_response_on = $3`; args = [b.result, on];
+      note = `Validation response from ${d.collector_name ?? d.creditor_name} on ${on}: ${b.result.replace('_', ' ')}`;
+    } else {
+      if (d.validation_status !== 'requested') throw conflict('Only an open validation request can lapse');
+      if (isoDate(d.validation_due_on) >= today) throw conflict(`The response window is open until ${isoDate(d.validation_due_on)}`);
+      sql = `validation_status = 'no_response'`; args = [];
+      note = `No validation response from ${d.collector_name ?? d.creditor_name} by ${isoDate(d.validation_due_on)}`;
+    }
+    const notes = b.notes?.trim();
+    const r = (await db.query(`UPDATE client_debts SET ${sql}${notes ? `, validation_notes = $${args.length + 2}` : ''}, updated_at = now() WHERE id = $1 RETURNING *`, [debtId, ...args, ...(notes ? [notes] : [])])).rows[0];
+    await activity(db, p, d.lead_id, 'debt', note + (notes ? ` — ${notes}` : ''));
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: `crm.debt.validation_${b.action}`, targetType: 'client_debt', targetId: debtId });
+    return r;
   }));
 }));
 
@@ -396,6 +445,40 @@ clientFileRouter.get('/crm/favorites', requirePerm('crm.read'), ah(async (req, r
   const p = P(req);
   res.json(await withTenant(p.tenantId!, async (db) => (await db.query(`SELECT l.id, l.client_seq, l.first_name, l.last_name, l.status, l.file_type FROM client_favorites f JOIN leads l ON l.id = f.lead_id WHERE f.user_id = $1 ORDER BY f.created_at DESC`, [p.userId])).rows
     .map((l) => ({ ...l, client_no: clientNo(l.client_seq) }))));
+}));
+
+// ═════════ Portfolio views (across all clients of the tenant) ═════════
+clientFileRouter.get('/crm/portfolio/creditors', requirePerm('crm.read'), ah(async (req, res) => {
+  res.json(await withTenant(P(req).tenantId!, async (db) => (await db.query(
+    `SELECT min(d.creditor_name) creditor_name, count(DISTINCT d.lead_id)::int clients, count(*)::int debts,
+        coalesce(sum(d.current_balance_minor) FILTER (WHERE d.status NOT IN ('withdrawn','excluded')),0)::bigint balance_minor,
+        count(*) FILTER (WHERE d.status = 'settled')::int settled,
+        count(*) FILTER (WHERE d.status = 'in_negotiation')::int negotiating,
+        count(*) FILTER (WHERE d.validation_status = 'requested')::int validation_open,
+        round(avg(100 * (1 - o.amount_minor::numeric / nullif(coalesce(d.enrolled_balance_minor, d.current_balance_minor), 0))))::int avg_reduction_pct
+      FROM client_debts d LEFT JOIN settlement_offers o ON o.debt_id = d.id AND o.status = 'accepted'
+      GROUP BY lower(d.creditor_name) ORDER BY balance_minor DESC LIMIT 500`)).rows));
+}));
+clientFileRouter.get('/crm/portfolio/enrollments', requirePerm('crm.read'), ah(async (req, res) => {
+  const status = z.enum(['draft', 'active', 'paused', 'completed', 'cancelled']).optional().parse(req.query.status || undefined);
+  res.json(await withTenant(P(req).tenantId!, async (db) => (await db.query(
+    `SELECT e.id, e.lead_id, e.program, e.status, e.term_months, e.monthly_deposit_minor, e.enrolled_debt_minor, e.first_deposit_date, e.created_at,
+        l.first_name, l.last_name, l.client_seq, l.file_type,
+        count(dp.*) FILTER (WHERE dp.status = 'cleared')::int cleared, count(dp.*) FILTER (WHERE dp.status = 'returned')::int returned,
+        coalesce(sum(dp.amount_minor) FILTER (WHERE dp.status = 'cleared'),0)::bigint saved_minor,
+        min(dp.due_date) FILTER (WHERE dp.status = 'scheduled') next_due
+      FROM program_enrollments e JOIN leads l ON l.id = e.lead_id LEFT JOIN program_deposits dp ON dp.enrollment_id = e.id
+      WHERE $1::text IS NULL OR e.status = $1 GROUP BY e.id, l.id ORDER BY e.created_at DESC LIMIT 500`, [status ?? null])).rows
+    .map((r) => ({ ...r, client_no: clientNo(r.client_seq) }))));
+}));
+clientFileRouter.get('/crm/portfolio/settlements', requirePerm('crm.read'), ah(async (req, res) => {
+  const status = z.enum(['proposed', 'accepted', 'rejected', 'expired', 'withdrawn']).optional().parse(req.query.status || undefined);
+  res.json(await withTenant(P(req).tenantId!, async (db) => (await db.query(
+    `SELECT o.id, o.lead_id, o.amount_minor, o.installments, o.first_payment_date, o.expires_on, o.status, o.fee_minor, o.client_authorization_method, o.created_at,
+        d.creditor_name, d.current_balance_minor, l.first_name, l.last_name, l.client_seq
+      FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
+      WHERE $1::text IS NULL OR o.status = $1 ORDER BY (o.status = 'proposed') DESC, o.expires_on NULLS LAST, o.created_at DESC LIMIT 500`, [status ?? null])).rows
+    .map((r) => ({ ...r, client_no: clientNo(r.client_seq) }))));
 }));
 
 // ═════════ Consumer portal: the client's own program ═════════

@@ -1,106 +1,244 @@
 /**
- * Client File — the full client dashboard for debt-relief and student-loan files.
- * Profile card on the left (assignments, identity, address, live budget totals); tabs on the right for history,
- * debts & creditors, budget, program & deposits, settlements, tasks and applications. Every figure is live.
+ * Client Dashboard — the client file for Student Loan, Debt Validation and other debt-relief files.
+ * Layout follows the SLF CRM client dashboard: identity + profile on the left; module bar, action bar and record
+ * tabs on the right. Every figure is live; actions that are not built yet are shown disabled with the reason.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { api, money, when } from '../api';
+import { api, download, money, when } from '../api';
 import { useApp } from '../state';
-import { Badge, Empty, ErrorNote, Field, Panel, Stat, statusTone, useLoad } from '../components/ui';
+import { Badge, Empty, ErrorNote, Field, Stat, statusTone, useLoad } from '../components/ui';
 import { caseTone } from './Cases';
 
-const FILE_TYPES: [string, string][] = [['general', 'General'], ['student_loan', 'Student Loan'], ['debt_settlement', 'Debt Settlement'], ['mca_financing', 'MCA Financing'],
-  ['mca_debt_resolution', 'MCA Debt Resolution'], ['auto_refinance', 'Auto Refinance'], ['medical_bills', 'Medical Bills'], ['personal_loan', 'Personal Loan'], ['debt_validation', 'Debt Validation']];
+const FILE_TYPES: [string, string][] = [['general', 'General'], ['student_loan', 'Student Loan'], ['debt_settlement', 'Debt Settlement'], ['debt_validation', 'Debt Validation'], ['mca_financing', 'MCA Financing'],
+  ['mca_debt_resolution', 'MCA Debt Resolution'], ['auto_refinance', 'Auto Refinance'], ['medical_bills', 'Medical Bills'], ['personal_loan', 'Personal Loan']];
+const BRANDS: Record<string, [string, string]> = { student_loan: ['SLF CRM', 'Student Loan Forgiveness'], debt_validation: ['DV CRM', 'Debt Validation'],
+  debt_settlement: ['DS CRM', 'Debt Settlement'], mca_debt_resolution: ['MCA CRM', 'MCA Debt Resolution'], mca_financing: ['MCA CRM', 'MCA Financing'] };
 const DEBT_KINDS: [string, string][] = [['credit_card', 'Credit card'], ['medical', 'Medical'], ['personal_loan', 'Personal loan'], ['student_loan_federal', 'Student loan — federal'],
   ['student_loan_private', 'Student loan — private'], ['auto', 'Auto'], ['collection', 'Collection'], ['mca', 'MCA'], ['other', 'Other']];
 const LOAN_PROGRAMS = ['direct_subsidized', 'direct_unsubsidized', 'direct_plus', 'direct_consolidation', 'ffel', 'perkins', 'private'];
 const LOAN_STATUSES = ['in_school', 'grace', 'in_repayment', 'deferment', 'forbearance', 'delinquent', 'default'];
 const INCOME = ['wages', 'self_employment', 'benefits', 'support', 'other_income'];
 const EXPENSE = ['housing', 'utilities', 'food', 'transportation', 'insurance', 'medical', 'childcare', 'education', 'debt_payments', 'other_expense'];
-const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'converted', 'lost'];
-const label = (s: string) => s.replace(/_/g, ' ');
+const LEAD_STATUSES: [string, string][] = [['new', 'New Lead'], ['contacted', 'Contacted'], ['qualified', 'Qualified'], ['converted', 'Converted'], ['lost', 'Lost']];
+const label = (s: string) => (s ?? '').replace(/_/g, ' ');
 const toMinor = (s: string) => { const n = Number(String(s).replace(/[$,\s]/g, '')); return String(s).trim() !== '' && Number.isFinite(n) ? Math.round(n * 100) : NaN; };
 const d10 = (v: any) => (v ? String(v).slice(0, 10) : '');
+const today = () => new Date().toISOString().slice(0, 10);
 const debtTone = (s: string): any => ({ settled: 'ok', paid_off: 'ok', in_negotiation: 'cyan', enrolled: 'gold', pending_review: 'muted', excluded: 'muted', withdrawn: 'muted' }[s] ?? 'muted');
+const valTone = (s: string): any => ({ requested: 'gold', validated: 'warn', not_validated: 'ok', no_response: 'ok', not_requested: 'muted' }[s] ?? 'muted');
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
-type TabKey = 'history' | 'debts' | 'budget' | 'program' | 'settlements' | 'tasks' | 'applications';
+
+/** CRM module bar shared by the client dashboard and the portfolio views. Unbuilt modules are disabled, never dead. */
+export const CRM_MODULES: { label: string; to: string | null }[] = [
+  { label: 'Dashboard', to: '/' }, { label: 'Guidelines', to: null }, { label: 'Contacts', to: '/crm' }, { label: 'Creditors', to: '/crm/portfolio/creditors' },
+  { label: 'Tasks', to: '/tasks' }, { label: 'Calendar', to: null }, { label: 'Enrollments', to: '/crm/portfolio/enrollments' }, { label: 'Accounting', to: '/finance' },
+  { label: 'Billing', to: null }, { label: 'Settlements', to: '/crm/portfolio/settlements' }, { label: 'Docs', to: '/documents' }, { label: 'Files', to: null },
+  { label: 'E-Marketing', to: '/marketing' }, { label: 'SMS', to: null }, { label: 'Reports', to: null }, { label: 'Insights', to: null }, { label: 'Admin', to: '/tenants' },
+];
+export function CrmModuleNav({ active }: { active: string }) {
+  return <nav className="slf-modules" aria-label="CRM modules">{CRM_MODULES.map((m) => m.to
+    ? <Link key={m.label} to={m.to} className={m.label === active ? 'on' : ''} aria-current={m.label === active ? 'page' : undefined}>{m.label}</Link>
+    : <button key={m.label} type="button" disabled title={`${m.label} is not built yet`}>{m.label}</button>)}</nav>;
+}
+
+type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'docs' | 'events' | 'tasks' | 'alerts' | 'cards' | 'bank' | 'debts' | 'loans' | 'lenders' | 'servicing'
+  | 'validation' | 'budget' | 'program' | 'settlements' | 'applications';
+const TABS: [View, string][] = [['history', 'History'], ['calls', 'Calls'], ['emails', 'Emails'], ['notes', 'Notes'], ['emarketing', 'E-Marketing'], ['sms', 'SMS'], ['docs', 'Docs'],
+  ['events', 'Events'], ['tasks', 'Tasks'], ['alerts', 'Alerts'], ['cards', 'Credit Cards'], ['bank', 'Bank Accounts'], ['debts', 'Debts'], ['loans', 'Loans'], ['lenders', 'Lenders'], ['servicing', 'Servicing']];
+const EVENT_KINDS = ['profile', 'status_change', 'system', 'debt', 'budget', 'enrollment', 'settlement', 'alert', 'document'];
 
 export default function ClientFile() {
   const { id = '' } = useParams(); const nav = useNavigate(); const { can } = useApp();
   const f = useLoad(() => api(`/crm/clients/${id}/file`), [id]);
-  const [tab, setTab] = useState<TabKey>('history');
+  const favs = useLoad(() => api('/crm/favorites').catch(() => []), [id]);
+  const [view, setView] = useState<View>('history'); const [q, setQ] = useState('');
   const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
-  const run: Run = async (fn, ok) => { setErr(null); setMsg(''); try { await fn(); if (ok) setMsg(ok); f.reload(); } catch (e) { setErr(e); } };
-  if (f.error) return <div><ErrorNote error={f.error} /><Link to="/crm">← Back to CRM</Link></div>;
-  if (!f.data) return <p className="muted">Loading client file…</p>;
-  const { client: c, totals, budget, alerts } = f.data;
-  const tabs: [TabKey, string, number?][] = [['history', 'History', f.data.history.length], ['debts', 'Debts & Creditors', totals.debts], ['budget', 'Budget'],
-    ['program', 'Program & Deposits'], ['settlements', 'Settlements', f.data.offers.filter((o: any) => o.status === 'proposed').length], ['tasks', 'Tasks', f.data.tasks.length], ['applications', 'Applications', f.data.cases.length]];
+  const [alerting, setAlerting] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
+  const run: Run = async (fn, ok) => { setErr(null); setMsg(''); try { await fn(); if (ok) setMsg(ok); f.reload(); favs.reload(); } catch (e) { setErr(e); } };
+  useEffect(() => { setView('history'); setQ(''); }, [id]);
+  if (f.error) return <div><ErrorNote error={f.error} /><Link to="/crm">← Back to Contacts</Link></div>;
+  if (!f.data) return <p className="muted">Loading client dashboard…</p>;
+  const { client: c } = f.data; const dv = c.file_type === 'debt_validation';
+  const [brand, sub] = BRANDS[c.file_type] ?? ['Aetherion CRM', FILE_TYPES.find(([k]) => k === c.file_type)?.[1] ?? 'Client file'];
+  const tabs: [View, string][] = dv ? [...TABS.slice(0, 1), ['validation', 'Validation'], ...TABS.slice(1)] : TABS;
+  const exportFile = () => {
+    const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...f.data }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${c.client_no}-${c.last_name || c.first_name}.json`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  const remove = () => {
+    if (!window.confirm(`Delete ${c.first_name} ${c.last_name} (${c.client_no})?\n\nThe file is archived, not destroyed: its history and audit trail are kept and it can be restored from CRM → Archived leads.`)) return;
+    run(async () => { await api(`/crm/leads/${id}/archive`, { body: { archived: true, reason: 'Deleted from client dashboard' } }); nav('/crm'); });
+  };
+  const clone = () => {
+    if (!window.confirm(`Create a new client from ${c.first_name} ${c.last_name}'s contact details? Debts, SSN, history and documents are not copied.`)) return;
+    run(async () => {
+      const n = (await api('/crm/leads?allow_duplicate=true', { body: Object.fromEntries(Object.entries({ first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, business_id: c.business_id }).filter(([, v]) => v)) })).lead;
+      await api(`/crm/clients/${n.id}/profile`, { method: 'PATCH', body: Object.fromEntries(Object.entries({ file_type: c.file_type, address_line1: c.address_line1, address_line2: c.address_line2, city: c.city, state: c.state, postal_code: c.postal_code }).filter(([, v]) => v)) });
+      nav(`/crm/clients/${n.id}`);
+    }, 'Client cloned');
+  };
+  const actions: [string, () => void, boolean, View?][] = [
+    ['Edit Contact', () => { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); }, can('crm.write')],
+    ['Clone', clone, can('crm.write')], ['Create Order', () => setView('applications'), can('cases.read'), 'applications'], ['Budget Analysis', () => setView('budget'), true, 'budget'],
+    ['Creditors', () => setView('debts'), true, 'debts'], ['Enrollment', () => setView('program'), true, 'program'], ['Settlements', () => setView('settlements'), true, 'settlements'],
+    ['Add Alert', () => setAlerting((a) => !a), can('crm.write')],
+  ];
   return (
-    <div className="client-file">
-      <nav className="crumbs" aria-label="Breadcrumb"><Link to="/crm">CRM</Link> / <Link to="/crm">Contacts</Link> / <span>{c.first_name} {c.last_name}</span></nav>
-      <header className="cf-head">
-        <div>
-          <h1>{c.first_name} {c.last_name} <button className={`star ${f.data.favorite ? 'on' : ''}`} aria-pressed={f.data.favorite} aria-label={f.data.favorite ? 'Remove from favourites' : 'Add to favourites'}
+    <div className="slf">
+      <aside className="slf-left" aria-label="Client identity and profile">
+        <div className="slf-brand">{brand}</div>
+        <div className="slf-sub">{sub}</div>
+        <div className="slf-title">Client Dashboard</div>
+        <nav className="slf-crumbs" aria-label="Breadcrumb"><Link to="/crm">Main CRM</Link> / <Link to="/crm">Contacts</Link> / <span>{c.first_name} {c.last_name}</span></nav>
+        <h1 className="slf-name">{c.first_name} {c.last_name} <span className="slf-id">{c.client_no}</span>
+          <button className={`star ${f.data.favorite ? 'on' : ''}`} aria-pressed={f.data.favorite} aria-label={f.data.favorite ? 'Remove from favourites' : 'Add to favourites'}
             onClick={() => run(() => api(`/crm/clients/${id}/favorite`, { method: 'PUT', body: { favorite: !f.data.favorite } }))}>★</button></h1>
-          <div className="row wrap"><Badge tone="gold">{c.client_no}</Badge><Badge tone="cyan">{label(c.file_type)}</Badge><Badge tone={statusTone(c.status)}>{c.status}</Badge>
-            {c.business_name && <span className="muted small">{c.business_name}</span>}{c.archived_at && <Badge tone="warn">archived</Badge>}</div>
+        <div className="slf-buttons">
+          {can('cases.write') && <button className="btn sm slf-btn-gold" onClick={() => setView('applications')}>+ New Case</button>}
+          <button className="btn sm" onClick={exportFile}>Export</button>
+          {can('crm.write') && <button className="btn sm slf-btn-danger" onClick={remove}>Delete</button>}
         </div>
-        <div className="row wrap">
-          {can('crm.write') && <select aria-label="Update status" value={c.status} onChange={(e) => run(() => api(`/crm/leads/${id}`, { method: 'PATCH', body: { status: e.target.value } }), 'Status updated')}>{LEAD_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select>}
-          {can('cases.write') && <button className="btn" onClick={() => nav(`/crm?lead=${id}`)}>+ New case</button>}
-          {can('crm.write') && <AddAlert leadId={id} onDone={() => run(async () => undefined, 'Alert added')} onError={setErr} />}
+        <label className="slf-status"><span>Update Status</span>
+          <select aria-label="Update status" disabled={!can('crm.write')} value={c.status} onChange={(e) => run(() => api(`/crm/leads/${id}`, { method: 'PATCH', body: { status: e.target.value } }), 'Status updated')}>
+            {LEAD_STATUSES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+        {dv && <p className="slf-dv small"><b>Validation:</b> {f.data.validation.requested} open{f.data.validation.overdue ? <> · <span className="bad-text">{f.data.validation.overdue} past due</span></> : ''} · {f.data.validation.not_validated} not validated · {f.data.validation.validated} validated</p>}
+        <div ref={profileRef}><ProfileCard file={f.data} onSaved={() => run(async () => undefined, 'Profile saved')} onError={setErr} /></div>
+      </aside>
+
+      <section className="slf-right">
+        <CrmModuleNav active="Contacts" />
+        <Link className="slf-back" to="/">← BOS Main</Link>
+        <div className="slf-actions">
+          <input className="slf-search" aria-label="Search this contact's records" placeholder="Search this contact's records…" value={q}
+            onChange={(e) => { setQ(e.target.value); if (!['history', 'calls', 'emails', 'notes', 'sms', 'events'].includes(view)) setView('history'); }} />
+          {actions.map(([t, fn, ok, v]) => <button key={t} type="button" className={`slf-link ${v && v === view ? 'on' : ''}`} disabled={!ok} title={ok ? undefined : 'You do not have permission for this action'} onClick={fn}>{t}</button>)}
+          <label className="slf-favs"><span>Favorites</span>
+            <select aria-label="Favorites" value="" onChange={(e) => e.target.value && nav(`/crm/clients/${e.target.value}`)}>
+              <option value="">— select —</option>{(favs.data ?? []).filter((x: any) => x.id !== id).map((x: any) => <option key={x.id} value={x.id}>{x.client_no} · {x.first_name} {x.last_name}</option>)}</select></label>
         </div>
-      </header>
-      {msg && <p className="ok-text" role="status">{msg}</p>}<ErrorNote error={err} />
-      {alerts.length > 0 && <div className="cf-alerts" role="region" aria-label="Client alerts">{alerts.map((a: any) => <div key={a.id} className={`cf-alert sev-${a.severity}`}>
-        <Badge tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'blue'}>{a.severity}</Badge><span className="cf-alert-text">{a.body}</span>{a.due_at && <time>{when(a.due_at)}</time>}
-        {can('crm.write') && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/alerts/${a.id}/dismiss`, { body: {} }))}>Dismiss</button>}</div>)}</div>}
-      <div className="stat-grid wide cf-stats">
-        <Stat label="Total debt" value={money(totals.total_balance_minor)} hint={`${totals.debts} account(s)`} />
-        <Stat label="Enrolled" value={money(totals.enrolled_balance_minor)} hint={f.data.enrollment ? label(f.data.enrollment.status) : 'not enrolled'} />
-        <Stat label="Saved" value={money(f.data.savings?.cleared_minor ?? 0)} hint={f.data.savings ? `${money(f.data.savings.committed_minor)} committed` : '—'} />
-        <Stat label="Settled" value={totals.settled} hint={f.data.savings ? `${money(f.data.savings.fees_earned_minor)} fees earned` : ''} />
-        <Stat label="Monthly net" value={money(budget.net_minor)} tone={budget.net_minor < 0 ? 'bad' : undefined} hint={`${money(budget.income_minor)} in · ${money(budget.expenses_minor)} out`} />
-      </div>
-      <div className="cf-grid">
-        <ProfileCard file={f.data} onSaved={() => run(async () => undefined, 'Profile saved')} onError={setErr} />
-        <section className="cf-main">
-          <div className="tabs" role="tablist" aria-label="Client file sections">{tabs.map(([k, t, n]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{t}{n ? <span className="count">{n}</span> : null}</button>)}</div>
-          {tab === 'history' && <History leadId={id} items={f.data.history} onChange={f.reload} onError={setErr} />}
-          {tab === 'debts' && <Debts leadId={id} debts={f.data.debts} run={run} />}
-          {tab === 'budget' && <Budget leadId={id} budget={budget} run={run} />}
-          {tab === 'program' && <Program leadId={id} file={f.data} run={run} />}
-          {tab === 'settlements' && <Settlements file={f.data} run={run} />}
-          {tab === 'tasks' && <Panel>{f.data.tasks.length === 0 ? <Empty>No tasks for this client.</Empty> : <table className="table"><thead><tr><th>Task</th><th>Due</th><th>Status</th></tr></thead>
-            <tbody>{f.data.tasks.map((t: any) => <tr key={t.id}><td>{t.title}</td><td>{when(t.due_at)}</td><td><Badge tone={statusTone(t.status)}>{t.status}</Badge></td></tr>)}</tbody></table>}</Panel>}
-          {tab === 'applications' && <Panel>{f.data.cases.length === 0 ? <Empty>No applications. Start one with “+ New case”.</Empty> : <table className="table"><thead><tr><th>Number</th><th>Type</th><th>Status</th><th>Updated</th></tr></thead>
-            <tbody>{f.data.cases.map((x: any) => <tr key={x.id} className="clickable" onClick={() => nav(`/cases?case=${x.id}`)}><td>{x.case_number}</td><td>{x.type_name}</td><td><Badge tone={caseTone(x.status)}>{label(x.status)}</Badge></td><td>{when(x.updated_at)}</td></tr>)}</tbody></table>}</Panel>}
-        </section>
-      </div>
+        {alerting && <AddAlert leadId={id} onDone={() => { setAlerting(false); run(async () => undefined, 'Alert added'); }} onCancel={() => setAlerting(false)} onError={setErr} />}
+        {msg && <p className="ok-text" role="status">{msg}</p>}<ErrorNote error={err} />
+        {f.data.alerts.length > 0 && <div className="cf-alerts" role="region" aria-label="Client alerts">{f.data.alerts.map((a: any) => <div key={a.id} className={`cf-alert sev-${a.severity}`}>
+          <Badge tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'blue'}>{a.severity}</Badge><span className="cf-alert-text">{a.body}</span>{a.due_at && <time>{when(a.due_at)}</time>}
+          {can('crm.write') && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/alerts/${a.id}/dismiss`, { body: {} }))}>Dismiss</button>}</div>)}</div>}
+        <div className="slf-card">
+          <div className="slf-tabs" role="tablist" aria-label="Client records">{tabs.map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}</div>
+          <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id} />
+        </div>
+      </section>
     </div>
   );
+}
+
+function RecordView({ view, file, q, run, onError, leadId }: { view: View; file: any; q: string; run: Run; onError: (e: unknown) => void; leadId: string }) {
+  const { can } = useApp(); const nav = useNavigate(); const c = file.client;
+  switch (view) {
+    case 'history': return <Activity title="Full activity history for this client." items={file.history} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'calls': return <Activity title="Calls with this client." items={file.history} kinds={['call']} q={q} leadId={leadId} composer="call" onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'emails': return <Activity title="Emails with this client (logged)." items={file.history} kinds={['email']} q={q} leadId={leadId} composer="email" onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'notes': return <Activity title="Notes and meetings." items={file.history} kinds={['note', 'meeting']} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'sms': return <Activity title="Text messages (logged). Sending SMS from Aetherion is not enabled yet." items={file.history} kinds={['sms']} q={q} leadId={leadId} composer="sms" onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'events': return <Activity title="System events: profile, status, debts, budget, program, settlements, alerts." items={file.history} kinds={EVENT_KINDS} q={q} leadId={leadId} onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'emarketing': return <div className="slf-pane"><p className="slf-hint">Marketing attribution and consent for this client.</p>
+      <div className="slf-kv"><span>Source</span><b>{c.source ?? '—'}</b><span>Campaign</span><b>{c.campaign_name ?? '—'}</b><span>Marketing consent</span><b>{c.consent_marketing ? 'Given' : 'Not given — do not market'}</b></div>
+      <Link className="slf-link" to="/marketing">Open E-Marketing →</Link></div>;
+    case 'docs': return <div className="slf-pane"><p className="slf-hint">Documents and agreements on this client's file.</p>
+      <h4>Agreements</h4>{file.agreements.length === 0 ? <Empty>No agreements. Prepare one in the Agreement Center.</Empty> : <table className="table"><tbody>{file.agreements.map((a: any) => <tr key={a.id}><td>{a.title}</td><td><Badge tone={a.status === 'completed' ? 'ok' : 'gold'}>{label(a.status)}</Badge></td><td>{when(a.created_at)}</td></tr>)}</tbody></table>}
+      <h4>Documents</h4>{file.documents.length === 0 ? <Empty>No documents on this file.</Empty> : <table className="table"><tbody>{file.documents.map((d: any) => <tr key={d.id}><td>{d.name}<br /><small className="muted">{label(d.category)} · v{d.version}</small></td><td>{when(d.created_at)}</td>
+        <td>{can('docs.read') && <button className="btn sm btn-ghost" onClick={() => download(`/documents/${d.id}/download`, d.name).catch(onError)}>Download</button>}</td></tr>)}</tbody></table>}
+      <Link className="slf-link" to="/agreements">Open Agreement Center →</Link></div>;
+    case 'tasks': return <div className="slf-pane">{file.tasks.length === 0 ? <Empty>No tasks for this client.</Empty> : <table className="table"><thead><tr><th>Task</th><th>Due</th><th>Status</th></tr></thead>
+      <tbody>{file.tasks.map((t: any) => <tr key={t.id}><td>{t.title}</td><td>{when(t.due_at)}</td><td><Badge tone={statusTone(t.status)}>{t.status}</Badge></td></tr>)}</tbody></table>}<Link className="slf-link" to="/tasks">Open Tasks →</Link></div>;
+    case 'alerts': return <div className="slf-pane">{file.alerts.length === 0 ? <Empty>No open alerts. Use “Add Alert” to warn anyone who opens this file.</Empty>
+      : <ul className="slf-rows">{file.alerts.map((a: any) => <li key={a.id}><Badge tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'blue'}>{a.severity}</Badge> {a.body} <time>{when(a.created_at)}</time></li>)}</ul>}</div>;
+    case 'cards': return <div className="slf-pane"><p className="slf-hint">Credit-card debts on this file. Card numbers, CVVs and card payment credentials are never stored in Aetherion.</p>
+      <Debts leadId={leadId} debts={file.debts} run={run} only={(d) => d.kind === 'credit_card'} defaultKind="credit_card" dv={c.file_type === 'debt_validation'} /></div>;
+    case 'bank': return <div className="slf-pane"><Empty>Client bank accounts for program drafts are not stored yet. Deposits are recorded in Enrollment; storing encrypted draft accounts arrives with payment processing.</Empty></div>;
+    case 'debts': return <Debts leadId={leadId} debts={file.debts} run={run} dv={c.file_type === 'debt_validation'} />;
+    case 'loans': return <div className="slf-pane"><p className="slf-hint">Federal and private student loans.</p>
+      <Debts leadId={leadId} debts={file.debts} run={run} only={(d) => d.kind.startsWith('student_loan')} defaultKind="student_loan_federal" dv={false} /></div>;
+    case 'lenders': return <Grouped title="Lenders and creditors on this file." rows={file.debts.filter((d: any) => !['withdrawn'].includes(d.status))} by={(d) => d.creditor_name} />;
+    case 'servicing': return <Grouped title="Student-loan servicers, plans and statuses." rows={file.debts.filter((d: any) => d.kind.startsWith('student_loan'))} by={(d) => d.servicer || 'Servicer not recorded'} servicing />;
+    case 'validation': return <Validation debts={file.debts} run={run} />;
+    case 'budget': return <Budget leadId={leadId} budget={file.budget} run={run} />;
+    case 'program': return <Program leadId={leadId} file={file} run={run} />;
+    case 'settlements': return <Settlements file={file} run={run} />;
+    case 'applications': return <div className="slf-pane">{file.cases.length === 0 ? <Empty>No orders or applications yet.</Empty> : <table className="table"><thead><tr><th>Number</th><th>Type</th><th>Status</th><th>Updated</th></tr></thead>
+      <tbody>{file.cases.map((x: any) => <tr key={x.id} className="clickable" onClick={() => nav(`/cases?case=${x.id}`)}><td>{x.case_number}</td><td>{x.type_name}</td><td><Badge tone={caseTone(x.status)}>{label(x.status)}</Badge></td><td>{when(x.updated_at)}</td></tr>)}</tbody></table>}
+      {can('cases.write') && <button className="btn btn-gold" onClick={() => nav(`/crm?lead=${leadId}`)}>Start an application</button>}</div>;
+  }
+}
+
+function Activity({ title, items, kinds, q, leadId, composer, onChange, onError }: { title: string; items: any[]; kinds?: string[]; q: string; leadId: string; composer?: string; onChange: () => void; onError: (e: unknown) => void }) {
+  const { can } = useApp(); const [body, setBody] = useState(''); const [kind, setKind] = useState(composer ?? 'note');
+  useEffect(() => setKind(composer ?? 'note'), [composer]);
+  const shown = useMemo(() => items.filter((h) => (!kinds || kinds.includes(h.kind)) && (!q || h.body.toLowerCase().includes(q.toLowerCase()) || h.kind.includes(q.toLowerCase()))), [items, kinds, q]);
+  const log = async () => { try { await api(`/crm/leads/${leadId}/activities`, { body: { kind, body: body.trim() } }); setBody(''); onChange(); } catch (e) { onError(e); } };
+  return <div className="slf-pane">
+    <p className="slf-hint">{title}{q && <> · filtered by “{q}”</>}</p>
+    {composer && can('crm.write') && <div className="row wrap cf-log">
+      {composer === 'note' && <select aria-label="Activity type" value={kind} onChange={(e) => setKind(e.target.value)}>{['note', 'call', 'email', 'sms', 'meeting'].map((k) => <option key={k} value={k}>{k === 'sms' ? 'SMS' : k}</option>)}</select>}
+      <input aria-label="Activity details" placeholder={kind === 'call' ? 'Call summary — outcome, next step' : kind === 'email' ? 'Email subject and summary' : kind === 'sms' ? 'Text message summary' : 'Add a note…'} value={body}
+        onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && body.trim()) log(); }} />
+      <button className="btn sm" disabled={!body.trim()} onClick={log}>Log {kind === 'sms' ? 'SMS' : kind}</button></div>}
+    {shown.length === 0 ? <Empty>Nothing recorded yet.</Empty> : <ul className="slf-history">{shown.map((h) => <li key={h.id}>
+      <time>{new Date(h.created_at).toISOString()}</time><span><b>{h.kind}</b> — {h.body}{h.actor_type === 'customer' ? ' · client (portal)' : h.actor_name ? ` · ${h.actor_name}` : ''}</span></li>)}</ul>}
+  </div>;
+}
+
+function Grouped({ title, rows, by, servicing }: { title: string; rows: any[]; by: (d: any) => string; servicing?: boolean }) {
+  const groups = useMemo(() => { const m = new Map<string, any[]>(); for (const r of rows) { const k = by(r); m.set(k, [...(m.get(k) ?? []), r]); } return [...m.entries()]; }, [rows, by]);
+  return <div className="slf-pane"><p className="slf-hint">{title}</p>
+    {groups.length === 0 ? <Empty>{servicing ? 'No student loans on this file.' : 'No debts on this file.'}</Empty> : <table className="table"><thead><tr><th>{servicing ? 'Servicer' : 'Lender / creditor'}</th><th>Accounts</th><th className="num">Balance</th><th>{servicing ? 'Plans · loan status' : 'Status'}</th></tr></thead>
+      <tbody>{groups.map(([k, ds]) => <tr key={k}><td><b>{k}</b></td><td>{ds.length}</td><td className="num">{money(ds.reduce((s, d) => s + d.current_balance_minor, 0))}</td>
+        <td className="small">{servicing ? [...new Set(ds.map((d) => [d.repayment_plan && label(d.repayment_plan), d.loan_status && label(d.loan_status)].filter(Boolean).join(' · ')).filter(Boolean))].join('; ') || '—'
+          : [...new Set(ds.map((d) => label(d.status)))].join(', ')}</td></tr>)}</tbody></table>}</div>;
+}
+
+function Validation({ debts, run }: { debts: any[]; run: Run }) {
+  const { can } = useApp(); const [dates, setDates] = useState<Record<string, string>>({}); const [notes, setNotes] = useState<Record<string, string>>({});
+  const rows = debts.filter((d) => !['withdrawn'].includes(d.status));
+  const act = (d: any, body: any, ok: string) => run(async () => { await api(`/crm/debts/${d.id}/validation`, { body: { ...body, ...(notes[d.id]?.trim() ? { notes: notes[d.id].trim() } : {}) } }); setNotes({ ...notes, [d.id]: '' }); }, ok);
+  return <div className="slf-pane"><p className="slf-hint">Debt validation: each request opens a 30-day response window for the collector. Responses and lapses are recorded on the file.</p>
+    {rows.length === 0 ? <Empty>Add the debts to validate under Debts first.</Empty> : <table className="table"><thead><tr><th>Creditor / collector</th><th className="num">Balance</th><th>Status</th><th>Requested</th><th>Response due</th><th>Response</th>{can('crm.write') && <th>Action</th>}</tr></thead>
+      <tbody>{rows.map((d) => { const overdue = d.validation_status === 'requested' && d10(d.validation_due_on) < today(); const day = dates[d.id] ?? today();
+        return <tr key={d.id}><td><b>{d.creditor_name}</b>{d.collector_name && <><br /><small className="muted">via {d.collector_name}</small></>}{d.validation_notes && <><br /><small className="muted">{d.validation_notes}</small></>}</td>
+          <td className="num">{money(d.current_balance_minor)}</td><td><Badge tone={valTone(d.validation_status)}>{label(d.validation_status)}</Badge></td>
+          <td className="nowrap">{d10(d.validation_requested_on) || '—'}</td><td className="nowrap">{d10(d.validation_due_on) ? <span className={overdue ? 'bad-text' : ''}>{d10(d.validation_due_on)}{overdue && ' · past due'}</span> : '—'}</td><td className="nowrap">{d10(d.validation_response_on) || '—'}</td>
+          {can('crm.write') && <td><div className="row wrap">
+            <input type="date" aria-label={`Date for ${d.creditor_name}`} max={today()} value={day} onChange={(e) => setDates({ ...dates, [d.id]: e.target.value })} />
+            <input aria-label={`Note for ${d.creditor_name}`} placeholder="Note (e.g. certified mail #)" value={notes[d.id] ?? ''} onChange={(e) => setNotes({ ...notes, [d.id]: e.target.value })} />
+            {['not_requested', 'no_response'].includes(d.validation_status) && <button className="btn sm btn-gold" onClick={() => act(d, { action: 'request', date: day }, 'Validation requested')}>Request validation</button>}
+            {['requested', 'no_response'].includes(d.validation_status) && <><button className="btn sm" onClick={() => act(d, { action: 'response', result: 'validated', date: day }, 'Response recorded')}>Validated</button>
+              <button className="btn sm" onClick={() => act(d, { action: 'response', result: 'not_validated', date: day }, 'Response recorded')}>Not validated</button></>}
+            {d.validation_status === 'requested' && <button className="btn sm btn-ghost" disabled={!overdue} title={overdue ? undefined : `Response window open until ${d10(d.validation_due_on)}`} onClick={() => act(d, { action: 'no_response' }, 'Marked as no response')}>No response</button>}
+          </div></td>}</tr>; })}</tbody></table>}</div>;
 }
 
 function ProfileCard({ file, onSaved, onError }: { file: any; onSaved: () => void; onError: (e: unknown) => void }) {
   const { can } = useApp(); const c = file.client;
   const people = useLoad(() => api('/crm/assignees').catch(() => []));
-  const init = () => ({ first_name: c.first_name ?? '', last_name: c.last_name ?? '', email: c.email ?? '', phone: c.phone ?? '', file_type: c.file_type, owner_user_id: c.owner_user_id ?? '',
-    secondary_owner_user_id: c.secondary_owner_user_id ?? '', dob: d10(c.dob), ssn: '', address_line1: c.address_line1 ?? '', address_line2: c.address_line2 ?? '', city: c.city ?? '', state: c.state ?? '', postal_code: c.postal_code ?? '' });
+  const structure = useLoad(() => api('/tenant/structure').catch(() => ({ businesses: [] })));
+  const init = () => ({ first_name: c.first_name ?? '', last_name: c.last_name ?? '', email: c.email ?? '', phone: c.phone ?? '', file_type: c.file_type, business_id: c.business_id ?? '', owner_user_id: c.owner_user_id ?? '',
+    secondary_owner_user_id: c.secondary_owner_user_id ?? '', dob: d10(c.dob), ssn: '', address_line1: c.address_line1 ?? '', address_line2: c.address_line2 ?? '', city: c.city ?? '', state: c.state ?? '', postal_code: c.postal_code ?? '', note: '' });
   const [p, setP] = useState(init); const [revealed, setRevealed] = useState<string | null>(null); const [busy, setBusy] = useState(false);
-  useEffect(() => { setP(init()); setRevealed(null); }, [c.updated_at]);
+  const [quick, setQuick] = useState<string | null>(null);
+  useEffect(() => { setP(init()); setRevealed(null); }, [c.id, c.updated_at]);
   const ro = !can('crm.write');
   const set = (k: string) => (e: any) => setP({ ...p, [k]: e.target.value });
+  const missing = [!p.first_name.trim() && 'first name', !p.phone.trim() && 'phone', !p.dob && 'date of birth'].filter(Boolean) as string[];
   const save = async () => {
     setBusy(true);
     try {
       const nul = (v: string) => (v.trim() === '' ? null : v.trim());
-      const body: any = { first_name: p.first_name.trim(), last_name: p.last_name.trim(), email: nul(p.email), phone: nul(p.phone), file_type: p.file_type, secondary_owner_user_id: p.secondary_owner_user_id || null,
+      const body: any = { first_name: p.first_name.trim(), last_name: p.last_name.trim(), email: nul(p.email), phone: nul(p.phone), file_type: p.file_type, business_id: p.business_id || null, secondary_owner_user_id: p.secondary_owner_user_id || null,
         dob: nul(p.dob), address_line1: nul(p.address_line1), address_line2: nul(p.address_line2), city: nul(p.city), state: nul(p.state), postal_code: nul(p.postal_code) };
       if (p.ssn.trim()) body.ssn = p.ssn.trim();
       await api(`/crm/clients/${c.id}/profile`, { method: 'PATCH', body });
       if ((p.owner_user_id || null) !== (c.owner_user_id ?? null)) await api(`/crm/leads/${c.id}`, { method: 'PATCH', body: { owner_user_id: p.owner_user_id || null } });
+      if (p.note.trim()) await api(`/crm/leads/${c.id}/activities`, { body: { kind: 'note', body: p.note.trim() } });
       onSaved();
     } catch (e) { onError(e); } finally { setBusy(false); }
   };
@@ -109,23 +247,30 @@ function ProfileCard({ file, onSaved, onError }: { file: any; onSaved: () => voi
     if (!reason) return;
     try { setRevealed((await api(`/crm/clients/${c.id}/ssn/reveal`, { body: { reason } })).ssn); } catch (e) { onError(e); }
   };
+  const canMessage = can('portal.manage') && c.has_portal;
+  const sendQuick = async () => { try { await api('/portal/messages', { body: { lead_id: c.id, body: quick!.trim() } }); setQuick(null); onSaved(); } catch (e) { onError(e); } };
+  const row = (lbl: string, el: ReactNode) => <label className="slf-field"><span>{lbl}</span>{el}</label>;
+  const people2 = (people.data ?? []) as any[];
   return (
-    <aside className="cf-profile panel" aria-label="Client profile">
-      <Field label="File type"><select aria-label="File type" disabled={ro} value={p.file_type} onChange={set('file_type')}>{FILE_TYPES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
-      <Field label="Assignment"><select aria-label="Assignment" disabled={ro} value={p.owner_user_id} onChange={set('owner_user_id')}><option value="">— none —</option>{(people.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select></Field>
-      <Field label="Secondary assignment"><select aria-label="Secondary assignment" disabled={ro} value={p.secondary_owner_user_id} onChange={set('secondary_owner_user_id')}><option value="">— none —</option>{(people.data ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select></Field>
-      <div className="kv"><span>Customer ID</span><b>{c.client_no}</b></div>
+    <div className="slf-profile" aria-label="Client profile">
+      {quick === null ? <button className="slf-quick" disabled={!canMessage} title={canMessage ? undefined : !c.has_portal ? 'The client has no portal access yet — invite them from Contacts' : 'Requires portal.manage'} onClick={() => setQuick('')}>Quick Message</button>
+        : <div className="stack"><textarea aria-label="Quick message to client" rows={3} placeholder="Message to the client's secure portal inbox" value={quick} onChange={(e) => setQuick(e.target.value)} />
+          <div className="row"><button className="btn sm btn-gold" disabled={!quick.trim()} onClick={sendQuick}>Send</button><button className="btn sm btn-ghost" onClick={() => setQuick(null)}>Cancel</button></div></div>}
+      {row('File Type:', <select aria-label="File type" disabled={ro} value={p.file_type} onChange={set('file_type')}>{FILE_TYPES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>)}
+      {row('Company Assignment:', <select aria-label="Company assignment" disabled={ro} value={p.business_id} onChange={set('business_id')}><option value="">— none —</option>{(structure.data?.businesses ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>)}
+      {row('Assigned To:', <select aria-label="Assigned to" disabled={ro} value={p.owner_user_id} onChange={set('owner_user_id')}><option value="">— none —</option>{people2.map((u) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>)}
+      {row('Change Secondary Assignment:', <select aria-label="Secondary assignment" disabled={ro} value={p.secondary_owner_user_id} onChange={set('secondary_owner_user_id')}><option value="">— none —</option>{people2.map((u) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>)}
+      <div className="slf-field slf-ro"><span>Customer ID:</span><b>{c.client_no}</b></div>
       <div className="form-grid two">
-        <Field label="First name"><input disabled={ro} value={p.first_name} onChange={set('first_name')} /></Field>
+        <Field label="First name *"><input disabled={ro} value={p.first_name} onChange={set('first_name')} /></Field>
         <Field label="Last name"><input disabled={ro} value={p.last_name} onChange={set('last_name')} /></Field>
       </div>
-      <Field label="Phone"><input disabled={ro} type="tel" value={p.phone} onChange={set('phone')} /></Field>
-      <Field label="Email"><input disabled={ro} type="email" value={p.email} onChange={set('email')} /></Field>
-      <Field label="Date of birth"><input disabled={ro} type="date" value={p.dob} onChange={set('dob')} /></Field>
+      <Field label="Phone *"><input disabled={ro} type="tel" value={p.phone} onChange={set('phone')} /></Field>
+      <Field label="E-Mail"><input disabled={ro} type="email" value={p.email} onChange={set('email')} /></Field>
+      <Field label="DOB *"><input disabled={ro} type="date" value={p.dob} onChange={set('dob')} /></Field>
       <Field label="SSN" hint="Stored encrypted. Only the last 4 digits are shown.">
-        <div className="row"><code className="ssn">{revealed ?? c.ssn_masked ?? 'not on file'}</code>
-          {c.ssn_masked && can('crm.pii') && !revealed && <button className="btn sm btn-ghost" onClick={reveal}>Reveal</button>}</div>
-        {!ro && <input aria-label="Replace SSN" inputMode="numeric" autoComplete="off" placeholder={c.ssn_masked ? 'Replace SSN (9 digits)' : 'Add SSN (9 digits)'} value={p.ssn} onChange={set('ssn')} />}
+        {c.ssn_masked && <div className="row"><code className="ssn">{revealed ?? c.ssn_masked}</code>{can('crm.pii') && !revealed && <button className="btn sm btn-ghost" onClick={reveal}>Reveal</button>}</div>}
+        {!ro && <input aria-label={c.ssn_masked ? 'Replace SSN' : 'SSN'} inputMode="numeric" autoComplete="off" placeholder={c.ssn_masked ? 'Replace SSN (9 digits)' : '9 digits'} value={p.ssn} onChange={set('ssn')} />}
       </Field>
       <Field label="Address"><input disabled={ro} aria-label="Street" placeholder="Street" value={p.address_line1} onChange={set('address_line1')} /><input disabled={ro} aria-label="Apt or suite" placeholder="Apt / suite" value={p.address_line2} onChange={set('address_line2')} /></Field>
       <div className="form-grid three">
@@ -133,50 +278,33 @@ function ProfileCard({ file, onSaved, onError }: { file: any; onSaved: () => voi
         <Field label="State"><input disabled={ro} maxLength={2} value={p.state} onChange={set('state')} /></Field>
         <Field label="ZIP"><input disabled={ro} inputMode="numeric" value={p.postal_code} onChange={set('postal_code')} /></Field>
       </div>
+      <div className="slf-sect">Income / Expenses</div>
       <div className="cf-money">
         <div><span>Income</span><b>{money(file.budget.income_minor)}</b></div>
         <div><span>Expenses</span><b>{money(file.budget.expenses_minor)}</b></div>
         <div><span>Net</span><b className={file.budget.net_minor < 0 ? 'bad-text' : 'ok-text'}>{money(file.budget.net_minor)}</b></div>
       </div>
-      {!ro && <button className="btn btn-gold wide" disabled={busy || !p.first_name.trim()} onClick={save}>{busy ? 'Saving…' : 'Save profile'}</button>}
+      {!ro && <Field label="Notes"><textarea rows={3} placeholder="Add a note…" value={p.note} onChange={set('note')} /></Field>}
+      {!ro && <button className="btn btn-gold wide" disabled={busy || missing.length > 0} title={missing.length ? `Required: ${missing.join(', ')}` : undefined} onClick={save}>{busy ? 'Saving…' : 'Save Profile'}</button>}
+      {!ro && missing.length > 0 && <p className="small bad-text">Required: {missing.join(', ')}</p>}
       <p className="muted small">Created {when(c.created_at)} · Updated {when(c.updated_at)}</p>
-    </aside>
+    </div>
   );
 }
 
-function AddAlert({ leadId, onDone, onError }: { leadId: string; onDone: () => void; onError: (e: unknown) => void }) {
-  const [open, setOpen] = useState(false); const [body, setBody] = useState(''); const [severity, setSeverity] = useState('info');
-  if (!open) return <button className="btn" onClick={() => setOpen(true)}>Add alert</button>;
-  return <span className="row"><input aria-label="Alert text" placeholder="Alert for anyone opening this file" value={body} onChange={(e) => setBody(e.target.value)} />
+function AddAlert({ leadId, onDone, onCancel, onError }: { leadId: string; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
+  const [body, setBody] = useState(''); const [severity, setSeverity] = useState('info');
+  return <div className="slf-addalert row wrap"><input aria-label="Alert text" placeholder="Alert shown to anyone who opens this file" value={body} onChange={(e) => setBody(e.target.value)} />
     <select aria-label="Alert severity" value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="info">info</option><option value="warning">warning</option><option value="critical">critical</option></select>
-    <button className="btn sm btn-gold" disabled={!body.trim()} onClick={async () => { try { await api(`/crm/clients/${leadId}/alerts`, { body: { body: body.trim(), severity } }); setOpen(false); setBody(''); onDone(); } catch (e) { onError(e); } }}>Save</button>
-    <button className="btn sm btn-ghost" onClick={() => setOpen(false)}>Cancel</button></span>;
+    <button className="btn sm btn-gold" disabled={!body.trim()} onClick={async () => { try { await api(`/crm/clients/${leadId}/alerts`, { body: { body: body.trim(), severity } }); onDone(); } catch (e) { onError(e); } }}>Save alert</button>
+    <button className="btn sm btn-ghost" onClick={onCancel}>Cancel</button></div>;
 }
 
-const HISTORY_FILTERS: [string, string[]][] = [['All', []], ['Calls', ['call']], ['Emails', ['email']], ['SMS', ['sms']], ['Notes', ['note', 'meeting']], ['Debts', ['debt']], ['Budget', ['budget']],
-  ['Program', ['enrollment']], ['Settlements', ['settlement']], ['Alerts', ['alert']], ['Profile', ['profile', 'status_change', 'system']]];
-function History({ leadId, items, onChange, onError }: { leadId: string; items: any[]; onChange: () => void; onError: (e: unknown) => void }) {
-  const { can } = useApp(); const [filter, setFilter] = useState('All'); const [q, setQ] = useState(''); const [kind, setKind] = useState('note'); const [body, setBody] = useState('');
-  const shown = useMemo(() => {
-    const kinds = HISTORY_FILTERS.find(([k]) => k === filter)![1];
-    return items.filter((h) => (!kinds.length || kinds.includes(h.kind)) && (!q || h.body.toLowerCase().includes(q.toLowerCase())));
-  }, [items, filter, q]);
-  const log = async () => { try { await api(`/crm/leads/${leadId}/activities`, { body: { kind, body: body.trim() } }); setBody(''); onChange(); } catch (e) { onError(e); } };
-  return <Panel>
-    {can('crm.write') && <div className="row wrap cf-log"><select aria-label="Activity type" value={kind} onChange={(e) => setKind(e.target.value)}>{['note', 'call', 'email', 'sms', 'meeting'].map((k) => <option key={k} value={k}>{k === 'sms' ? 'SMS' : k}</option>)}</select>
-      <input aria-label="Activity details" placeholder={kind === 'call' ? 'Call summary — outcome, next step' : 'Add a note…'} value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && body.trim()) log(); }} />
-      <button className="btn" disabled={!body.trim()} onClick={log}>Log</button></div>}
-    <div className="row wrap chips" role="group" aria-label="Filter history">{HISTORY_FILTERS.map(([k]) => <button key={k} className={`chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>{k}</button>)}
-      <input aria-label="Search this client's history" placeholder="Search this contact's records…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-    {shown.length === 0 ? <Empty>Nothing here yet.</Empty> : <ul className="timeline">{shown.map((h) => <li key={h.id}><Badge tone={h.actor_type === 'customer' ? 'cyan' : 'muted'}>{h.kind}</Badge> {h.body}
-      <time>{when(h.created_at)}{h.actor_type === 'customer' ? ' · client (portal)' : h.actor_name ? ` · ${h.actor_name}` : ''}</time></li>)}</ul>}
-  </Panel>;
-}
-
-function Debts({ leadId, debts, run }: { leadId: string; debts: any[]; run: Run }) {
+function Debts({ leadId, debts, run, only, defaultKind = 'credit_card', dv }: { leadId: string; debts: any[]; run: Run; only?: (d: any) => boolean; defaultKind?: string; dv: boolean }) {
   const { can } = useApp();
-  const blank = { kind: 'credit_card', creditor_name: '', collector_name: '', account_last4: '', current_balance: '', original_balance: '', apr: '', monthly_payment: '', servicer: '', loan_program: '', repayment_plan: '', loan_status: '' };
+  const blank = { kind: defaultKind, creditor_name: '', collector_name: '', account_last4: '', current_balance: '', original_balance: '', apr: '', monthly_payment: '', servicer: '', loan_program: '', repayment_plan: '', loan_status: '' };
   const [d, setD] = useState<any>(null);
+  const list = only ? debts.filter(only) : debts;
   const student = d?.kind?.startsWith('student_loan');
   const add = () => run(async () => {
     const body: any = { kind: d.kind, creditor_name: d.creditor_name.trim(), current_balance_minor: toMinor(d.current_balance) };
@@ -188,15 +316,16 @@ function Debts({ leadId, debts, run }: { leadId: string; debts: any[]; run: Run 
     if (student) for (const k of ['servicer', 'loan_program', 'repayment_plan', 'loan_status']) if (d[k]) body[k] = d[k];
     await api(`/crm/clients/${leadId}/debts`, { body }); setD(null);
   }, 'Debt added');
-  return <Panel actions={can('crm.write') && !d && <button className="btn btn-gold" onClick={() => setD(blank)}>Add debt</button>}>
+  return <div className="slf-pane">
+    {can('crm.write') && !d && <div className="row"><button className="btn sm btn-gold" onClick={() => setD(blank)}>{defaultKind.startsWith('student_loan') ? 'Add loan' : 'Add debt'}</button></div>}
     {d && <div className="note"><div className="form-grid">
       <Field label="Type"><select aria-label="Debt type" value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value, loan_program: '' })}>{DEBT_KINDS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
-      <Field label="Creditor *"><input value={d.creditor_name} onChange={(e) => setD({ ...d, creditor_name: e.target.value })} /></Field>
+      <Field label={student ? 'Lender / holder *' : 'Creditor *'}><input value={d.creditor_name} onChange={(e) => setD({ ...d, creditor_name: e.target.value })} /></Field>
       <Field label="Collector / agency"><input value={d.collector_name} onChange={(e) => setD({ ...d, collector_name: e.target.value })} /></Field>
       <Field label="Account — last 4 only" hint="Full account numbers are never stored."><input inputMode="numeric" maxLength={4} value={d.account_last4} onChange={(e) => setD({ ...d, account_last4: e.target.value.replace(/\D/g, '') })} /></Field>
       <Field label="Current balance *"><input inputMode="decimal" placeholder="0.00" value={d.current_balance} onChange={(e) => setD({ ...d, current_balance: e.target.value })} /></Field>
       <Field label="Original balance"><input inputMode="decimal" value={d.original_balance} onChange={(e) => setD({ ...d, original_balance: e.target.value })} /></Field>
-      <Field label="APR %"><input inputMode="decimal" value={d.apr} onChange={(e) => setD({ ...d, apr: e.target.value })} /></Field>
+      <Field label={student ? 'Interest rate %' : 'APR %'}><input inputMode="decimal" value={d.apr} onChange={(e) => setD({ ...d, apr: e.target.value })} /></Field>
       <Field label="Monthly payment"><input inputMode="decimal" value={d.monthly_payment} onChange={(e) => setD({ ...d, monthly_payment: e.target.value })} /></Field>
       {student && <>
         <Field label="Servicer"><input value={d.servicer} onChange={(e) => setD({ ...d, servicer: e.target.value })} /></Field>
@@ -205,26 +334,27 @@ function Debts({ leadId, debts, run }: { leadId: string; debts: any[]; run: Run 
         <Field label="Loan status"><select aria-label="Loan status" value={d.loan_status} onChange={(e) => setD({ ...d, loan_status: e.target.value })}><option value="">—</option>{LOAN_STATUSES.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></Field>
       </>}
     </div>
-      <div className="row"><button className="btn btn-gold" disabled={d.creditor_name.trim().length < 2 || !(toMinor(d.current_balance) >= 0)} onClick={add}>Save debt</button><button className="btn btn-ghost" onClick={() => setD(null)}>Cancel</button></div></div>}
-    {debts.length === 0 ? <Empty>No debts recorded. Add each creditor to build the program.</Empty> :
-      <table className="table"><thead><tr><th>Creditor</th><th>Type</th><th>Acct</th><th className="num">Balance</th><th className="num">APR</th><th>Detail</th><th>Status</th>{can('crm.write') && <th />}</tr></thead>
-        <tbody>{debts.map((x) => <tr key={x.id}><td><b>{x.creditor_name}</b>{x.collector_name && <><br /><small className="muted">via {x.collector_name}</small></>}</td><td>{label(x.kind)}</td><td>{x.account_last4 ? `…${x.account_last4}` : '—'}</td>
+      <div className="row"><button className="btn btn-gold" disabled={d.creditor_name.trim().length < 2 || !(toMinor(d.current_balance) >= 0)} onClick={add}>Save</button><button className="btn btn-ghost" onClick={() => setD(null)}>Cancel</button></div></div>}
+    {list.length === 0 ? <Empty>Nothing recorded yet.</Empty> :
+      <table className="table"><thead><tr><th>Creditor</th><th>Type</th><th>Acct</th><th className="num">Balance</th><th className="num">Rate</th><th>Detail</th><th>Status</th>{dv && <th>Validation</th>}{can('crm.write') && <th />}</tr></thead>
+        <tbody>{list.map((x) => <tr key={x.id}><td><b>{x.creditor_name}</b>{x.collector_name && <><br /><small className="muted">via {x.collector_name}</small></>}</td><td>{label(x.kind)}</td><td>{x.account_last4 ? `…${x.account_last4}` : '—'}</td>
           <td className="num">{money(x.current_balance_minor)}{x.enrolled_balance_minor != null && x.enrolled_balance_minor !== x.current_balance_minor && <><br /><small className="muted">enrolled {money(x.enrolled_balance_minor)}</small></>}</td>
           <td className="num">{x.apr_bp != null ? `${(x.apr_bp / 100).toFixed(2)}%` : '—'}</td>
           <td className="small">{x.kind.startsWith('student_loan') ? [x.servicer, x.loan_program && label(x.loan_program), x.repayment_plan && label(x.repayment_plan), x.loan_status && label(x.loan_status)].filter(Boolean).join(' · ') : x.delinquency_days ? `${x.delinquency_days} days late` : ''}</td>
           <td><Badge tone={debtTone(x.status)}>{label(x.status)}</Badge></td>
+          {dv && <td><Badge tone={valTone(x.validation_status)}>{label(x.validation_status)}</Badge></td>}
           {can('crm.write') && <td>{x.status === 'pending_review' && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/debts/${x.id}`, { method: 'PATCH', body: { status: 'excluded' } }), 'Debt excluded')}>Exclude</button>}
             {x.status === 'excluded' && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/debts/${x.id}`, { method: 'PATCH', body: { status: 'pending_review' } }))}>Include</button>}</td>}</tr>)}</tbody></table>}
-  </Panel>;
+  </div>;
 }
 
 function Budget({ leadId, budget, run }: { leadId: string; budget: any; run: Run }) {
   const { can } = useApp(); const [b, setB] = useState({ direction: 'income', category: 'wages', label: '', amount: '' });
   const cats = b.direction === 'income' ? INCOME : EXPENSE;
   const lines = (dir: string) => budget.items.filter((i: any) => i.direction === dir);
-  return <Panel>
+  return <div className="slf-pane"><p className="slf-hint">Budget analysis: monthly income and expenses. Program deposits must fit inside the surplus.</p>
     <div className="stat-grid wide"><Stat label="Monthly income" value={money(budget.income_minor)} /><Stat label="Monthly expenses" value={money(budget.expenses_minor)} />
-      <Stat label="Available for program" value={money(budget.net_minor)} tone={budget.net_minor < 0 ? 'bad' : undefined} hint="Enrollment deposits must fit inside this surplus" /></div>
+      <Stat label="Available for program" value={money(budget.net_minor)} tone={budget.net_minor < 0 ? 'bad' : undefined} /></div>
     {can('crm.write') && <div className="row wrap">
       <select aria-label="Income or expense" value={b.direction} onChange={(e) => setB({ ...b, direction: e.target.value, category: e.target.value === 'income' ? 'wages' : 'housing' })}><option value="income">Income</option><option value="expense">Expense</option></select>
       <select aria-label="Budget category" value={b.category} onChange={(e) => setB({ ...b, category: e.target.value })}>{cats.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select>
@@ -235,7 +365,7 @@ function Budget({ leadId, budget, run }: { leadId: string; budget: any; run: Run
     <div className="cf-two">{(['income', 'expense'] as const).map((dir) => <div key={dir}><h4>{dir === 'income' ? 'Income' : 'Expenses'}</h4>
       {lines(dir).length === 0 ? <p className="muted small">None.</p> : <table className="table"><tbody>{lines(dir).map((i: any) => <tr key={i.id}><td>{i.label}<br /><small className="muted">{label(i.category)}</small></td><td className="num">{money(i.amount_minor)}</td>
         {can('crm.write') && <td><button className="btn sm btn-ghost" aria-label={`Remove ${i.label}`} onClick={() => run(() => api(`/crm/budget/${i.id}`, { method: 'DELETE' }))}>Remove</button></td>}</tr>)}</tbody></table>}</div>)}</div>
-  </Panel>;
+  </div>;
 }
 
 function Program({ leadId, file, run }: { leadId: string; file: any; run: Run }) {
@@ -245,12 +375,11 @@ function Program({ leadId, file, run }: { leadId: string; file: any; run: Run })
   const open = e && ['draft', 'active', 'paused'].includes(e.status);
   const start = () => setForm({ program: file.client.file_type === 'student_loan' ? 'student_loan' : file.client.file_type === 'mca_debt_resolution' ? 'mca_debt_resolution' : 'debt_settlement',
     term_months: '36', first_deposit_date: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10), deposit: '', fee_pct: '25', debt_ids: eligible.map((d: any) => d.id), override: '' });
-  const selected = form ? eligible.filter((d: any) => form.debt_ids.includes(d.id)) : [];
-  const selTotal = selected.reduce((s: number, d: any) => s + d.current_balance_minor, 0);
+  const selTotal = form ? eligible.filter((d: any) => form.debt_ids.includes(d.id)).reduce((s: number, d: any) => s + d.current_balance_minor, 0) : 0;
   const dep = form ? toMinor(form.deposit) : 0;
   const fits = !!form && dep > 0 && file.budget.items.length > 0 && file.budget.net_minor >= dep;
   const act = (a: string, past: string, body: any = {}) => run(() => api(`/crm/enrollments/${e.id}/${a}`, { body }), `Enrollment ${past}`);
-  return <Panel>
+  return <div className="slf-pane"><p className="slf-hint">Enrollment and deposit schedule. Fees are earned only on settled debts.</p>
     {!open && !form && <>
       {e && <p className="muted">Previous enrollment {label(e.status)}{e.cancel_reason ? ` — ${e.cancel_reason}` : ''}.</p>}
       {eligible.length === 0 ? <Empty>Add the client's debts first; enrollment uses debts that are pending review.</Empty>
@@ -265,7 +394,7 @@ function Program({ leadId, file, run }: { leadId: string; file: any; run: Run })
       </div>
       <h4>Debts to enroll — {money(selTotal)}</h4>
       <div className="stack">{eligible.map((d: any) => <label key={d.id} className="check"><input type="checkbox" checked={form.debt_ids.includes(d.id)} onChange={(x) => setForm({ ...form, debt_ids: x.target.checked ? [...form.debt_ids, d.id] : form.debt_ids.filter((i: string) => i !== d.id) })} /> {d.creditor_name} — {money(d.current_balance_minor)}</label>)}</div>
-      {dep > 0 && <p className={fits ? 'ok-text' : 'bad-text'}>{file.budget.items.length === 0 ? 'No budget on file — complete the Budget tab, or give an override reason.' : fits ? `Fits the budget: ${money(dep)} of ${money(file.budget.net_minor)} monthly surplus.` : `Exceeds the monthly surplus of ${money(file.budget.net_minor)}.`}</p>}
+      {dep > 0 && <p className={fits ? 'ok-text' : 'bad-text'}>{file.budget.items.length === 0 ? 'No budget on file — complete Budget Analysis, or give an override reason.' : fits ? `Fits the budget: ${money(dep)} of ${money(file.budget.net_minor)} monthly surplus.` : `Exceeds the monthly surplus of ${money(file.budget.net_minor)}.`}</p>}
       {dep > 0 && !fits && <Field label="Affordability override reason (audited)"><input value={form.override} onChange={(x) => setForm({ ...form, override: x.target.value })} /></Field>}
       <div className="row"><button className="btn btn-gold" disabled={!form.debt_ids.length || !(dep > 0) || (!fits && form.override.trim().length < 10)} onClick={() => run(async () => {
         await api(`/crm/clients/${leadId}/enrollment`, { body: { program: form.program, term_months: Number(form.term_months), first_deposit_date: form.first_deposit_date, monthly_deposit_minor: dep,
@@ -290,15 +419,16 @@ function Program({ leadId, file, run }: { leadId: string; file: any; run: Run })
           <td><Badge tone={x.status === 'cleared' ? 'ok' : x.status === 'returned' ? 'bad' : 'muted'}>{x.status}</Badge></td>
           {can('finance.post') && e.status === 'active' && <td>{x.status === 'scheduled' && <span className="row">{(['cleared', 'returned', 'skipped'] as const).map((s) => <button key={s} className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/deposits/${x.id}/status`, { body: { status: s } }), `Deposit #${x.seq} ${s}`)}>{s}</button>)}</span>}</td>}</tr>)}</tbody></table>
     </>}
-  </Panel>;
+  </div>;
 }
 
 function Settlements({ file, run }: { file: any; run: Run }) {
   const { can } = useApp();
   const negotiable = file.debts.filter((d: any) => ['enrolled', 'in_negotiation'].includes(d.status));
   const [o, setO] = useState<any>(null); const [accepting, setAccepting] = useState<string | null>(null); const [auth, setAuth] = useState({ method: 'recorded_call', ref: '' });
-  return <Panel actions={can('crm.write') && negotiable.length > 0 && !o && <button className="btn btn-gold" onClick={() => setO({ debt_id: negotiable[0].id, amount: '', installments: '1', first: '', expires: '', notes: '' })}>Record offer</button>}>
-    {file.enrollment?.status !== 'active' && <p className="muted small">Settlements can be accepted once the program enrollment is active.</p>}
+  return <div className="slf-pane"><p className="slf-hint">Settlement offers. Accepting requires the client's recorded authorization and enough projected savings.</p>
+    {file.enrollment?.status !== 'active' && <p className="muted small">Settlements can be accepted once the enrollment is active.</p>}
+    {can('crm.write') && negotiable.length > 0 && !o && <div className="row"><button className="btn sm btn-gold" onClick={() => setO({ debt_id: negotiable[0].id, amount: '', installments: '1', first: '', expires: '', notes: '' })}>Record offer</button></div>}
     {o && <div className="note"><div className="form-grid">
       <Field label="Debt"><select aria-label="Debt" value={o.debt_id} onChange={(e) => setO({ ...o, debt_id: e.target.value })}>{negotiable.map((d: any) => <option key={d.id} value={d.id}>{d.creditor_name} — {money(d.current_balance_minor)}</option>)}</select></Field>
       <Field label="Settlement amount"><input inputMode="decimal" value={o.amount} onChange={(e) => setO({ ...o, amount: e.target.value })} /></Field>
@@ -325,6 +455,6 @@ function Settlements({ file, run }: { file: any; run: Run }) {
               <button className="btn sm btn-ghost" onClick={() => setAccepting(null)}>Cancel</button></span>
             : <span className="row"><button className="btn sm" disabled={file.enrollment?.status !== 'active' || x.funding?.covered === false} title={x.funding?.covered === false ? 'Projected savings do not cover this offer' : file.enrollment?.status !== 'active' ? 'Activate the enrollment first' : undefined} onClick={() => setAccepting(x.id)}>Accept…</button>
               <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/offers/${x.id}/reject`, { body: {} }), 'Offer rejected')}>Reject</button></span>)}</td></tr>)}</tbody></table>}
-    <p className="muted small">Clients can also review and approve offers themselves in the client portal; that approval is recorded as their authorization.</p>
-  </Panel>;
+    <p className="muted small">Clients can also approve offers in the client portal; that approval is recorded as their authorization.</p>
+  </div>;
 }

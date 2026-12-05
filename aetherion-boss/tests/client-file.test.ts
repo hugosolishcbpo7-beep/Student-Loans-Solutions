@@ -151,6 +151,66 @@ describe('Client File — debts, budget, enrollment, settlements', () => {
   });
 });
 
+describe('Debt validation files', () => {
+  const daysAgo = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  it('tracks the request, the derived 30-day window, the response, and lapses only after the window closes', async () => {
+    const l = await newLead(staff, 'Validation');
+    await staff.patch(`/api/crm/clients/${l.id}/profile`).send({ file_type: 'debt_validation' }).expect(200);
+    const old = (await staff.post(`/api/crm/clients/${l.id}/debts`).send({ kind: 'collection', creditor_name: 'Original Card Co', collector_name: 'ABC Recovery', current_balance_minor: 250_000 }).expect(201)).body;
+    const fresh = (await staff.post(`/api/crm/clients/${l.id}/debts`).send({ kind: 'medical', creditor_name: 'City Hospital', current_balance_minor: 90_000 }).expect(201)).body;
+    const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+
+    await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'response', result: 'validated' }).expect(409);   // nothing requested yet
+    await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'request', date: tomorrow }).expect(400);
+    const r = (await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'request', date: daysAgo(40), notes: 'Certified mail 9407' }).expect(200)).body;
+    expect(r.validation_status).toBe('requested');
+    expect(String(r.validation_due_on).slice(0, 10)).toBe(daysAgo(10));                                              // requested + 30 days
+    await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'request' }).expect(409);                   // already open
+    await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'response', result: 'validated', date: daysAgo(41) }).expect(400);   // before request
+
+    await staff.post(`/api/crm/debts/${fresh.id}/validation`).send({ action: 'request' }).expect(200);
+    expect((await staff.post(`/api/crm/debts/${fresh.id}/validation`).send({ action: 'no_response' }).expect(409)).body.error.message).toContain('open until');
+
+    const f1 = await file(staff, l.id);
+    expect(f1.validation).toMatchObject({ requested: 2, overdue: 1 });
+    expect(f1.client.file_type).toBe('debt_validation');
+
+    await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'no_response' }).expect(200);             // window closed 10 days ago
+    await staff.post(`/api/crm/debts/${fresh.id}/validation`).send({ action: 'response', result: 'not_validated', notes: 'Collector could not produce the contract' }).expect(200);
+    const f2 = await file(staff, l.id);
+    expect(f2.validation).toMatchObject({ requested: 0, overdue: 0, not_validated: 2 });
+    expect(f2.debts.find((d: any) => d.id === fresh.id).validation_notes).toContain('could not produce');
+    expect(f2.history.filter((h: any) => h.body.startsWith('Validation requested') || h.body.startsWith('No validation response') || h.body.startsWith('Validation response')).length).toBe(4);
+    await staff.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'request' }).expect(200);                    // can re-request after a lapse
+    await other.post(`/api/crm/debts/${old.id}/validation`).send({ action: 'no_response' }).expect(404);              // other tenant
+  });
+
+  it('portfolio views roll up creditors, enrollments and settlements across clients (tenant-scoped)', async () => {
+    const cred = (await staff.get('/api/crm/portfolio/creditors').expect(200)).body;
+    const bank = cred.find((c: any) => c.creditor_name === 'Example Bank');
+    expect(bank).toMatchObject({ settled: 1, avg_reduction_pct: 55 });
+    const enr = (await staff.get('/api/crm/portfolio/enrollments?status=active').expect(200)).body;
+    expect(enr.some((e: any) => e.lead_id === leadId && e.cleared === 1 && e.client_no.startsWith('CL-'))).toBe(true);
+    expect((await staff.get('/api/crm/portfolio/settlements?status=accepted').expect(200)).body.some((o: any) => o.creditor_name === 'Example Bank')).toBe(true);
+    await staff.get('/api/crm/portfolio/settlements?status=bogus').expect(400);
+    expect((await other.get('/api/crm/portfolio/creditors').expect(200)).body.some((c: any) => c.creditor_name === 'Example Bank')).toBe(false);
+  });
+
+  it('company assignment accepts only businesses of this tenant', async () => {
+    const otherBiz = (await other.get('/api/tenant/structure').expect(200)).body.businesses[0];
+    if (otherBiz) await staff.patch(`/api/crm/clients/${leadId}/profile`).send({ business_id: otherBiz.id }).expect(400);
+    const mine = (await staff.get('/api/tenant/structure').expect(200)).body.businesses[0];
+    await staff.patch(`/api/crm/clients/${leadId}/profile`).send({ business_id: mine.id }).expect(200);
+    expect((await file(staff)).client.business_id).toBe(mine.id);
+  });
+
+  it('the client file returns linked documents, agreements, campaign and portal status', async () => {
+    const f = await file(staff);
+    expect(f).toHaveProperty('documents'); expect(f).toHaveProperty('agreements');
+    expect(f.client).toHaveProperty('campaign_name'); expect(typeof f.client.has_portal).toBe('boolean');
+  });
+});
+
 describe('Consumer portal — own program, approve own settlement', () => {
   let medicalOffer: any; let strangerOffer: any;
   beforeAll(async () => {
