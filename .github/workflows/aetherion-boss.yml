@@ -36,6 +36,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Operational PocketBase scan (must find no runtime dependency)
+        run: bash scripts/check-no-pocketbase.sh
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -56,6 +59,10 @@ jobs:
       - name: Install Aetherion dependencies
         working-directory: aetherion-boss
         run: npm ci --no-audit --no-fund
+
+      - name: Confirm the PocketBase SDK is not installed
+        working-directory: aetherion-boss
+        run: test ! -e node_modules/pocketbase
 
       - name: Create isolated CI databases and credentials
         working-directory: aetherion-boss
@@ -84,6 +91,15 @@ jobs:
       - name: Build production client
         working-directory: aetherion-boss
         run: npm run build
+
+      - name: Inspect the built client bundle for PocketBase code or endpoints
+        working-directory: aetherion-boss
+        run: |
+          test -d client/dist
+          if grep -rIilE "pocketbase|/api/collection[s]/|pb_data" client/dist; then
+            echo "PocketBase code or endpoint found in the client bundle"; exit 1
+          fi
+          echo "Client bundle contains no PocketBase SDK or endpoints"
 
       - name: Smoke-test the running application
         working-directory: aetherion-boss

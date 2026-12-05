@@ -20,5 +20,5 @@ app.use(
 	}),
 );
 
-// PocketBase realtime feed removed (first-party Aetherion replaces it): the server runs with no channels.
+// No legacy realtime feed: live updates are served by Aetherion BOSS; this website server runs with no channels.
 export const realtime = createRealtimeServer({ definition: null });

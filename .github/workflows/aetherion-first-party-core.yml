@@ -1,11 +1,22 @@
-name: Aetherion first-party core
+name: Aetherion public website
+
+# The public website (apps/web) has no database. Inquiries go to the Aetherion BOSS intake API; sign-in, the CRM
+# and agreement signing are served by Aetherion BOSS (PostgreSQL). PocketBase is retired.
 
 on:
   push:
     branches:
+      - aetherion/boss-sunstudio-postgres
       - feature/aetherion-first-party-core
+    paths:
+      - "apps/web/**"
+      - "package.json"
+      - "bun.lock"
+      - "scripts/check-no-pocketbase.sh"
+      - ".github/workflows/aetherion-first-party-core.yml"
   pull_request:
     branches:
+      - main
       - feature/aetherion-first-party-core
   workflow_dispatch:
 
@@ -13,30 +24,18 @@ permissions:
   contents: read
 
 jobs:
-  postgres-validation:
-    name: PostgreSQL migrations and application checks
+  website:
+    name: PocketBase scan, tests, typecheck, lint, build and bundle inspection
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: aetherion
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: aetherion-ci-only-not-for-production
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d aetherion"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     env:
-      DATABASE_ADMIN_URL: postgresql://postgres:aetherion-ci-only-not-for-production@127.0.0.1:5432/aetherion
       CI: "true"
     steps:
-      - name: Check out development branch
+      - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Operational PocketBase scan (must find no runtime dependency)
+        run: bash scripts/check-no-pocketbase.sh
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -48,44 +47,32 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install workspace dependencies
-        run: bun install
+      - name: Install workspace dependencies (lockfile must be current)
+        run: bun install --frozen-lockfile
 
-      - name: Generate isolated database credentials
-        shell: bash
-        run: |
-          runtime_password="$(openssl rand -hex 32)"
-          migrator_password="$(openssl rand -hex 32)"
-          {
-            echo "AETHERION_RUNTIME_DB_PASSWORD=$runtime_password"
-            echo "AETHERION_MIGRATOR_DB_PASSWORD=$migrator_password"
-            echo "DATABASE_URL=postgresql://aetherion_runtime:${runtime_password}@127.0.0.1:5432/aetherion"
-            echo "MIGRATOR_DATABASE_URL=postgresql://aetherion_migrator:${migrator_password}@127.0.0.1:5432/aetherion"
-          } >> "$GITHUB_ENV"
+      - name: Confirm the PocketBase SDK is not installed
+        run: test ! -e node_modules/pocketbase && test ! -e apps/web/node_modules/pocketbase
 
-      - name: Provision least-privilege database roles
-        run: psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 -f ops/postgres/provision-roles.sql
-
-      - name: Apply first-party database migrations
-        working-directory: apps/web
-        run: bun run db:migrate
-
-      - name: Verify runtime role and row-level security
-        working-directory: apps/web
-        run: bun run db:verify
-
-      - name: Run unit and repository tests
+      - name: Run website tests
         working-directory: apps/web
         run: bun run test
 
-      - name: Type-check application
+      - name: Type-check website
         working-directory: apps/web
         run: bun run typecheck
 
-      - name: Lint application
+      - name: Lint website
         working-directory: apps/web
         run: bun run lint
 
-      - name: Build production application
+      - name: Build production website
         working-directory: apps/web
         run: bun run build
+
+      - name: Inspect the built bundle for PocketBase code or endpoints
+        run: |
+          test -d dist/apps/web
+          if grep -rIilE "pocketbase|/api/collection[s]/|pb_data" dist/apps/web; then
+            echo "PocketBase code or endpoint found in the production bundle"; exit 1
+          fi
+          echo "Production bundle contains no PocketBase SDK or endpoints"

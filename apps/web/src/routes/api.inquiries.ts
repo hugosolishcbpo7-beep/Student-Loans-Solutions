@@ -1,5 +1,5 @@
 /**
- * Website inquiries → Aetherion BOSS public intake (first-party; replaces the PocketBase 'leads' collection).
+ * Website inquiries → Aetherion BOSS public intake (first-party, PostgreSQL).
  * The intake key and Aetherion address are server-side environment values; they never reach the browser.
  */
 import { withApi, apiError, json, readFormData } from '@/lib/api.server';

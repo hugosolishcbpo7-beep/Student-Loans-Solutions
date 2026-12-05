@@ -111,15 +111,20 @@ Removed: `apps/pocketbase/` (25 files); the website's PocketBase client, auth, C
 reset (44 files, commit `dfc792e`); the `pocketbase` npm package; PocketBase lint rules; PocketBase error parsing in
 `use-form-submission.ts`; PocketBase API URL patterns in `plugins/horizons-runtime/client.ts` (commit `2c7ee31`).
 
+Removed in the retirement milestone (see `docs/POCKETBASE_RETIREMENT.md`): the competing website database layer
+`apps/web/db/` (12 migrations, role script) and `apps/web/src/platform/` (pool, migration runner, identity and lead
+repositories, 7 tests), `apps/web/scripts/verify-db-role.mjs`, `ops/postgres/provision-roles.sql`, the website `pg`
+dependency, and the PocketBase importer commands in the ops CLI. The operational scan is `scripts/check-no-pocketbase.sh`
+and runs in both workflows.
+
 | Remaining reference | Classification | Reason |
 |---|---|---|
-| `aetherion-boss/server/src/ops/pocketbase-import.ts`, `ops/cli.ts`, `package.json` (`import:pocketbase*`), `migrations/006_legacy_pocketbase_import.sql`, `tests/pocketbase-import.test.ts`, `docs/POCKETBASE_MIGRATION.md` | LEGACY MIGRATION ONLY | One-time importer reading a copied `pb_data/data.db` (SQLite). Loaded only by the `import-pocketbase` / `verify-pocketbase` CLI commands; never imported by the server, website or build; no network connection to PocketBase. |
+| `aetherion-boss/legacy-migration/pocketbase/` (`importer.ts`, `cli.ts`), `package.json` (`legacy:pocketbase:*`), `migrations/006_legacy_pocketbase_import.sql`, `tests/pocketbase-import.test.ts`, `docs/POCKETBASE_MIGRATION.md` | LEGACY MIGRATION ONLY | Isolated one-time utility reading a copied `pb_data/data.db` (SQLite, read-only). Not imported by the server, client, ops CLI or website (enforced by the scan). Kept until the import is reconciled and approved. |
 | `aetherion-boss/server/src/auth/service.ts` (comment) | LEGACY MIGRATION ONLY | Imported accounts keep their bcrypt hash until first login, then are rehashed with Argon2id. |
 | `.gitignore` (`apps/pocketbase/pb_data/`) | LEGACY MIGRATION ONLY | Safeguard so a local copy of customer data is never committed. |
-| `apps/web/db/migrations/0001`, `0002`, `0006` (comments) | DOCUMENTATION ONLY | Comments in existing migrations. |
-| `apps/web/src/platform/db/postgres.server.ts` | DOCUMENTATION ONLY | Error text "PocketBase is not a fallback". |
-| `apps/web/server/app.ts`, `routes/aetherion.tsx`, `routes/api.inquiries.ts`, `intake.routes.ts`, `013_public_intake.sql`, `Tenants.tsx`, `intake.test.ts` | DOCUMENTATION ONLY | Comments stating first-party code replaces PocketBase. |
+| `aetherion-boss/server/src/modules/intake.routes.ts`, `013_public_intake.sql`, `client/src/pages/Tenants.tsx`, `tests/intake.test.ts` | DOCUMENTATION ONLY | Comments stating first-party code replaces PocketBase; no executable use. |
 | `README.md`, `aetherion-boss/README.md`, `docs/*.md`, `ops/postgres/README.md` | DOCUMENTATION ONLY | History and migration documentation; the master blueprint records the retirement decision. |
+| `apps/web` (all files) | — | No mentions remain. |
 | — | ACTIVE DEPENDENCY | **None found.** |
 
 ## Appendix B — Encryption key dependency inventory (part C)
@@ -144,17 +149,16 @@ that changes after recording is never expected. Before a fingerprint exists (fre
 accepted only when no existing data depends on that purpose (for example, a seed that stored only documents has only the
 file key). The server and the ops CLI both run the guard; key generation is then locked for the process.
 
-## Appendix C — Website workflow (`aetherion-first-party-core.yml`) investigation (part D)
+## Appendix C — Website workflow (`aetherion-first-party-core.yml`) (part D)
 
-- Triggers only on `feature/aetherion-first-party-core` (plus manual dispatch).
-- Manual run on this branch: <https://github.com/hugosolishcbpo7-beep/Student-Loans-Solutions/actions/runs/47497576275>.
-  **Failed** at "Apply first-party database migrations" (`role "aetherion_owner" does not exist`). Later steps (RLS
-  verification, unit tests, typecheck, lint, build) were **skipped**, not passed.
-- Cause: the workflow provisions runtime and migrator roles, but `apps/web/db` migrations reference an `aetherion_owner`
-  role. No file under `apps/web/db` or `apps/web/src/platform/db` changed on this branch; the failure is pre-existing.
-- What `apps/web/db` is: an earlier, second PostgreSQL design. Its only live use is `/api/health/ready`. No live route
-  reads or writes data through it; its CRM and identity repositories are used only by their own tests. It is an obsolete
-  parallel design kept alive by a health check. **Not deleted**; owner decision required.
+- History: manual run <https://github.com/hugosolishcbpo7-beep/Student-Loans-Solutions/actions/runs/47497576275>
+  **failed** at "Apply first-party database migrations" (`role "aetherion_owner" does not exist`); later steps were
+  **skipped**. The migrations it applied belonged to `apps/web/db`, a second PostgreSQL design whose only live use was
+  `/api/health/ready`.
+- Resolution: every capability of `apps/web/db` was accounted for in Aetherion BOSS (see `docs/POCKETBASE_RETIREMENT.md`),
+  the health check now probes Aetherion, and the layer was removed. The workflow now runs the operational PocketBase
+  scan, a frozen-lockfile install, the website tests, typecheck, lint, production build and a bundle inspection, and runs
+  on this branch when website files change.
 
 ## Appendix D — E-signature acceptance coverage (part B)
 

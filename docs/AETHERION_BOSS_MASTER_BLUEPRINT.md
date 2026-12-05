@@ -13,7 +13,7 @@
 >   Aetherion's first-party intake API (`POST /api/public/intake/inquiries`, per-business intake keys stored hashed);
 >   `/login`, `/crm` and `/sign/:token` forward to Aetherion (`AETHERION_PUBLIC_URL`).
 > - Existing PocketBase data is **not** deleted by this change. It is moved with the tested importer
->   (`npm run import:pocketbase` in `aetherion-boss/`, see `aetherion-boss/docs/POCKETBASE_MIGRATION.md`) once the owner
+>   (`npm run legacy:pocketbase:import` in `aetherion-boss/`, see `aetherion-boss/docs/POCKETBASE_MIGRATION.md`) once the owner
 >   provides a copy of the production `pb_data` folder and approves the cut-over. Until then the production site keeps
 >   running its currently deployed version; nothing is deployed from this branch without owner approval.
 

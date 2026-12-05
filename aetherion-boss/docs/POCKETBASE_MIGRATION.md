@@ -15,7 +15,7 @@ PocketBase collections (from `apps/pocketbase/pb_migrations`): `users` (+`role`,
 `agreements` (legacy: plaintext `token`), `agreement_packets`, `agreement_audit_events`, `agreement_email_outbox`,
 `app_sessions`, `auth_challenges`, `user_mfa`, plus System Designer foundation collections.
 
-## Data mapping (implemented: `server/src/ops/pocketbase-import.ts`)
+## Data mapping (implemented: `legacy-migration/pocketbase/importer.ts` — isolated, not loaded by the application)
 
 | PocketBase | Aetherion (PostgreSQL) | Notes |
 |---|---|---|
@@ -39,10 +39,10 @@ detects changed sources; bookkeeping is invisible to tenant users.
 
 1. Back up PocketBase: stop it, copy `pb_data/` (database **and** `storage/`), and keep the copy offline.
 2. Back up Aetherion: `npm run backup` (encrypted, restore-verified).
-3. **Dry run** on a copy: `npm run import:pocketbase -- <copy>/data.db <copy>/storage --dry-run`. Review the report.
+3. **Dry run** on a copy: `npm run legacy:pocketbase:import -- <copy>/data.db <copy>/storage --dry-run`. Review the report.
 4. Freeze PocketBase writes (maintenance page on the old app).
-5. Import: `npm run import:pocketbase -- <copy>/data.db <copy>/storage`.
-6. Verify: `npm run import:pocketbase:verify -- <copy>/data.db` must report `ok: true`. Spot-check leads, agreements and logins.
+5. Import: `npm run legacy:pocketbase:import -- <copy>/data.db <copy>/storage`.
+6. Verify: `npm run legacy:pocketbase:verify -- <copy>/data.db` must report `ok: true`. Spot-check leads, agreements and logins.
 7. Point the public routes (`/login`, `/crm`, `/sign/*`, inquiry form) at Aetherion. Re-send any open legacy agreements.
 8. Keep PocketBase read-only for a defined rollback window (proposal: 14 days), then archive `pb_data` encrypted and remove
    `apps/pocketbase`, its scripts and the PocketBase client code from `apps/web`.

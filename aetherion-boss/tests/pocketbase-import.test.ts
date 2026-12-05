@@ -14,7 +14,7 @@ import request from 'supertest';
 import pg from 'pg';
 import { getCtx, makeUser, ownerClient } from './helpers.js';
 import { config } from '../server/src/config.js';
-import { importPocketBase, verifyImport } from '../server/src/ops/pocketbase-import.js';
+import { importPocketBase, verifyImport } from '../legacy-migration/pocketbase/importer.js';
 
 let ctx: Awaited<ReturnType<typeof getCtx>>;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-fixture-'));

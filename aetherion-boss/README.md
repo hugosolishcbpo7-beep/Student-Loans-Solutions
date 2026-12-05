@@ -40,8 +40,8 @@ Pick **Solis Holdings** in the top bar to work inside the business tenant.
 | `python3 tests/e2e/journeys.py` | 48 browser end-to-end checks in real Chrome against the running server |
 | `python3 tests/e2e/interaction_audit.py --base <url>` | Clicks every control on every page for every role at desktop/tablet/mobile; checks console, network, accessibility (axe-core), overflow. **Run against a restored copy** — it mutates data |
 | `npm run backup` / `npm run backup:verify -- <dir>` / `npm run restore -- <dir> <new_db>` | Encrypted backup, verified restore into a scratch DB, recovery into a NEW database |
-| `npm run import:pocketbase -- <pb_data/data.db> [pb_data/storage] [--dry-run]` | Move PocketBase data into Aetherion (idempotent; see docs/POCKETBASE_MIGRATION.md) |
-| `npm run import:pocketbase:verify -- <pb_data/data.db>` | Prove every PocketBase record is mapped to a live, unchanged Aetherion record |
+| `npm run legacy:pocketbase:import -- <pb_data/data.db> [pb_data/storage] [--dry-run]` | Move PocketBase data into Aetherion (idempotent; see docs/POCKETBASE_MIGRATION.md) |
+| `npm run legacy:pocketbase:verify -- <pb_data/data.db>` | Prove every PocketBase record is mapped to a live, unchanged Aetherion record |
 | `npm run typecheck` | TypeScript checks (server + client) |
 | `npm run outbox` | Read the encrypted local outbox (PIN codes, signing links) while external delivery is disabled |
 

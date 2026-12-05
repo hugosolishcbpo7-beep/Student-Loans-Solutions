@@ -24,9 +24,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { withPlatform, type Db } from '../db/pool.js';
-import { audit } from '../sentinel/audit.js';
-import { storeDocument } from '../modules/documents/store.js';
+import { withPlatform, type Db } from '../../server/src/db/pool.js';
+import { audit } from '../../server/src/sentinel/audit.js';
+import { storeDocument } from '../../server/src/modules/documents/store.js';
 
 export interface ImportOptions { dbPath: string; storageDir?: string; tenantSlug?: string; businessSlug?: string; dryRun?: boolean; actorId?: string | null }
 type Row = Record<string, any>;

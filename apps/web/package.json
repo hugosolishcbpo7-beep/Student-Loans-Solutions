@@ -9,9 +9,7 @@
     "start": "PORT=3000 node --env-file-if-exists=.env server.ts",
     "lint": "oxlint -c .oxlintrc.json --threads=1 --format default",
     "typecheck": "react-router typegen && tsc --noEmit --singleThreaded",
-    "db:migrate": "node --experimental-strip-types --disable-warning=ExperimentalWarning src/platform/db/migrate.ts",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/run-tests.mjs",
-    "db:verify": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/verify-db-role.mjs"
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/run-tests.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
@@ -72,8 +70,7 @@
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^1.1.2",
     "ws": "^8.18.3",
-    "zod": "^4.3.6",
-    "pg": "^8.16.3"
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@babel/generator": "^7.29.7",
@@ -93,7 +90,6 @@
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "7.0.2",
-    "vite": "^8.3.7",
-    "@types/pg": "^8.15.5"
+    "vite": "^8.3.7"
   }
 }

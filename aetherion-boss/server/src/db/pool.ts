@@ -4,8 +4,13 @@ import { config } from '../config.js';
 // Return bigint/numeric aggregates as strings → parse where needed.
 pg.types.setTypeParser(20, (v) => Number(v)); // int8 → number (amounts are minor units, safe below 2^53)
 
-/** Runtime pool: non-owner role, Row-Level Security always applies. */
-export const appPool = new pg.Pool({ connectionString: config.DATABASE_APP_URL, max: 15 });
+/** Runtime pool: non-owner role, Row-Level Security always applies.
+ *  connectionTimeoutMillis: during a network partition requests fail fast (503/500) instead of hanging. */
+export const appPool = new pg.Pool({ connectionString: config.DATABASE_APP_URL, max: 15, connectionTimeoutMillis: 5_000 });
+// An idle pooled connection that PostgreSQL drops (restart, failover, network loss) emits 'error' on the pool.
+// Without a listener Node treats it as unhandled and the whole server exits. The broken client is discarded by
+// the pool; new requests reconnect once PostgreSQL is reachable again. Only the message is logged (no URL).
+appPool.on('error', (e) => { console.error(`[aetherion-db] idle connection lost: ${e.message}`); });
 
 export type Db = pg.PoolClient;
 

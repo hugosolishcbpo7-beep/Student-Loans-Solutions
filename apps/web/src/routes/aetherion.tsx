@@ -1,5 +1,5 @@
 /**
- * Advisor login, the CRM workspace and agreement signing moved to Aetherion BOSS (first-party; PocketBase removed).
+ * Advisor login, the CRM workspace and agreement signing are served by Aetherion BOSS (first-party, PostgreSQL).
  * /login, /crm and /sign/:token forward to the matching Aetherion address configured in AETHERION_PUBLIC_URL.
  */
 import { redirect, useLoaderData, type LoaderFunctionArgs } from 'react-router';
