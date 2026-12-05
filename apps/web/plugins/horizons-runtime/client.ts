@@ -591,19 +591,10 @@ if (typeof window !== 'undefined') {
 	};
 
 	const BENIGN_FETCH_ERRORS = [
-		[/hcgi\/platform\/api\/collections\/.*auth-with-password.*/i, /Failed to authenticate/i],
 		[/hcgi\/api\//i, /Insufficient credits/i],
 		[/hcgi\/api\//i, /INTEGRATION_NOT_CONFIGURED/i],
 		// The store answers 403 while the merchant has reviews off; getProductReviews turns it into null.
 		[/\/v2\/channels\/[^/]+\/products\/[^/]+\/reviews/i, /Product reviews are not available/i],
-		// The PocketBase SDK re-establishes its SSE subscription itself after a restart
-		// or token refresh; the rejected reconnect attempts in between are churn.
-		[/hcgi\/platform\/api\/realtime/i, /Invalid realtime client|previous request authorization/i],
-		// Auth endpoints have tight brute-force limits that testing a login flow trips.
-		// Only there is a 429 benign: anywhere else it is almost always a fetch loop
-		// in app code (the general limit is 200 requests per 5 minutes), so it must
-		// stay a console.error for the fix loop to see.
-		[/hcgi\/platform\/api\/collections\/[^/]+\/(auth-with-|request-)/i, /Too Many Requests/i],
 	];
 
 	function isBenignFetchError(url, body) {
