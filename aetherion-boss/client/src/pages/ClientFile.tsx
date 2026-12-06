@@ -9,6 +9,7 @@ import { api, download, money, when } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, Stat, statusTone, useLoad } from '../components/ui';
 import { caseTone } from './Cases';
+import { AGREEMENT_LABEL, agreementTone } from '../agreementStatus';
 
 const FILE_TYPES: [string, string][] = [['general', 'General'], ['student_loan', 'Student Loan'], ['debt_settlement', 'Debt Settlement'], ['debt_validation', 'Debt Validation'], ['mca_financing', 'MCA Financing'],
   ['mca_debt_resolution', 'MCA Debt Resolution'], ['auto_refinance', 'Auto Refinance'], ['medical_bills', 'Medical Bills'], ['personal_loan', 'Personal Loan']];
@@ -95,7 +96,9 @@ export default function ClientFile() {
         <h1 className="slf-name">{c.first_name} {c.last_name} <span className="slf-id">{c.client_no}</span>
           <button className={`star ${f.data.favorite ? 'on' : ''}`} aria-pressed={f.data.favorite} aria-label={f.data.favorite ? 'Remove from favourites' : 'Add to favourites'}
             onClick={() => run(() => api(`/crm/clients/${id}/favorite`, { method: 'PUT', body: { favorite: !f.data.favorite } }))}>★</button></h1>
+        {c.agreement_status && <p className="slf-agreement">Service Agreement: <Badge tone={agreementTone(c.agreement_status)}>{AGREEMENT_LABEL[c.agreement_status] ?? c.agreement_status}</Badge> <small className="muted">{when(c.agreement_status_at)}</small></p>}
         <div className="slf-buttons">
+          {can('agreements.send') && <button className="btn sm slf-btn-gold" onClick={() => nav(`/agreements?lead=${id}`)}>Prepare Service Agreement</button>}
           {can('cases.write') && <button className="btn sm slf-btn-gold" onClick={() => setView('applications')}>+ New Case</button>}
           <button className="btn sm" onClick={exportFile}>Export</button>
           {can('crm.write') && <button className="btn sm slf-btn-danger" onClick={remove}>Delete</button>}

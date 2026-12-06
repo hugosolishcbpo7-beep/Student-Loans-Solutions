@@ -12,6 +12,10 @@
 > - `apps/pocketbase` and all PocketBase client code in `apps/web` are deleted. The public website posts inquiries to
 >   Aetherion's first-party intake API (`POST /api/public/intake/inquiries`, per-business intake keys stored hashed);
 >   `/login`, `/crm` and `/sign/:token` forward to Aetherion (`AETHERION_PUBLIC_URL`).
+> - **E-signature priority (2026-12-05):** the Student Loans Solutions workflow (website application → client record →
+>   bound Service Agreement → email through the business's own mail server → public signing link → signature → preserved
+>   PDF → CRM agreement status → administrator retrieval) is built and was run end to end live; see the compliance
+>   matrix (BP-7.4g, 7.4j–l, Appendix E) for evidence and remaining gaps (reminders, SMS, legal source packet).
 > - The owner confirmed (2026-12-05) that the retired system held no real customer records, so no data migration is
 >   required; the one-time import tooling has been removed. CI (`scripts/check-no-pocketbase.sh`) fails if it, its SDK,
 >   a second database or a second migration system ever returns. Nothing is deployed from this branch without owner approval.

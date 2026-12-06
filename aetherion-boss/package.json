@@ -18,7 +18,8 @@
     "backup": "tsx server/src/ops/cli.ts backup",
     "backup:verify": "tsx server/src/ops/cli.ts verify",
     "restore": "tsx server/src/ops/cli.ts restore",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "mail:test": "tsx server/src/ops/cli.ts mail-test"
   },
   "engines": {
     "node": ">=20"
@@ -29,6 +30,7 @@
     "dotenv": "^18.0.10",
     "express": "^4.22.3",
     "helmet": "^8.3.0",
+    "nodemailer": "10.5.0",
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
@@ -43,6 +45,7 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^4.17.25",
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

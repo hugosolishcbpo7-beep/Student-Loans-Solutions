@@ -105,8 +105,9 @@ describe('Customer portal', () => {
     expect((await customer.get('/api/portal/customer/agreements')).body[0].status).toBe('sent');
     const link = await customer.post(`/api/portal/customer/agreements/${pk.id}/sign`).send({});
     expect(link.body.signing_link).toContain('/sign/');
-    const otherLead = (await admin.post('/api/crm/leads').send({ first_name: 'Other', email: 'other.person@example.test' })).body.lead;
-    const pk2 = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: otherLead.id, values: { ...v, client_full_name: 'Other Person' }, client: { name: 'Other Person' } })).body;
+    const otherLead = (await admin.post('/api/crm/leads').send({ first_name: 'Other', last_name: 'Person', email: 'other.person@example.test' })).body.lead;
+    const pk2 = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: otherLead.id, values: { ...v, client_full_name: 'Other Person', client_email: 'other.person@example.test' }, client: { name: 'Other Person' } })).body;
+    expect(pk2.id).toBeTruthy();
     await admin.post(`/api/agreements/packets/${pk2.id}/send`).send({});
     expect((await customer.post(`/api/portal/customer/agreements/${pk2.id}/sign`).send({})).status).toBe(404);
   });

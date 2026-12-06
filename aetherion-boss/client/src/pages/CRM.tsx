@@ -4,6 +4,7 @@ import { api, when, download } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, PageHeader, Panel, statusTone, useLoad } from '../components/ui';
 import { NewCase, caseTone } from './Cases';
+import { AGREEMENT_LABEL, agreementTone } from '../agreementStatus';
 import { useNavigate, Link } from 'react-router-dom';
 
 const STATUSES = ['new', 'contacted', 'qualified', 'converted', 'lost'];
@@ -35,10 +36,11 @@ export default function CRM() {
       <ErrorNote error={leads.error} />
       <Panel>
         {leads.data?.length === 0 ? <Empty>No leads yet. Create one, import a list, or capture leads through a published form.</Empty> : (
-          <table className="table"><thead><tr><th>Name</th><th>Account / company</th><th>Email</th><th>Owner</th><th>Business</th><th>Source</th><th>Stage</th><th>Status</th><th>Created</th></tr></thead>
+          <table className="table"><thead><tr><th>Name</th><th>Account / company</th><th>Email</th><th>Owner</th><th>Business</th><th>Source</th><th>Stage</th><th>Status</th><th>Agreement</th><th>Created</th></tr></thead>
             <tbody>{leads.data?.map((l: any) => <tr key={l.id} onClick={() => setOpen(l.id)} onDoubleClick={() => navTo(`/crm/clients/${l.id}`)} title="Click for quick view · double-click to open the client file" className="clickable">
               <td>{l.first_name} {l.last_name}</td><td>{l.account_name ?? l.company}</td><td>{l.email}</td><td>{l.owner_name ?? <span className="muted">—</span>}</td><td>{l.business_name}</td><td>{l.source}{l.campaign_name && <small className="muted"> · {l.campaign_name}</small>}</td>
-              <td><Badge tone="gold">{l.stage}</Badge></td><td><Badge tone={statusTone(l.status)}>{l.status}</Badge></td><td>{when(l.created_at)}</td></tr>)}</tbody></table>)}
+              <td><Badge tone="gold">{l.stage}</Badge></td><td><Badge tone={statusTone(l.status)}>{l.status}</Badge></td>
+              <td>{l.agreement_status ? <Badge tone={agreementTone(l.agreement_status)}>{AGREEMENT_LABEL[l.agreement_status] ?? l.agreement_status}</Badge> : <span className="muted">—</span>}</td><td>{when(l.created_at)}</td></tr>)}</tbody></table>)}
       </Panel>
       </>}
       {open && <LeadDrawer id={open} onClose={() => { setOpen(null); leads.reload(); }} />}

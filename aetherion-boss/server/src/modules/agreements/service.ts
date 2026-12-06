@@ -3,8 +3,10 @@
  * Template (approved, versioned, source PDF hash) → Packet (frozen snapshot hash, encrypted values)
  * → one-time signing link (token hash, expiry, revocation) → view / consent / per-point signatures
  * → signed PDF + Certificate of Completion (SHA-256) → per-packet append-only hash-chained events.
- * Delivery: external email/SMS is disabled unless authorized; the link is held in the encrypted local outbox and
- * the UI never reports "sent to client" — only "link issued".
+ * Delivery: the signing email goes through the encrypted outbox. With EXTERNAL_DELIVERY_ENABLED and SMTP configured,
+ * ops/delivery.ts sends it and records the provider's answer; only an accepted message counts as "sent". Without it,
+ * the message stays held locally and the status remains "pending signature" (never reported as sent).
+ * CRM: every transition updates the linked client record's agreement status (syncLeadAgreement).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -113,8 +115,25 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   if (t.status !== 'approved') throw new AppError(409, 'template_not_approved', 'Only approved templates can be used');
   const def = t.definition as TemplateDef;
   const values = Object.fromEntries(Object.entries(input.values).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ''));
+  // Bind to the client record: name and email come from the lead (server-side), and anything supplied must match it,
+  // so an agreement can never carry another client's identity.
+  if (input.lead_id) {
+    const lead = (await db.query(`SELECT first_name, last_name, email, phone FROM leads WHERE id = $1`, [input.lead_id])).rows[0];
+    if (!lead) throw badRequest('Lead not found in this tenant');
+    const leadName = `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim().replace(/\s+/g, ' ');
+    const norm = (s?: string | null) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const mismatch: Record<string, string> = {};
+    if (norm(input.client.name) !== norm(leadName)) mismatch['client.name'] = `must be the client record's name: ${leadName}`;
+    if (lead.email && input.client.email && norm(input.client.email) !== norm(lead.email)) mismatch['client.email'] = `must be the client record's email: ${lead.email}`;
+    if (values.client_full_name && norm(values.client_full_name) !== norm(leadName)) mismatch.client_full_name = `must be the client record's name: ${leadName}`;
+    if (lead.email && values.client_email && norm(values.client_email) !== norm(lead.email)) mismatch.client_email = `must be the client record's email: ${lead.email}`;
+    if (Object.keys(mismatch).length) throw new AppError(409, 'client_mismatch', 'The agreement does not match the selected client record', mismatch);
+    input = { ...input, client: { name: leadName, email: lead.email ?? input.client.email, phone: input.client.phone ?? lead.phone ?? undefined } };
+    if (def.merge_fields.some((f) => f.key === 'client_full_name')) values.client_full_name = leadName;
+    if (lead.email && def.merge_fields.some((f) => f.key === 'client_email')) values.client_email = lead.email;
+    if (!values.primary_phone && lead.phone && def.merge_fields.some((f) => f.key === 'primary_phone')) values.primary_phone = lead.phone;
+  }
   validateValues(def, values);
-  if (input.lead_id && !(await db.query(`SELECT 1 FROM leads WHERE id = $1`, [input.lead_id])).rowCount) throw badRequest('Lead not found in this tenant');
   const companySigner = input.company_signer_user_id ?? p.userId;
   // The acting user (including the platform owner working inside a tenant) may always be the company signer.
   const cu = companySigner === p.userId ? { id: p.userId, display_name: p.displayName } : (await db.query(`SELECT id, display_name FROM users WHERE id = $1`, [companySigner])).rows[0];
@@ -132,7 +151,42 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   if (cu) await db.query(`INSERT INTO agreement_signers (tenant_id, packet_id, role, name, user_id) VALUES ($1,$2,'company',$3,$4)`, [p.tenantId, pk.id, cu.display_name, cu.id]);
   await appendEvent(db, p.tenantId!, pk.id, { type: 'packet.created', actor: `user:${p.userId}`, detail: { template: `${t.key}@v${t.version}`, snapshot_sha256: snapshot }, documentSha256: t.source_sha256 });
   await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'agreements.packet.created', targetType: 'agreement_packet', targetId: pk.id });
+  await syncLeadAgreement(db, pk.id);
   return { ...pk, snapshot_sha256: snapshot };
+}
+
+// ───────────── CRM agreement status on the client record ─────────────
+export const AGREEMENT_STATUS_LABEL: Record<string, string> = {
+  draft: 'Draft', pending_signature: 'Pending Signature', sent: 'Sent', signed: 'Signed', declined: 'Declined', expired: 'Expired', voided: 'Voided',
+};
+/** Derive the CRM status from the packet, the client signer and the latest delivery result, and record any change
+ *  on the lead (status, timestamp, packet, timeline entry). Draft → Pending Signature (link issued, not yet accepted by
+ *  the mail server) → Sent (mail server accepted it) → Signed; or Declined / Expired / Voided. */
+export async function syncLeadAgreement(db: Db, packetId: string) {
+  const pk = (await db.query(`SELECT id, tenant_id, lead_id, title, status FROM agreement_packets WHERE id = $1`, [packetId])).rows[0];
+  if (!pk?.lead_id) return null;
+  const client = (await db.query(`SELECT signed_at FROM agreement_signers WHERE packet_id = $1 AND role = 'client'`, [packetId])).rows[0];
+  const lastMail = (await db.query(`SELECT delivery_status FROM outbox_messages WHERE packet_id = $1 ORDER BY created_at DESC LIMIT 1`, [packetId])).rows[0];
+  const s = ['draft', 'voided', 'expired', 'declined'].includes(pk.status) ? pk.status
+    : pk.status === 'completed' || client?.signed_at ? 'signed'
+    : lastMail?.delivery_status === 'delivered' ? 'sent' : 'pending_signature';
+  const prev = (await db.query(`SELECT agreement_status, agreement_packet_id FROM leads WHERE id = $1`, [pk.lead_id])).rows[0];
+  if (prev?.agreement_status === s && prev?.agreement_packet_id === pk.id) return s;
+  await db.query(`UPDATE leads SET agreement_status = $2, agreement_status_at = now(), agreement_packet_id = $3 WHERE id = $1`, [pk.lead_id, s, pk.id]);
+  await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type) VALUES ($1,'lead',$2,'system',$3,'system')`,
+    [pk.tenant_id, pk.lead_id, `Agreement status: ${AGREEMENT_STATUS_LABEL[s]} — ${pk.title}`]);
+  bus.publish({ tenantId: pk.tenant_id, type: 'lead.agreement_status', payload: { status: s } });
+  return s;
+}
+
+/** Called by the delivery worker once the mail server has accepted (or finally refused) the signing email. */
+export async function recordAgreementDelivery(db: Db, packetId: string, outboxId: string, r: { delivered: true; messageId: string } | { delivered: false; error: string }) {
+  const { pk, t } = await packetContext(db, packetId, true);
+  await appendEvent(db, pk.tenant_id, packetId, {
+    type: r.delivered ? 'email.delivered' : 'email.failed', actor: 'system:mail',
+    detail: r.delivered ? { outbox_id: outboxId, provider_message_id: r.messageId } : { outbox_id: outboxId, error: r.error.slice(0, 300) }, documentSha256: t.source_sha256,
+  });
+  await syncLeadAgreement(db, packetId);
 }
 
 /** Load a packet and everything needed to act on it. `lock` takes the packet row lock first, so signing, countersigning,
@@ -156,13 +210,23 @@ export async function sendPacket(db: Db, p: Principal, packetId: string, baseUrl
   await db.query(`UPDATE agreement_signers SET token_hash = $2, token_expires_at = now() + make_interval(days => $3), token_revoked_at = NULL WHERE id = $1`, [client.id, sha256(token), LINK_TTL_DAYS]);
   const link = `${baseUrl.replace(/\/$/, '')}/sign/${token}`;
   const recipient = client.email ?? client.phone ?? 'unknown';
-  await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status) VALUES ($1,$2,$3,$4,$5,$6)`,
-    [pk.tenant_id, client.email ? 'email' : 'sms', recipient, `Please review and sign: ${pk.title}`,
-      encrypt(`Hello ${client.name}, please review and sign your Student Loan Solutions agreement: ${link} (link expires in ${LINK_TTL_DAYS} days).`, `outbox:${recipient}`),
-      config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local']);
+  const delivery = config.EXTERNAL_DELIVERY_ENABLED && client.email ? 'queued_external' : 'held_local';   // email only: no SMS provider
+  const expires = new Date(Date.now() + LINK_TTL_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const body = [
+    `Hello ${client.name},`, '',
+    `Student Loans Solutions has prepared your agreement "${pk.title}" for your review and electronic signature.`, '',
+    `Review and sign securely here (no account or password needed):`, link, '',
+    `This personal link expires on ${expires} and can be used only by you. Do not forward it.`,
+    `You will be asked to agree to electronic records before signing, and you may download a copy of the signed agreement.`, '',
+    `Student Loans Solutions will never ask for your FSA ID password, payment card number or CVV by email.`,
+    `If you did not expect this message, do not use the link and contact Student Loans Solutions.`,
+  ].join('\n');
+  await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status, packet_id, lead_id, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [pk.tenant_id, client.email ? 'email' : 'sms', recipient, `Please review and sign: ${pk.title}`, encrypt(body, `outbox:${recipient}`), delivery, packetId, pk.lead_id, p.userId]);
   await db.query(`UPDATE agreement_packets SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = coalesce(sent_at, now()) WHERE id = $1`, [packetId]);
-  await appendEvent(db, pk.tenant_id, packetId, { type: 'link.issued', actor: `user:${p.userId}`, signerId: client.id, detail: { expires_days: LINK_TTL_DAYS, delivery: config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local' }, documentSha256: t.source_sha256 });
-  return { signing_link: link, expires_in_days: LINK_TTL_DAYS, delivery: config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local' };
+  await appendEvent(db, pk.tenant_id, packetId, { type: 'link.issued', actor: `user:${p.userId}`, signerId: client.id, detail: { expires_days: LINK_TTL_DAYS, delivery }, documentSha256: t.source_sha256 });
+  await syncLeadAgreement(db, packetId);
+  return { signing_link: link, expires_in_days: LINK_TTL_DAYS, delivery, recipient };
 }
 
 // ───────────── public signer flow (token only, no session) ─────────────
@@ -264,8 +328,51 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
     await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), signature_name = $2, signature_image = $3, token_revoked_at = now(), evidence = evidence || $4 WHERE id = $1`,
       [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' })]);
     await db.query(`UPDATE agreement_packets SET status = 'partially_signed' WHERE id = $1 AND status IN ('sent','viewed')`, [pk.id]);
-    return finalizeIfComplete(db, tok.packetId);
+    const r = await finalizeIfComplete(db, tok.packetId);
+    await syncLeadAgreement(db, tok.packetId);
+    return r;
   });
+}
+
+const declineIn = z.object({ reason: z.string().trim().max(1000).optional() }).strict();
+/** The client declines to sign. Under the packet lock: refused once signed, completed, voided or expired. */
+export async function signerDecline(tok: { signerId: string; packetId: string; tenantId: string }, body: unknown, ev: { ip: string; ua: string }) {
+  const b = declineIn.parse(body ?? {});
+  return withTenant(tok.tenantId, async (db) => {
+    const { pk, t, signers } = await packetContext(db, tok.packetId, true);
+    const me = signers.find((s) => s.id === tok.signerId);
+    if (!me) throw new AppError(404, 'not_found', 'Signer not found');
+    if (['voided', 'expired', 'declined', 'completed', 'draft'].includes(pk.status)) throw new AppError(409, 'invalid_state', `This agreement is ${pk.status} and can no longer be declined`);
+    if (me.token_revoked_at || !me.token_expires_at || new Date(me.token_expires_at) <= new Date()) throw new AppError(410, 'link_inactive', 'This signing link is no longer active');
+    if (me.signed_at) throw new AppError(409, 'already_signed', 'You have already signed this agreement');
+    await db.query(`UPDATE agreement_signers SET status = 'declined', token_revoked_at = now(), evidence = evidence || $2 WHERE id = $1`, [me.id, JSON.stringify({ decline_ip: ev.ip, decline_ua: ev.ua.slice(0, 200) })]);
+    await db.query(`UPDATE agreement_signers SET token_revoked_at = coalesce(token_revoked_at, now()) WHERE packet_id = $1`, [pk.id]);
+    await db.query(`UPDATE agreement_packets SET status = 'declined', declined_at = now(), decline_reason = $2 WHERE id = $1`, [pk.id, b.reason || null]);
+    await appendEvent(db, pk.tenant_id, pk.id, { type: 'packet.declined', actor: `signer:${me.id}`, signerId: me.id, detail: { ip: ev.ip, reason_given: !!b.reason }, documentSha256: t.source_sha256 });
+    await audit(db, { tenantId: pk.tenant_id, actorType: 'system', actorId: 'agreement-center', action: 'agreements.packet.declined', targetType: 'agreement_packet', targetId: pk.id });
+    await syncLeadAgreement(db, pk.id);
+    return { status: 'declined' };
+  });
+}
+
+/** Expire agreements whose client signing window has passed without a client signature (run by the delivery worker). */
+export async function expireStalePackets() {
+  const due = await withPlatform(async (db) => (await db.query(
+    `SELECT p.id, p.tenant_id FROM agreement_packets p JOIN agreement_signers s ON s.packet_id = p.id AND s.role = 'client'
+      WHERE p.status IN ('sent','viewed') AND s.signed_at IS NULL AND s.token_expires_at IS NOT NULL AND s.token_expires_at <= now()`)).rows);
+  for (const d of due) {
+    await withTenant(d.tenant_id, async (db) => {
+      const { pk, t, signers } = await packetContext(db, d.id, true);
+      const client = signers.find((s) => s.role === 'client');
+      if (!['sent', 'viewed'].includes(pk.status) || client?.signed_at || !client?.token_expires_at || new Date(client.token_expires_at) > new Date()) return;  // re-checked under the lock
+      await db.query(`UPDATE agreement_packets SET status = 'expired' WHERE id = $1`, [pk.id]);
+      await db.query(`UPDATE agreement_signers SET token_revoked_at = coalesce(token_revoked_at, now()) WHERE packet_id = $1`, [pk.id]);
+      await appendEvent(db, pk.tenant_id, pk.id, { type: 'packet.expired', actor: 'system', detail: { link_expired_at: client.token_expires_at }, documentSha256: t.source_sha256 });
+      await audit(db, { tenantId: pk.tenant_id, actorType: 'system', actorId: 'agreement-center', action: 'agreements.packet.expired', targetType: 'agreement_packet', targetId: pk.id });
+      await syncLeadAgreement(db, pk.id);
+    });
+  }
+  return due.length;
 }
 
 export async function countersign(db: Db, p: Principal, packetId: string, body: unknown) {
@@ -284,7 +391,9 @@ export async function countersign(db: Db, p: Principal, packetId: string, body: 
   if (!account || norm(b.signature_name) !== norm(account.display_name)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${account?.display_name ?? ''}`);
   await applyMarks(db, pk.tenant_id, packetId, me, b.points, `user:${p.userId}`, {});
   await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3 WHERE id = $1`, [me.id, b.signature_name.trim(), b.signature_image ?? null]);
-  return finalizeIfComplete(db, packetId);
+  const r = await finalizeIfComplete(db, packetId);
+  await syncLeadAgreement(db, packetId);
+  return r;
 }
 
 async function finalizeIfComplete(db: Db, packetId: string) {
@@ -320,6 +429,7 @@ export async function voidPacket(db: Db, p: Principal, packetId: string, reason:
   await db.query(`UPDATE agreement_packets SET status = 'voided', voided_at = now(), void_reason = $2 WHERE id = $1`, [packetId, reason]);
   await db.query(`UPDATE agreement_signers SET token_revoked_at = now() WHERE packet_id = $1`, [packetId]);
   await appendEvent(db, pk.tenant_id, packetId, { type: 'packet.voided', actor: `user:${p.userId}`, detail: { reason }, documentSha256: t.source_sha256 });
+  await syncLeadAgreement(db, packetId);
 }
 
 export { packetContext };

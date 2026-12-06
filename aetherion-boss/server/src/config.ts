@@ -26,7 +26,16 @@ const schema = z.object({
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
   /** Public address used in signing and portal links. Required in production so links never follow a request's Host header. */
   PUBLIC_BASE_URL: z.string().url().regex(/^https?:\/\//).optional(),
-}).refine((c) => c.NODE_ENV !== 'production' || !!c.PUBLIC_BASE_URL, { message: 'PUBLIC_BASE_URL is required in production (e.g. https://boss.example.com)', path: ['PUBLIC_BASE_URL'] });
+  /** Outgoing email (SMTP). Used only when EXTERNAL_DELIVERY_ENABLED=true; the password is read from the environment and never logged. */
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_SECURE: z.string().default('true').transform((v) => v === 'true'),   // true = implicit TLS (465); false = STARTTLS required (587)
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASSWORD: z.string().min(1).optional(),
+  MAIL_FROM: z.string().min(3).optional(),                                  // e.g. "Student Loans Solutions <agreements@example.com>"
+  DELIVERY_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(15),
+}).refine((c) => c.NODE_ENV !== 'production' || !!c.PUBLIC_BASE_URL, { message: 'PUBLIC_BASE_URL is required in production (e.g. https://boss.example.com)', path: ['PUBLIC_BASE_URL'] })
+  .refine((c) => !c.EXTERNAL_DELIVERY_ENABLED || (!!c.SMTP_HOST && !!c.MAIL_FROM), { message: 'EXTERNAL_DELIVERY_ENABLED=true requires SMTP_HOST and MAIL_FROM (and SMTP_USER/SMTP_PASSWORD for authenticated servers)', path: ['SMTP_HOST'] });
 
 const raw = {
   ...process.env,
@@ -39,6 +48,9 @@ const raw = {
         STORAGE_DIR: path.join(ROOT, 'var/test-storage'),
         BACKUP_DIR: path.join(ROOT, 'var/test-backups'),
         BACKUP_INTERVAL_HOURS: '0',
+        // Tests never send real email, whatever .env says (the e-signature tests use their own local SMTP server).
+        EXTERNAL_DELIVERY_ENABLED: 'false',
+        DELIVERY_INTERVAL_SECONDS: '0',
       }
     : {}),
 };

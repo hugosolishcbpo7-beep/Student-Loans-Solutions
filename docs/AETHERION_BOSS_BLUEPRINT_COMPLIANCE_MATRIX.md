@@ -22,11 +22,11 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | Status | Count |
 |---|---|
 | VERIFIED | 10 |
-| IMPLEMENTED | 2 |
-| PARTIAL | 24 |
+| IMPLEMENTED | 5 |
+| PARTIAL | 25 |
 | NOT IMPLEMENTED | 8 |
-| BLOCKED | 4 |
-| **Total requirements tracked** | **48** |
+| BLOCKED | 3 |
+| **Total requirements tracked** | **51** |
 
 ## Matrix
 
@@ -71,7 +71,10 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-7.4d | Signing order | `countersign` requires all client signers first | — | `esign-acceptance` | PARTIAL | Fixed client → company order verified; configurable multi-signer order not built. |
 | BP-7.4e | Evidence, hash chain, signed PDF integrity, certificate | `appendEvent`, `verifyEvents`, `finalizeIfComplete`, `readDocument` | `agreement_events` | `agreements`, `esign-acceptance` | VERIFIED | PDF hash = packet record = completion event; altered file refused; chain verifies. |
 | BP-7.4f | Signature placement fidelity | `pdf.ts` `stampAgreement` | — | page and mark counts only | PARTIAL | Visual placement not machine-verified; needs review against the approved legal source. |
-| BP-7.4g | Delivery, reminders, failure visibility | encrypted outbox (held locally) | `outbox_messages` | outbox assertions | BLOCKED | No SMTP/SMS provider authorized; nothing is sent or claimed as sent. Retries/reminders not built. |
+| BP-7.4g | Delivery, reminders, failure visibility | `ops/delivery.ts` (SMTP via the business's own mail server, retries with backoff, provider answer recorded); `npm run mail:test` | `outbox_messages` delivery evidence (015) | `esign-workflow` (real SMTP conversation: accepted → Sent; 550 refusal → never Sent) | PARTIAL | Email delivery and failure visibility work and were proven live through Hostinger (Appendix E). Not built: reminders; SMS (no provider). |
+| BP-7.4j | Student Loans Solutions workflow end to end: website application → client record → agreement bound to that record → email → public signing link → signature → preserved PDF → CRM status → admin retrieval | `intake.routes.ts`, `createPacket` (server-side client-record binding), `sendPacket`, `ops/delivery.ts`, `signerSign`, `countersign`, packet detail/retrieval | 013, 015 | `esign-workflow` (6 tests); live run (Appendix E) | IMPLEMENTED | Passes locally and live; becomes VERIFIED when the same tests pass in CI. Website cannot collect SSN/DOB/fees by design; staff complete them in the prefilled agreement. |
+| BP-7.4k | CRM agreement status on the client record (Draft, Pending Signature, Sent, Signed, Declined, Expired, Voided) | `syncLeadAgreement` on every transition; CRM list column; client file badge and timeline | `leads.agreement_status` (015) | `esign-workflow` | IMPLEMENTED | "Sent" only after the mail server accepted the message. VERIFIED when CI passes. |
+| BP-7.4l | Client decline; automatic expiry | `signerDecline` (`POST /sign/:token/decline`), `expireStalePackets` (delivery worker) | `agreement_packets.declined_at` (015) | `esign-workflow` | IMPLEMENTED | Links stop working; events and audit recorded. VERIFIED when CI passes. |
 | BP-7.4i | Approved source legal packet (24-page DOCX vs 25-page PDF) | — | — | — | BLOCKED | Owner/legal must supply the approved source; no pages or coordinates are invented. |
 | BP-7.5 | Client Portal | `portal.routes.ts`, `clientfile.routes.ts`, `Portals.tsx` | 005, 009 | `academy-portals`, `client-file`, `esign-acceptance` | PARTIAL | Profile, documents, agreements + signed PDF, messages, program, offer approval verified. Invoices and payment history not built. |
 | BP-7.6 | Workforce Assurance | `workforce.routes.ts` | 005 | `workforce-bpo.test.ts` | PARTIAL | Activity tracking, disclosed screenshots, desktop agent not built. |
@@ -170,3 +173,21 @@ file key). The server and the ops CLI both run the guard; key generation is then
 
 Consent wording: the completion certificate records the SHA-256 of the exact consent text (`ESIGN_CONSENT`) the signer
 accepted. That is evidence of what was shown, not a claim of legal sufficiency; legal review remains required.
+
+## Appendix E — Student Loans Solutions e-signature: live end-to-end run (2026-12-05)
+
+Environment: local test copy of `aetherion-boss` (production mode, PostgreSQL 16.16) and the public website (`apps/web`,
+production build), email through the business's own Hostinger mailbox (`smtp.hostinger.com:465`, TLS). Test identity:
+**Testclient Eversign-E2E** using the business's own mailbox `info@studentloanssolutions.com` — no real client was contacted.
+All values entered by staff were marked TEST (test SSN 987-65-4321, test address, test fees).
+
+| Step | Evidence |
+|---|---|
+| Provider check (`npm run mail:test`) | Hostinger `250 2.0.0 OK`; message `<5b80943b-3e5f-034b-bb61-be8a3d1c9194@studentloanssolutions.com>` found in INBOX (UID 11). A first attempt failed with `535 Authentication failed` and was recorded as a failure, not as sent. |
+| Application submission | Website form → `POST /api/inquiries` → Aetherion intake → client record `557eb08c-…` (source `website`). |
+| Agreement population | Client file → "Prepare Service Agreement" → form prefilled from the record; name and email read-only (server also enforces). Packet `91158bde-0bfe-4f55-87c6-9eb456e75ba0`; CRM **Draft**. |
+| Email delivery | "Issue signing link" → Hostinger `250 2.0.0 OK ids=d54032f0f11811f19e5bbc24111db075`, message `<5db6b559-a0e8-01f3-8796-996f71e28d09@studentloanssolutions.com>`; arrived in INBOX (UID 15) with the client's name and personal link; CRM **Pending Signature → Sent**. The link was not displayed to staff. |
+| Signing link | Opened in a separate browser profile with no login: disclosures, 25-page masked PDF, consent, 10 required sections signed (2 optional left unsigned), typed name and drawn signature; CRM **Signed**. |
+| Preservation | Company countersignature → `completed`; signed PDF 612,442 bytes; SHA-256 `839f12f79882b0d7e34047837aa662006cfb34cb59e0a012624d5ff11f371b76` — the file downloaded by the administrator hashes to exactly this value. |
+| Audit | Event chain intact (17 events: created, link issued, email delivered, viewed, consent, 11 signature marks, completed); CRM timeline Draft → Pending Signature → Sent → Signed. |
+| Access control | Re-used link, forged link, tampered link: 401. Staff packet, signed PDF and CRM without a login: 401. |

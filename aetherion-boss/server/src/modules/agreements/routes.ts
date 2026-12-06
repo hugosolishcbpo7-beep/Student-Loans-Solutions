@@ -11,8 +11,9 @@ import { readDocument } from '../documents/store.js';
 import { stampAgreement } from './pdf.js';
 import {
   packetInput, createPacket, sendPacket, voidPacket, countersign, packetContext, verifyEvents,
-  resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign,
+  resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, AGREEMENT_STATUS_LABEL,
 } from './service.js';
+import { kickDelivery } from '../../ops/delivery.js';
 
 const ev = (req: any) => ({ ip: req.ip ?? '', ua: req.get('user-agent') ?? '' });
 
@@ -65,16 +66,23 @@ agreementsRouter.get('/agreements/packets/:id', requirePerm('agreements.read'), 
     const { pk, t, def, signers, marks } = await packetContext(db, req.params.id);
     const events = (await db.query(`SELECT seq, event_type, actor, detail, document_sha256, created_at, hash FROM agreement_events WHERE packet_id = $1 ORDER BY seq`, [pk.id])).rows;
     const { values_enc: _omit, ...packet } = pk;
+    const deliveries = (await db.query(
+      `SELECT id, channel, recipient, subject, delivery_status, attempts, last_attempt_at, delivered_at, provider_message_id, provider_response, last_error, created_at
+         FROM outbox_messages WHERE packet_id = $1 ORDER BY created_at DESC`, [pk.id])).rows;
+    const lead = pk.lead_id ? (await db.query(`SELECT id, first_name, last_name, email, agreement_status, agreement_status_at, agreement_packet_id FROM leads WHERE id = $1`, [pk.lead_id])).rows[0] : null;
     return {
       packet, template: { id: t.id, name: t.name, key: t.key, version: t.version, source_sha256: t.source_sha256 }, definition: def,
       signers: signers.map(({ token_hash: _t, signature_image: _i, ...s }) => ({ ...s, has_link: !!_t })), marks, events,
-      chain: await verifyEvents(db, pk.id),
+      chain: await verifyEvents(db, pk.id), deliveries,
+      client_record: lead ? { ...lead, agreement_status_label: lead.agreement_status ? AGREEMENT_STATUS_LABEL[lead.agreement_status] : null } : null,
     };
   }));
 }));
 agreementsRouter.post('/agreements/packets/:id/send', requirePerm('agreements.send'), ah(async (req, res) => {
   const base = publicBaseUrl(req);
-  res.json(await withTenant(req.principal!.tenantId!, (db) => sendPacket(db, req.principal!, req.params.id, base)));
+  const r = await withTenant(req.principal!.tenantId!, (db) => sendPacket(db, req.principal!, req.params.id, base));
+  kickDelivery();   // committed: attempt SMTP delivery now (the worker also retries)
+  res.json(r);
 }));
 agreementsRouter.post('/agreements/packets/:id/countersign', requirePerm('agreements.send'), ah(async (req, res) => {
   res.json(await withTenant(req.principal!.tenantId!, (db) => countersign(db, req.principal!, req.params.id, req.body)));
@@ -118,3 +126,4 @@ signRouter.post('/:token/consent', ah(async (req, res) => {
   res.json(await signerConsent(await tokenOf(req), ev(req)));
 }));
 signRouter.post('/:token/sign', ah(async (req, res) => res.json(await signerSign(await tokenOf(req), req.body, ev(req)))));
+signRouter.post('/:token/decline', ah(async (req, res) => res.json(await signerDecline(await tokenOf(req), req.body, ev(req)))));

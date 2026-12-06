@@ -32,6 +32,14 @@ export default function Sign() {
       setDone(await api(`/sign/${token}/sign`, { body: { intent: true, signature_name: name, signature_image: image, points } }));
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
+  const [declined, setDeclined] = useState(false);
+  const decline = async () => {
+    if (!confirm('Decline to sign this agreement? The link will stop working and Student Loan Solutions will be notified.')) return;
+    const reason = prompt('Optional: tell us why you are declining') ?? '';
+    setErr(null); setBusy(true);
+    try { await api(`/sign/${token}/decline`, { body: reason.trim() ? { reason: reason.trim() } : {} }); setDeclined(true); } catch (e) { setErr(e); } finally { setBusy(false); }
+  };
+  if (declined) return <div className="sign-page"><div className="sign-card"><h1>You declined this agreement</h1><p>Nothing was signed. This link no longer works. Contact Student Loan Solutions if you change your mind; they can prepare a new agreement.</p></div></div>;
   if (err && !d) return <div className="sign-page"><div className="sign-card"><h1>Signing link unavailable</h1><ErrorNote error={err} /><p>Please contact Student Loan Solutions for a new link.</p></div></div>;
   if (!d) return <div className="sign-page"><div className="sign-card"><p>Loading your agreement…</p></div></div>;
   const requiredOk = d.points.filter((p: any) => p.required).every((p: any) => chosen[p.id]);
@@ -61,6 +69,7 @@ export default function Sign() {
             {!requiredOk && <p className="muted small">Check every required section to continue.</p>}
           </section>}
           <ErrorNote error={err} />
+          <p className="small muted sign-decline">Not ready to sign? <button type="button" className="btn-link" disabled={busy} onClick={decline}>Decline to sign</button></p>
         </>}
       </div>
     </div>
