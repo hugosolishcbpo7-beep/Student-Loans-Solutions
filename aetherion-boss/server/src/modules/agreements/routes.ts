@@ -26,7 +26,7 @@ agreementsRouter.get('/agreements/templates', requirePerm('agreements.read'), ah
     `SELECT t.id, t.key, t.version, t.name, t.status, t.source_sha256, t.approved_at, t.created_at, t.business_id, b.name business_name, t.disclosures,
             jsonb_array_length(t.definition->'signature_points') signature_points, jsonb_array_length(t.definition->'merge_fields') merge_fields,
             (SELECT count(*)::int FROM agreement_packets p WHERE p.template_id = t.id) packets
-       FROM agreement_templates t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.key, t.version DESC`)).rows));
+       FROM agreement_templates t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.key, (t.status = 'approved') DESC, t.version DESC`)).rows));
 }));
 agreementsRouter.get('/agreements/templates/:id', requirePerm('agreements.read'), ah(async (req, res) => {
   const t = await withTenant(req.principal!.tenantId!, async (db) => (await db.query(`SELECT * FROM agreement_templates WHERE id = $1`, [req.params.id])).rows[0]);

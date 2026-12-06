@@ -63,14 +63,17 @@ export async function importTemplate(db: Db, tenantId: string, input: { key: str
   return t;
 }
 
-/** The owner-supplied Student Loan Solutions Service Agreement (25 pages), mapped to signature points and merge fields. */
+/** The owner-supplied Student Loans Solutions Service Agreement (25 pages), mapped to signature points and merge fields.
+ *  v2 (2026-12-06) replaces v1: same pages 2–25 and field positions; page 1 carries the new logo. */
+export const SLF_TEMPLATE_KEY = 'slf_service_agreement';
+export const SLF_TEMPLATE_NAME = 'Student Loans Solutions — Service Agreement Packet';
 export function loadSlfTemplateAssets() {
   const dir = path.join(ROOT, 'server/assets/templates');
   return {
-    pdf: fs.readFileSync(path.join(dir, 'student-loan-solutions-service-agreement-v1.pdf')),
-    definition: JSON.parse(fs.readFileSync(path.join(dir, 'student-loan-solutions-service-agreement-v1.json'), 'utf8')) as TemplateDef,
+    pdf: fs.readFileSync(path.join(dir, 'student-loans-solutions-service-agreement-v2.pdf')),
+    definition: JSON.parse(fs.readFileSync(path.join(dir, 'student-loans-solutions-service-agreement-v2.json'), 'utf8')) as TemplateDef,
     disclosures: [
-      'Student Loan Solutions is a private company. It is not affiliated with the U.S. Department of Education or any government agency, and it is not a lender, loan servicer, debt consolidation company or law firm.',
+      'Student Loans Solutions is a private company. It is not affiliated with the U.S. Department of Education or any government agency, and it is not a lender, loan servicer, debt consolidation company or law firm.',
       'You may apply for federal student loan programs yourself, free of charge, at StudentAid.gov. Official eligibility and account decisions are made only by the Department of Education and its servicers.',
       'No forgiveness, approval, payment amount or outcome is promised or guaranteed except as stated in Section 5 (Limited Money Back Guarantee).',
       'Notice of Cancellation: you may cancel without penalty within 3 business days of the transaction date (5 days for Alaska residents). Keep the Notice of Cancellation page for this purpose.',
@@ -78,6 +81,20 @@ export function loadSlfTemplateAssets() {
       'Aetherion never asks for your FSA password, payment card number or CVV.',
     ],
   };
+}
+
+/** Installs the current Student Loans Solutions agreement as the newest approved version and retires every older version,
+ *  so only one agreement can be used for new packets. Idempotent. Existing packets keep their own frozen copy of the
+ *  template they were created from (source document + SHA-256), so signed agreements stay verifiable. */
+export async function installSlfTemplate(db: Db, tenantId: string, businessId: string | null, userId: string | null) {
+  const a = loadSlfTemplateAssets();
+  const want = sha256(a.pdf);
+  let cur = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $3 AND key = $1 AND source_sha256 = $2 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [SLF_TEMPLATE_KEY, want, tenantId])).rows[0];
+  const installed = !cur;
+  if (!cur) cur = await importTemplate(db, tenantId, { key: SLF_TEMPLATE_KEY, name: SLF_TEMPLATE_NAME, business_id: businessId, pdf: a.pdf, definition: a.definition, disclosures: a.disclosures, userId, approve: true });
+  const retired = (await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE tenant_id = $3 AND key = $1 AND id <> $2 AND status <> 'retired' RETURNING version`, [SLF_TEMPLATE_KEY, cur.id, tenantId])).rows.map((r) => r.version);
+  if (retired.length) await audit(db, { tenantId, actorType: userId ? 'user' : 'system', actorId: userId ?? 'install', action: 'agreements.template.retired', targetType: 'agreement_template', targetId: cur.id, detail: { key: SLF_TEMPLATE_KEY, retired_versions: retired, replaced_by: cur.version } });
+  return { template: cur, installed, retired_versions: retired };
 }
 
 // ───────────── packets ─────────────

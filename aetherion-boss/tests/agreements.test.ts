@@ -142,14 +142,14 @@ describe('Agreement Center — template fidelity & full CRM flow', () => {
   it('the source PDF has exactly 14 signature lines = 13 signature points + the Notice of Cancellation (never signed)', async () => {
     const { execFileSync } = await import('node:child_process');
     const fs = await import('node:fs'); const path = await import('node:path');
-    const def = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'server/assets/templates/student-loan-solutions-service-agreement-v1.json'), 'utf8'));
+    const def = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'server/assets/templates/student-loans-solutions-service-agreement-v2.json'), 'utf8'));
     expect(def.signature_points.length).toBe(13);
     expect(def.signature_points.filter((p: any) => p.role === 'client').length).toBe(12);
     expect(def.signature_points.filter((p: any) => p.role === 'company').length).toBe(1);
     expect(def.not_signed.map((n: any) => n.id)).toEqual(['notice_of_cancellation']);
     expect(def.merge_fields.length).toBe(40); expect(def.draft_schedule.length).toBe(24);
     let text: string | null = null;
-    try { text = execFileSync('pdftotext', ['-layout', 'server/assets/templates/student-loan-solutions-service-agreement-v1.pdf', '-'], { encoding: 'utf8' }); } catch { /* poppler not installed */ }
+    try { text = execFileSync('pdftotext', ['-layout', 'server/assets/templates/student-loans-solutions-service-agreement-v2.pdf', '-'], { encoding: 'utf8' }); } catch { /* poppler not installed */ }
     if (text) {
       const lines = text.split('\n').filter((l) => /(Client|Employee|Principal) Signature:|PURCHASER'S SIGNATURE|^\s*Signature \((Agent|Client)\)/.test(l));
       expect(lines.length).toBe(14);

@@ -13,7 +13,7 @@ import { ensurePlatform, bootstrapTenant } from './bootstrap.js';
 import { hashPassword } from '../auth/service.js';
 import { randomToken } from '../sentinel/crypto.js';
 import { ROOT } from '../config.js';
-import { importTemplate, loadSlfTemplateAssets } from '../modules/agreements/service.js';
+import { installSlfTemplate } from '../modules/agreements/service.js';
 import { seedAcademy } from './academy-seed.js';
 
 const BUSINESSES = [
@@ -65,13 +65,12 @@ export async function seed(opts: { ownerEmail?: string; ownerPassword?: string; 
       await db.query(`INSERT INTO config_documents (tenant_id, scope_level, kind, key, version, status, document, note, published_at)
                       VALUES (NULL,'platform',$1,$2,1,'published',$3,'platform default', now()) ON CONFLICT DO NOTHING`, [kind, key, JSON.stringify(doc)]);
     }
-    // Student Loan Solutions Service Agreement (owner-supplied PDF) → Agreement Center of the Student Loans Solutions workspace
+    // Student Loans Solutions Service Agreement (owner-supplied PDF) → Agreement Center of the Student Loans Solutions workspace.
+    // Installs the current version and retires older ones (idempotent).
     const slf = (await db.query(`SELECT id FROM businesses WHERE tenant_id = $1 AND slug = 'student-loans-solutions'`, [holdings.id])).rows[0];
-    const hasTpl = (await db.query(`SELECT 1 FROM agreement_templates WHERE tenant_id = $1 AND key = 'slf_service_agreement'`, [holdings.id])).rowCount;
-    if (slf && !hasTpl) {
+    if (slf) {
       const owner = (await db.query(`SELECT id FROM users WHERE tenant_id IS NULL ORDER BY created_at LIMIT 1`)).rows[0];
-      const a = loadSlfTemplateAssets();
-      await importTemplate(db, holdings.id, { key: 'slf_service_agreement', name: 'Student Loan Solutions — Service Agreement Packet', business_id: slf.id, pdf: a.pdf, definition: a.definition, disclosures: a.disclosures, userId: owner?.id ?? null, approve: true });
+      await installSlfTemplate(db, holdings.id, slf.id, owner?.id ?? null);
     }
     const mca = (await db.query(`SELECT id FROM businesses WHERE tenant_id = $1 AND slug = 'mca-academy'`, [holdings.id])).rows[0];
     await seedAcademy(db, holdings.id, mca?.id ?? null);

@@ -34,21 +34,21 @@ export default function Sign() {
   };
   const [declined, setDeclined] = useState(false);
   const decline = async () => {
-    if (!confirm('Decline to sign this agreement? The link will stop working and Student Loan Solutions will be notified.')) return;
+    if (!confirm('Decline to sign this agreement? The link will stop working and Student Loans Solutions will be notified.')) return;
     const reason = prompt('Optional: tell us why you are declining') ?? '';
     setErr(null); setBusy(true);
     try { await api(`/sign/${token}/decline`, { body: reason.trim() ? { reason: reason.trim() } : {} }); setDeclined(true); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  if (declined) return <div className="sign-page"><div className="sign-card"><h1>You declined this agreement</h1><p>Nothing was signed. This link no longer works. Contact Student Loan Solutions if you change your mind; they can prepare a new agreement.</p></div></div>;
-  if (err && !d) return <div className="sign-page"><div className="sign-card"><h1>Signing link unavailable</h1><ErrorNote error={err} /><p>Please contact Student Loan Solutions for a new link.</p></div></div>;
+  if (declined) return <div className="sign-page"><div className="sign-card"><h1>You declined this agreement</h1><p>Nothing was signed. This link no longer works. Contact Student Loans Solutions if you change your mind; they can prepare a new agreement.</p></div></div>;
+  if (err && !d) return <div className="sign-page"><div className="sign-card"><h1>Signing link unavailable</h1><ErrorNote error={err} /><p>Please contact Student Loans Solutions for a new link.</p></div></div>;
   if (!d) return <div className="sign-page"><div className="sign-card"><p>Loading your agreement…</p></div></div>;
   const requiredOk = d.points.filter((p: any) => p.required).every((p: any) => chosen[p.id]);
   return (
     <div className="sign-page">
       <div className="sign-card">
-        <div className="sign-brand"><b>{d.business ?? 'Student Loan Solutions'}</b><small>Secure electronic signing · Aetherion Agreement Center</small></div>
+        <div className="sign-brand"><b>{d.business ?? 'Student Loans Solutions'}</b><small>Secure electronic signing · Aetherion Agreement Center</small></div>
         <h1>{d.packet.title}</h1>
-        {done || d.signer.signed_at ? <div className="sign-done"><h2>Thank you — your signature is recorded.</h2><p>{done?.status === 'completed' || d.packet.status === 'completed' ? 'The agreement is complete. Student Loan Solutions will provide your signed copy.' : 'Student Loan Solutions will countersign and provide your signed copy.'}</p><p className="muted small">Keep the Notice of Cancellation page: you may cancel within 3 business days (5 in Alaska).</p></div> : <>
+        {done || d.signer.signed_at ? <div className="sign-done"><h2>Thank you — your signature is recorded.</h2><p>{done?.status === 'completed' || d.packet.status === 'completed' ? 'The agreement is complete. Student Loans Solutions will provide your signed copy.' : 'Student Loans Solutions will countersign and provide your signed copy.'}</p><p className="muted small">Keep the Notice of Cancellation page: you may cancel within 3 business days (5 in Alaska).</p></div> : <>
           <section className="disclosures"><h3>Important disclosures</h3><ul>{d.disclosures.map((x: string) => <li key={x}>{x}</li>)}</ul></section>
           <section><h3>Review the full agreement ({d.template.pages} pages)</h3>
             <iframe className="sign-pdf" title="Agreement document" src={`/api/sign/${token}/document.pdf`} />

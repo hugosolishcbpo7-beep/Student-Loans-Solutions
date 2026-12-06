@@ -10,6 +10,7 @@
     "start": "tsx server/src/index.ts",
     "migrate": "tsx server/src/db/migrate.ts",
     "seed": "tsx server/src/db/seed.ts",
+    "agreements:install": "tsx server/src/db/install-agreement.ts",
     "typecheck": "tsc -p server/tsconfig.json && tsc -p client/tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
     "outbox": "tsx server/src/db/outbox.ts",

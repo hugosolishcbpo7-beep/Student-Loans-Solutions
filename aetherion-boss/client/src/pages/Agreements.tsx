@@ -40,8 +40,9 @@ export default function Agreements() {
       <PageHeader glyph="agreement" title="Agreement Center" subtitle="Native e-signature: approved templates, frozen packets, one-time links, per-signature consent and a hash-chained audit trail" />
       <ErrorNote error={err} />
       <Panel title="Templates">
+        {(templates.data ?? []).some((t: any) => t.status === 'retired') && <p className="muted small">Retired versions are hidden: they cannot be used for new agreements, and agreements already created from them keep their original document.</p>}
         {templates.data?.length === 0 ? <Empty>No templates.</Empty> : <table className="table"><thead><tr><th>Template</th><th>Workspace</th><th>Status</th><th>Signature points</th><th>Fields</th><th>Source SHA-256</th><th>Packets</th><th /></tr></thead>
-          <tbody>{templates.data?.map((t: any) => <tr key={t.id}><td><b>{t.name}</b><br /><small className="muted">{t.key} · v{t.version}</small></td><td>{t.business_name}</td><td><Badge tone={statusTone(t.status === 'approved' ? 'approved' : 'draft')}>{t.status}</Badge></td>
+          <tbody>{templates.data?.filter((t: any) => t.status !== 'retired').map((t: any) => <tr key={t.id}><td><b>{t.name}</b><br /><small className="muted">{t.key} · v{t.version}</small></td><td>{t.business_name}</td><td><Badge tone={statusTone(t.status === 'approved' ? 'approved' : 'draft')}>{t.status}</Badge></td>
             <td>{t.signature_points}</td><td>{t.merge_fields}</td><td><code>{t.source_sha256.slice(0, 16)}…</code></td><td>{t.packets}</td>
             <td className="row"><button className="btn sm" onClick={() => showPdf(`/agreements/templates/${t.id}/source.pdf`)}>View PDF</button>
               {can('agreements.send') && t.status === 'approved' && <button className="btn sm btn-gold" onClick={() => setCreating(t.id)}>Prepare agreement</button>}</td></tr>)}</tbody></table>}
