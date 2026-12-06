@@ -100,10 +100,11 @@ export function loadSlfTemplateAssets() {
  *     sent — must stay verifiable against the exact document it was created from).
  *  A version built by the owner in the Agreement Center (origin 'builder') is never replaced by the file. Idempotent.
  *  Returns the encrypted files to remove once the transaction has committed. */
-export async function installSlfTemplate(db: Db, tenantId: string, businessId: string | null, userId: string | null) {
+export async function installSlfTemplate(db: Db, tenantId: string, businessId: string | null, userId: string | null, opts: { replaceBuilder?: boolean } = {}) {
   const a = loadSlfTemplateAssets();
   const newest = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $1 AND key = $2 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [tenantId, SLF_TEMPLATE_KEY])).rows[0];
-  if (newest?.origin === 'builder') return { template: newest, installed: false, retired_versions: [] as number[], deleted_versions: [] as number[], removed_files: [] as string[] };
+  // `replaceBuilder`: the owner supplied a new agreement file to replace even a version built in the Agreement Center
+  if (newest?.origin === 'builder' && !opts.replaceBuilder) return { template: newest, installed: false, retired_versions: [] as number[], deleted_versions: [] as number[], removed_files: [] as string[] };
   const want = sha256(a.pdf);
   let cur = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $3 AND key = $1 AND source_sha256 = $2 AND definition = $4::jsonb AND disclosures = $5::jsonb AND status = 'approved' ORDER BY version DESC LIMIT 1`,
     [SLF_TEMPLATE_KEY, want, tenantId, JSON.stringify(a.definition), JSON.stringify(a.disclosures)])).rows[0];

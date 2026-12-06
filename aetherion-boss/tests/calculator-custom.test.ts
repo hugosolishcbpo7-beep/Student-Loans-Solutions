@@ -114,7 +114,7 @@ describe('FSA login and the agent signature', () => {
     expect((await admin.post(`/api/crm/clients/${lead}/service-info/reveal-fsa`).send({ reason: 'check loan status (TEST)' }).expect(200)).body).toEqual({ fsa_password: 'TEST-Only-Pass-1' });
     const ag = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
     expect(ag.fields.find((f: any) => f.key === 'fsa_password')).toMatchObject({ value: '••••••••', sensitive: true });
-    expect(ag.agent).toMatchObject({ signs: ['page 25'] });
+    expect(ag.agent).toMatchObject({ signs: ['page 24'] });
 
     // the person who sends signs for the company — whoever the client is assigned to, or with no one assigned
     await admin.patch(`/api/crm/leads/${lead}`).send({ owner_user_id: null }).expect(200);

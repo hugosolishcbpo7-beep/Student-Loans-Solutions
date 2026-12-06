@@ -20,14 +20,14 @@ beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdin
 
 describe('Service agreement version', () => {
   it('the installed agreement is the owner\'s updated Student Loans Solutions PDF', async () => {
-    expect(current).toBe('4a695db1c30c108209364a98ad1c1682810b8c813088b8554b40767c79135baf');
+    expect(current).toBe('9f1391386aa5bdbb7dd5c516f54a111534ecf142494a96b7bb0bde329a04f201');
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === SLF_TEMPLATE_KEY);
     expect(tpl).toMatchObject({ status: 'approved', name: SLF_TEMPLATE_NAME, source_sha256: current, business_name: 'Student Loans Solutions' });
     expect(tpl.name).toBe('Student Loans Solutions — Service Agreement Packet');
     expect(tpl.disclosures[0]).toMatch(/^Student Loans Solutions is a private company/);
     const def = loadSlfTemplateAssets().definition;
-    expect(def.pages).toBe(25);
-    expect(def.merge_fields.find((f) => f.key === 'representative_name')!.placements).toEqual([{ page: 2, x: 262, y: 482.4 }]);
+    expect(def.pages).toBe(24);
+    expect(def.merge_fields.find((f) => f.key === 'representative_name')!.placements).toEqual([{ page: 2, x: 262, y: 465.2 }]);
   });
 
   it('installing removes old versions (with their PDF) unless an agreement was created from them; those stay retired; reinstalling changes nothing', async () => {

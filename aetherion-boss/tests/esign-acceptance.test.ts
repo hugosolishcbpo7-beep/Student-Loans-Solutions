@@ -137,7 +137,7 @@ describe('Completed document: integrity, retrieval, isolation', () => {
       const marks = (await c.query(`SELECT point_id FROM agreement_signature_marks WHERE packet_id = $1`, [done.id])).rows.map((r) => r.point_id).sort();
       expect(marks).toEqual([...clientPoints(), ...companyPoints()].sort());
     } finally { await c.end(); }
-    expect((await PDFDocument.load(pdf.body)).getPageCount()).toBeGreaterThanOrEqual(26);       // 25 source pages + certificate
+    expect((await PDFDocument.load(pdf.body)).getPageCount()).toBeGreaterThanOrEqual(25);       // 24 source pages + certificate
     expect((await withTenant(ctx.holdingsId, (db) => verifyEvents(db, done.id))).ok).toBe(true);
   });
 

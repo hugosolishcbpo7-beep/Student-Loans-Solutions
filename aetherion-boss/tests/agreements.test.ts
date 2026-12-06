@@ -30,10 +30,10 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     expect(tpl).toBeDefined();
     expect(tpl.status).toBe('approved');
     expect(tpl.business_name).toBe('Student Loans Solutions');
-    expect(tpl.signature_points).toBe(13);
+    expect(tpl.signature_points).toBe(12);   // owner's updated agreement (2026-12-06): the spouse statement was removed
     const src = await admin.get(`/api/agreements/templates/${tpl.id}/source.pdf`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); });
     expect(crypto.createHash('sha256').update(src.body).digest('hex')).toBe(tpl.source_sha256);
-    expect((await PDFDocument.load(src.body)).getPageCount()).toBe(25);
+    expect((await PDFDocument.load(src.body)).getPageCount()).toBe(24);
   });
   it('is tenant-isolated (another tenant cannot see it)', async () => {
     const other = await makeUser(ctx.demoId, 'tenant_admin');
@@ -67,10 +67,10 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     const stored = await withPlatform(async (db) => (await db.query(`SELECT count(*)::int n FROM agreement_signers WHERE token_hash = $1`, [token])).rows[0].n);
     expect(stored).toBe(0);                       // only the hash is stored
   });
-  it('signer views the packet: masked values, disclosures, 12 client signature points, view event recorded', async () => {
+  it('signer views the packet: masked values, disclosures, 11 client signature points, view event recorded', async () => {
     const v = await request(ctx.app).get(`/api/sign/${token}`);
     expect(v.status).toBe(200);
-    expect(v.body.points.length).toBe(12);
+    expect(v.body.points.length).toBe(11);
     // every client signature is required (no optional signature fields): the client signs each one
     expect(v.body.points.filter((p: any) => !p.required).map((p: any) => p.id)).toEqual([]);
     expect(v.body.points.find((p: any) => p.id === 'card_authorization')).toMatchObject({ required: true, title: 'Credit Card Authorization — client signature' });
@@ -79,7 +79,7 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     expect(v.body.not_signed[0].id).toBe('notice_of_cancellation');
     const pdf = await request(ctx.app).get(`/api/sign/${token}/document.pdf`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); });
     expect(pdf.headers['content-type']).toContain('application/pdf');
-    expect((await PDFDocument.load(pdf.body)).getPageCount()).toBe(25);
+    expect((await PDFDocument.load(pdf.body)).getPageCount()).toBe(24);
   });
   it('requires e-records consent before signing, all required points, and the exact signer name', async () => {
     const pts = required(tpl.definition ?? (await admin.get(`/api/agreements/templates/${tpl.id}`)).body.definition);
@@ -106,10 +106,10 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     const signed = await admin.get(`/api/agreements/packets/${packet.id}/signed.pdf`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); });
     expect(signed.status).toBe(200);
     expect(crypto.createHash('sha256').update(signed.body).digest('hex')).toBe(done.body.signed_sha256);
-    expect((await PDFDocument.load(signed.body)).getPageCount()).toBeGreaterThanOrEqual(26);   // 25 + certificate
+    expect((await PDFDocument.load(signed.body)).getPageCount()).toBeGreaterThanOrEqual(25);   // 24 + certificate
     const d = await admin.get(`/api/agreements/packets/${packet.id}`);
     expect(d.body.packet.status).toBe('completed');
-    expect(d.body.marks.length).toBe(13);                  // all 12 client signatures (every one required) + agent
+    expect(d.body.marks.length).toBe(12);                  // all 11 client signatures (every one required) + agent
     expect(d.body.chain.ok).toBe(true);
     expect(d.body.events.map((e: any) => e.event_type)).toEqual(expect.arrayContaining(['packet.created', 'link.issued', 'document.viewed', 'consent.given', 'signature.applied', 'packet.completed']));
     expect(d.body.events.find((e: any) => e.event_type === 'packet.completed').document_sha256).toBe(done.body.signed_sha256);   // (a copy.issued event may follow)
@@ -144,12 +144,12 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
 });
 
 describe('Agreement Center — template fidelity & full CRM flow', () => {
-  it('the source PDF has exactly 14 signature lines = 13 signature points + the Notice of Cancellation (never signed)', async () => {
+  it('the source PDF has exactly 13 signature lines = 12 signature points + the Notice of Cancellation (never signed)', async () => {
     const { execFileSync } = await import('node:child_process');
     const fs = await import('node:fs'); const path = await import('node:path');
     const def = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'server/assets/templates/student-loans-solutions-service-agreement-v3.json'), 'utf8'));
-    expect(def.signature_points.length).toBe(13);
-    expect(def.signature_points.filter((p: any) => p.role === 'client').length).toBe(12);
+    expect(def.signature_points.length).toBe(12);
+    expect(def.signature_points.filter((p: any) => p.role === 'client').length).toBe(11);
     expect(def.signature_points.filter((p: any) => p.role === 'company').length).toBe(1);
     expect(def.not_signed.map((n: any) => n.id)).toEqual(['notice_of_cancellation']);
     expect(def.merge_fields.length).toBe(45); expect(def.draft_schedule.length).toBe(24);
@@ -157,7 +157,7 @@ describe('Agreement Center — template fidelity & full CRM flow', () => {
     try { text = execFileSync('pdftotext', ['-layout', 'server/assets/templates/student-loans-solutions-service-agreement-v3.pdf', '-'], { encoding: 'utf8' }); } catch { /* poppler not installed */ }
     if (text) {
       const lines = text.split('\n').filter((l) => /(Client|Employee|Principal) Signature:|PURCHASER'S SIGNATURE|^\s*Signature \((Agent|Client)\)/.test(l));
-      expect(lines.length).toBe(14);
+      expect(lines.length).toBe(13);
       expect((text.match(/\f/g) ?? []).length + 1).toBeGreaterThanOrEqual(25);
     }
     // every placement points to a real page
@@ -179,7 +179,7 @@ describe('Agreement Center — template fidelity & full CRM flow', () => {
     const done = await admin.post(`/api/agreements/packets/${pk.body.id}/countersign`).send({ intent: true, signature_name: me.display_name, points: ['assurance_agent'] });
     expect(done.body.status).toBe('completed');
     const d = (await admin.get(`/api/agreements/packets/${pk.body.id}`)).body;
-    expect(d.marks.length).toBe(13); expect(d.chain.ok).toBe(true);
+    expect(d.marks.length).toBe(12); expect(d.chain.ok).toBe(true);
     expect((await admin.get(`/api/crm/leads/${lead.id}`)).body.activities.some((a: any) => a.body.startsWith('Agreement signed'))).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "pages": 25,
+  "pages": 24,
   "page_size": [
     612,
     792
@@ -14,12 +14,12 @@
       "signature_at": {
         "page": 2,
         "x": 160.3,
-        "y": 429.3
+        "y": 412.0
       },
       "date_at": {
         "page": 2,
-        "x": 419,
-        "y": 429.3
+        "x": 419.0,
+        "y": 412.0
       }
     },
     {
@@ -29,14 +29,14 @@
       "title": "Client information confirmation (Preparation Service Agreement)",
       "note": null,
       "signature_at": {
-        "page": 4,
+        "page": 3,
         "x": 154.4,
-        "y": 637.1
+        "y": 55.1
       },
       "date_at": {
-        "page": 4,
-        "x": 425,
-        "y": 637.1
+        "page": 3,
+        "x": 425.0,
+        "y": 55.1
       }
     },
     {
@@ -46,14 +46,14 @@
       "title": "Document Preparation and Service Agreement (arbitration, class-action waiver, limitation of liability)",
       "note": null,
       "signature_at": {
-        "page": 8,
+        "page": 7,
         "x": 160.3,
-        "y": 533.6
+        "y": 113.6
       },
       "date_at": {
-        "page": 8,
+        "page": 7,
         "x": 429.9,
-        "y": 533.6
+        "y": 113.6
       }
     },
     {
@@ -65,29 +65,12 @@
       "signature_at": {
         "page": 8,
         "x": 160.3,
-        "y": 260.5
+        "y": 566.5
       },
       "date_at": {
         "page": 8,
         "x": 427.2,
-        "y": 260.5
-      }
-    },
-    {
-      "id": "spouse_statement",
-      "role": "client",
-      "required": true,
-      "title": "Spouse information unavailable statement",
-      "note": "Signed by every client: confirms the statement about access to the spouse’s information.",
-      "signature_at": {
-        "page": 8,
-        "x": 160.3,
-        "y": 174.2
-      },
-      "date_at": {
-        "page": 8,
-        "x": 429.9,
-        "y": 174.2
+        "y": 566.5
       }
     },
     {
@@ -97,14 +80,14 @@
       "title": "Privacy Policy acknowledgement",
       "note": null,
       "signature_at": {
-        "page": 10,
+        "page": 9,
         "x": 160.3,
-        "y": 402.3
+        "y": 91.8
       },
       "date_at": {
-        "page": 10,
+        "page": 9,
         "x": 427.2,
-        "y": 402.3
+        "y": 91.8
       }
     },
     {
@@ -114,14 +97,14 @@
       "title": "Verification of Income — employer release",
       "note": null,
       "signature_at": {
-        "page": 11,
-        "x": 178,
-        "y": 373.1
+        "page": 10,
+        "x": 178.0,
+        "y": 407.6
       },
       "date_at": {
-        "page": 11,
+        "page": 10,
         "x": 428.4,
-        "y": 373.1
+        "y": 407.6
       }
     },
     {
@@ -131,14 +114,14 @@
       "title": "Limited Power of Attorney",
       "note": null,
       "signature_at": {
-        "page": 12,
+        "page": 11,
         "x": 174.9,
-        "y": 161.6
+        "y": 196.1
       },
       "date_at": {
-        "page": 12,
+        "page": 11,
         "x": 428.1,
-        "y": 161.6
+        "y": 196.1
       }
     },
     {
@@ -148,14 +131,14 @@
       "title": "Credit Card Authorization — client signature",
       "note": "Authorizes the payment card on file for the fees in Exhibit A and the Draft Schedule. The CVV is never printed on the agreement.",
       "signature_at": {
-        "page": 13,
+        "page": 12,
         "x": 160.3,
-        "y": 477.3
+        "y": 475.8
       },
       "date_at": {
-        "page": 13,
+        "page": 12,
         "x": 427.2,
-        "y": 477.3
+        "y": 475.8
       }
     },
     {
@@ -165,14 +148,14 @@
       "title": "Exhibit A — Fees and escrow",
       "note": null,
       "signature_at": {
-        "page": 14,
+        "page": 13,
         "x": 160.3,
-        "y": 403.8
+        "y": 407.5
       },
       "date_at": {
-        "page": 14,
+        "page": 13,
         "x": 427.2,
-        "y": 403.8
+        "y": 407.5
       }
     },
     {
@@ -182,14 +165,14 @@
       "title": "Draft schedule, Monthly Assurance Fee and ACH/NSF authorization",
       "note": null,
       "signature_at": {
-        "page": 16,
+        "page": 15,
         "x": 160.3,
-        "y": 692.5
+        "y": 761.5
       },
       "date_at": {
-        "page": 16,
+        "page": 15,
         "x": 427.2,
-        "y": 692.5
+        "y": 761.5
       }
     },
     {
@@ -199,14 +182,14 @@
       "title": "Assurance Fee Agreement — Client",
       "note": null,
       "signature_at": {
-        "page": 25,
+        "page": 24,
         "x": 77.8,
-        "y": 599.8
+        "y": 720.6
       },
       "date_at": {
-        "page": 25,
-        "x": 400,
-        "y": 599.8
+        "page": 24,
+        "x": 400.0,
+        "y": 720.6
       }
     },
     {
@@ -216,9 +199,9 @@
       "title": "Assurance Fee Agreement — agent signature on behalf of Student Loans Solutions (the agent the client is assigned to)",
       "note": null,
       "signature_at": {
-        "page": 25,
+        "page": 24,
         "x": 77.8,
-        "y": 651.4
+        "y": 772.1
       },
       "date_at": null
     }
@@ -226,7 +209,7 @@
   "not_signed": [
     {
       "id": "notice_of_cancellation",
-      "page": 16,
+      "page": 15,
       "title": "Notice of Cancellation",
       "reason": "Left blank on purpose (owner instruction 2026-12-06): to cancel, the client downloads this page, fills it in, signs it and emails it to request the cancellation in writing within 3 business days (5 days in Alaska). Nothing is pre-filled or signed here."
     }
@@ -242,17 +225,17 @@
         {
           "page": 2,
           "x": 124.8,
-          "y": 726.5
+          "y": 709.3
         },
         {
           "page": 3,
           "x": 125.8,
-          "y": 674
+          "y": 687.5
         },
         {
-          "page": 14,
+          "page": 13,
           "x": 124.8,
-          "y": 649.3
+          "y": 653.0
         }
       ]
     },
@@ -266,37 +249,37 @@
         {
           "page": 2,
           "x": 139.4,
-          "y": 761
+          "y": 743.8
         },
         {
           "page": 3,
           "x": 161.7,
-          "y": 656.8
+          "y": 670.3
         },
         {
-          "page": 8,
+          "page": 7,
           "x": 139.4,
-          "y": 550.3
+          "y": 130.3
         },
         {
-          "page": 11,
+          "page": 10,
           "x": 158.9,
-          "y": 563
+          "y": 597.5
         },
         {
-          "page": 14,
+          "page": 13,
           "x": 139.4,
-          "y": 683.8
+          "y": 687.5
         },
         {
           "page": 4,
-          "x": 421,
-          "y": 569.4
+          "x": 421.0,
+          "y": 711.2
         },
         {
-          "page": 17,
-          "x": 100,
-          "y": 684.2
+          "page": 16,
+          "x": 100.0,
+          "y": 675.9
         }
       ]
     },
@@ -310,17 +293,17 @@
         {
           "page": 2,
           "x": 104.3,
-          "y": 674.8
+          "y": 657.5
         },
         {
           "page": 3,
-          "x": 407.9,
-          "y": 674
+          "x": 410.6,
+          "y": 687.5
         },
         {
-          "page": 11,
-          "x": 104,
-          "y": 684.2
+          "page": 10,
+          "x": 104.0,
+          "y": 718.7
         }
       ]
     },
@@ -334,22 +317,24 @@
         {
           "page": 2,
           "x": 118.4,
-          "y": 743.8
+          "y": 726.5
         },
         {
           "page": 3,
-          "x": 400.5,
-          "y": 639.5
+          "x": 403.2,
+          "y": 653.0,
+          "w": 151.8,
+          "lines": 2
         },
         {
-          "page": 14,
+          "page": 13,
           "x": 118.4,
-          "y": 666.5
+          "y": 670.3
         },
         {
-          "page": 17,
-          "x": 320,
-          "y": 684.2
+          "page": 16,
+          "x": 320.0,
+          "y": 675.9
         }
       ]
     },
@@ -363,17 +348,17 @@
         {
           "page": 2,
           "x": 151.6,
-          "y": 709.3
+          "y": 692.0
         },
         {
           "page": 3,
-          "x": 392,
-          "y": 656.8
+          "x": 394.8,
+          "y": 670.3
         },
         {
-          "page": 14,
+          "page": 13,
           "x": 151.6,
-          "y": 632
+          "y": 635.8
         }
       ]
     },
@@ -387,12 +372,12 @@
         {
           "page": 2,
           "x": 156.5,
-          "y": 692
+          "y": 674.8
         },
         {
-          "page": 14,
+          "page": 13,
           "x": 156.5,
-          "y": 614.8
+          "y": 618.5
         }
       ]
     },
@@ -405,8 +390,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 140,
-          "y": 639.5
+          "x": 140.0,
+          "y": 653.0
         }
       ]
     },
@@ -419,8 +404,8 @@
       "placements": [
         {
           "page": 2,
-          "x": 262,
-          "y": 482.4
+          "x": 262.0,
+          "y": 465.2
         }
       ]
     },
@@ -434,7 +419,7 @@
         {
           "page": 3,
           "x": 145.5,
-          "y": 501.5
+          "y": 539.8
         }
       ]
     },
@@ -448,7 +433,7 @@
         {
           "page": 3,
           "x": 153.6,
-          "y": 484.3
+          "y": 522.5
         }
       ]
     },
@@ -462,7 +447,7 @@
         {
           "page": 3,
           "x": 227.4,
-          "y": 467
+          "y": 505.3
         }
       ]
     },
@@ -475,8 +460,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 508,
-          "y": 501.5
+          "x": 510.8,
+          "y": 539.8
         }
       ]
     },
@@ -489,8 +474,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 387.3,
-          "y": 484.3
+          "x": 390.1,
+          "y": 522.5
         }
       ]
     },
@@ -503,8 +488,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 412.4,
-          "y": 467
+          "x": 415.2,
+          "y": 505.3
         }
       ]
     },
@@ -518,12 +503,12 @@
         {
           "page": 3,
           "x": 132.7,
-          "y": 398
+          "y": 436.3
         },
         {
-          "page": 11,
-          "x": 250,
-          "y": 530.4
+          "page": 10,
+          "x": 250.0,
+          "y": 564.9
         }
       ]
     },
@@ -536,8 +521,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 384.4,
-          "y": 398
+          "x": 389.9,
+          "y": 436.3
         }
       ]
     },
@@ -551,7 +536,7 @@
         {
           "page": 3,
           "x": 194.2,
-          "y": 380.8
+          "y": 419.0
         }
       ]
     },
@@ -564,8 +549,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 402.1,
-          "y": 380.8
+          "x": 407.6,
+          "y": 419.0
         }
       ]
     },
@@ -578,8 +563,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 398.6,
-          "y": 363.9
+          "x": 403.2,
+          "y": 402.2
         }
       ]
     },
@@ -593,7 +578,7 @@
         {
           "page": 3,
           "x": 155.8,
-          "y": 363.5
+          "y": 344.0
         }
       ]
     },
@@ -606,9 +591,9 @@
       "placements": [
         {
           "page": 3,
-          "x": 193.9,
-          "y": 346.3,
-          "w": 120,
+          "x": 449.2,
+          "y": 344.0,
+          "w": 105.8,
           "lines": 2
         }
       ]
@@ -622,8 +607,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 158.3,
-          "y": 329
+          "x": 413.6,
+          "y": 357.5
         }
       ]
     },
@@ -636,8 +621,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 385.3,
-          "y": 346.3
+          "x": 135.8,
+          "y": 401.8
         }
       ]
     },
@@ -650,8 +635,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 396.9,
-          "y": 329
+          "x": 147.4,
+          "y": 388.3
         }
       ]
     },
@@ -664,8 +649,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 235,
-          "y": 315.6
+          "x": 235.0,
+          "y": 374.9
         }
       ]
     },
@@ -678,8 +663,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 466.2,
-          "y": 315.6
+          "x": 471.7,
+          "y": 374.9
         }
       ]
     },
@@ -693,7 +678,7 @@
         {
           "page": 3,
           "x": 199.8,
-          "y": 298.3
+          "y": 357.5
         }
       ]
     },
@@ -706,8 +691,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 480.7,
-          "y": 298.3
+          "x": 485.8,
+          "y": 388.3
         }
       ]
     },
@@ -721,7 +706,7 @@
         {
           "page": 3,
           "x": 188.1,
-          "y": 212
+          "y": 257.8
         }
       ]
     },
@@ -735,7 +720,7 @@
         {
           "page": 3,
           "x": 168.3,
-          "y": 194.8
+          "y": 240.5
         }
       ]
     },
@@ -748,8 +733,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 425.8,
-          "y": 212
+          "x": 428.5,
+          "y": 257.8
         }
       ]
     },
@@ -762,8 +747,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 435.2,
-          "y": 194.8
+          "x": 437.9,
+          "y": 240.5
         }
       ]
     },
@@ -776,8 +761,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 179.6,
-          "y": 177.5
+          "x": 187.0,
+          "y": 223.3
         }
       ]
     },
@@ -791,7 +776,7 @@
         {
           "page": 3,
           "x": 168.3,
-          "y": 160.3
+          "y": 206.0
         }
       ]
     },
@@ -804,8 +789,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 425.8,
-          "y": 177.5
+          "x": 428.5,
+          "y": 223.3
         }
       ]
     },
@@ -818,8 +803,8 @@
       "placements": [
         {
           "page": 3,
-          "x": 435.2,
-          "y": 160.3
+          "x": 437.9,
+          "y": 206.0
         }
       ]
     },
@@ -831,9 +816,9 @@
       "required": true,
       "placements": [
         {
-          "page": 11,
+          "page": 10,
           "x": 167.7,
-          "y": 338.1
+          "y": 372.6
         }
       ]
     },
@@ -845,24 +830,24 @@
       "required": true,
       "placements": [
         {
-          "page": 14,
+          "page": 13,
           "x": 415.4,
-          "y": 580.3
+          "y": 584.0
         },
         {
-          "page": 14,
-          "x": 504,
-          "y": 549.5
+          "page": 13,
+          "x": 504.0,
+          "y": 553.3
         },
         {
-          "page": 14,
-          "x": 217,
-          "y": 520.7
+          "page": 13,
+          "x": 217.0,
+          "y": 524.4
         },
         {
-          "page": 14,
-          "x": 181,
-          "y": 551.4
+          "page": 13,
+          "x": 181.0,
+          "y": 555.2
         }
       ]
     },
@@ -882,9 +867,9 @@
       "required": false,
       "placements": [
         {
-          "page": 13,
+          "page": 12,
           "x": 132.3,
-          "y": 614.8
+          "y": 613.3
         }
       ]
     },
@@ -896,9 +881,9 @@
       "required": false,
       "placements": [
         {
-          "page": 13,
+          "page": 12,
           "x": 255.8,
-          "y": 597.5
+          "y": 596.0
         }
       ]
     },
@@ -910,9 +895,9 @@
       "required": false,
       "placements": [
         {
-          "page": 13,
+          "page": 12,
           "x": 147.9,
-          "y": 580.3
+          "y": 578.8
         }
       ]
     },
@@ -924,9 +909,9 @@
       "required": false,
       "placements": [
         {
-          "page": 13,
+          "page": 12,
           "x": 198.2,
-          "y": 563
+          "y": 561.5
         }
       ]
     },
@@ -938,9 +923,9 @@
       "required": false,
       "placements": [
         {
-          "page": 13,
-          "x": 380,
-          "y": 545.8
+          "page": 12,
+          "x": 380.0,
+          "y": 544.3
         }
       ]
     },
@@ -952,9 +937,9 @@
       "required": false,
       "placements": [
         {
-          "page": 13,
-          "x": 88,
-          "y": 530.4
+          "page": 12,
+          "x": 88.0,
+          "y": 528.9
         }
       ]
     }
@@ -963,320 +948,320 @@
     {
       "n": 1,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 168.1,
-        "y": 710.2
+        "y": 693.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 442.3,
-        "y": 710.2
+        "page": 14,
+        "x": 444.8,
+        "y": 693.3
       }
     },
     {
       "n": 2,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 173.6,
-        "y": 690
+        "y": 675.4
       },
       "amount_at": {
-        "page": 15,
-        "x": 446.8,
-        "y": 690
+        "page": 14,
+        "x": 410.9,
+        "y": 675.4
       }
     },
     {
       "n": 3,
       "date_at": {
-        "page": 15,
-        "x": 172,
-        "y": 669.7
+        "page": 14,
+        "x": 172.0,
+        "y": 657.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 443.7,
-        "y": 669.7
+        "page": 14,
+        "x": 408.0,
+        "y": 657.3
       }
     },
     {
       "n": 4,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 170.5,
-        "y": 649.5
+        "y": 639.4
       },
       "amount_at": {
-        "page": 15,
-        "x": 444.1,
-        "y": 649.5
+        "page": 14,
+        "x": 408.1,
+        "y": 639.4
       }
     },
     {
       "n": 5,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 170.5,
-        "y": 629.2
+        "y": 621.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 444.1,
-        "y": 629.2
+        "page": 14,
+        "x": 408.1,
+        "y": 621.3
       }
     },
     {
       "n": 6,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 170.5,
-        "y": 608.9
+        "y": 603.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 444.1,
-        "y": 608.9
+        "page": 14,
+        "x": 408.1,
+        "y": 603.3
       }
     },
     {
       "n": 7,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 170.5,
-        "y": 588.7
+        "y": 585.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 444.1,
-        "y": 588.7
+        "page": 14,
+        "x": 408.1,
+        "y": 585.3
       }
     },
     {
       "n": 8,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 170.5,
-        "y": 568.4
+        "y": 567.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 444.1,
-        "y": 568.4
+        "page": 14,
+        "x": 408.1,
+        "y": 567.3
       }
     },
     {
       "n": 9,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 170.5,
-        "y": 548.3
+        "y": 549.4
       },
       "amount_at": {
-        "page": 15,
-        "x": 444.1,
-        "y": 548.3
+        "page": 14,
+        "x": 408.1,
+        "y": 549.4
       }
     },
     {
       "n": 10,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 527.9
+        "y": 531.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 527.9
+        "page": 14,
+        "x": 415.1,
+        "y": 531.3
       }
     },
     {
       "n": 11,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 176.7,
-        "y": 507.8
+        "y": 513.4
       },
       "amount_at": {
-        "page": 15,
-        "x": 449.5,
-        "y": 507.8
+        "page": 14,
+        "x": 413.6,
+        "y": 513.4
       }
     },
     {
       "n": 12,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 487.4
+        "y": 495.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 487.4
+        "page": 14,
+        "x": 415.1,
+        "y": 495.3
       }
     },
     {
       "n": 13,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 471.1
+        "y": 481.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 471.1
+        "page": 14,
+        "x": 415.1,
+        "y": 481.3
       }
     },
     {
       "n": 14,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 454.6
+        "y": 467.1
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 454.6
+        "page": 14,
+        "x": 415.1,
+        "y": 467.1
       }
     },
     {
       "n": 15,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 438.1
+        "y": 452.8
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 438.1
+        "page": 14,
+        "x": 415.1,
+        "y": 452.8
       }
     },
     {
       "n": 16,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 421.6
+        "y": 438.6
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 421.6
+        "page": 14,
+        "x": 415.1,
+        "y": 438.6
       }
     },
     {
       "n": 17,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 405.1
+        "y": 424.3
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 405.1
+        "page": 14,
+        "x": 415.1,
+        "y": 424.3
       }
     },
     {
       "n": 18,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 384.8
+        "y": 406.2
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 384.8
+        "page": 14,
+        "x": 415.1,
+        "y": 406.2
       }
     },
     {
       "n": 19,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 368.3
+        "y": 392.0
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 368.3
+        "page": 14,
+        "x": 415.1,
+        "y": 392.0
       }
     },
     {
       "n": 20,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 351.8
+        "y": 377.7
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 351.8
+        "page": 14,
+        "x": 415.1,
+        "y": 377.7
       }
     },
     {
       "n": 21,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 175.1,
-        "y": 335.3
+        "y": 363.5
       },
       "amount_at": {
-        "page": 15,
-        "x": 449.9,
-        "y": 335.3
+        "page": 14,
+        "x": 413.8,
+        "y": 363.5
       }
     },
     {
       "n": 22,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 180.6,
-        "y": 318.8
+        "y": 349.2
       },
       "amount_at": {
-        "page": 15,
-        "x": 457.3,
-        "y": 318.8
+        "page": 14,
+        "x": 420.9,
+        "y": 349.2
       }
     },
     {
       "n": 23,
       "date_at": {
-        "page": 15,
-        "x": 179,
-        "y": 302.3
+        "page": 14,
+        "x": 179.0,
+        "y": 335.0
       },
       "amount_at": {
-        "page": 15,
-        "x": 454.2,
-        "y": 302.3
+        "page": 14,
+        "x": 418.0,
+        "y": 335.0
       }
     },
     {
       "n": 24,
       "date_at": {
-        "page": 15,
+        "page": 14,
         "x": 177.5,
-        "y": 285.8
+        "y": 320.7
       },
       "amount_at": {
-        "page": 15,
-        "x": 451.1,
-        "y": 285.8
+        "page": 14,
+        "x": 415.1,
+        "y": 320.7
       }
     }
   ],
   "excluded_fields": [
     {
       "label": "CVV",
-      "page": 13,
+      "page": 12,
       "reason": "Never printed on the agreement or any PDF. Kept on the Credit Cards tab (encrypted) only until the first charge is approved, then erased (PCI DSS 3.3.1)."
     }
   ]
