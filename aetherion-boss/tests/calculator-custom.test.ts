@@ -125,6 +125,8 @@ describe('FSA login and the agent signature', () => {
     await admin.patch(`/api/crm/leads/${lead}`).send({ owner_user_id: mgrId }).expect(200);
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
     const name = (await admin.get(`/api/crm/clients/${lead}/file`).expect(200)).body.client;
+    // Credit Card Authorization: "I, <client's full name>, authorize to charge…" — the client who signs it, card on file or not
+    expect((await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body.fields.find((f: any) => f.key === 'card_authorizer_name')?.value).toBe(`${name.first_name} ${name.last_name}`.trim());
     const vals = { client_id: 'SLS-T1', client_full_name: `${name.first_name} ${name.last_name}`, agreement_date: '2026-12-06', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100',
       client_email: 'agent.rule@example.test', client_ssn: '900-00-0002', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101',
       employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };

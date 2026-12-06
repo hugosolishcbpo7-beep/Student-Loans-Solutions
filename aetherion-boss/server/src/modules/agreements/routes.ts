@@ -194,7 +194,8 @@ const defIn = z.object({
   signature_points: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), role: z.enum(['client', 'company']), kind: z.enum(['signature', 'initials']).default('signature'), required: z.boolean(), title: z.string().trim().min(1).max(120),
     note: z.string().max(200).nullable().optional(), signature_at: pl, date_at: pl.nullable() })).max(80),
   not_signed: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), page: z.number().int().min(1), title: z.string().max(120), reason: z.string().max(300) })).max(40).default([]),
-  merge_fields: z.array(z.object({ key: z.string().max(90), label: z.string().trim().min(1).max(120), required: z.boolean(), placements: z.array(pl).min(1).max(30) })).max(250),
+  merge_fields: z.array(z.object({ key: z.string().max(90), label: z.string().trim().min(1).max(120), required: z.boolean(),
+    placements: z.array(pl.extend({ w: z.number().min(20).max(560).optional(), lines: z.union([z.literal(1), z.literal(2)]).optional() })).min(1).max(30) })).max(250),
   draft_schedule: z.array(z.object({ n: z.number().int().min(1).max(24), date_at: pl, amount_at: pl })).max(24),
   excluded_fields: z.array(z.object({ label: z.string().max(120), page: z.number().int().min(1), reason: z.string().max(300) })).max(40).default([]),
 });

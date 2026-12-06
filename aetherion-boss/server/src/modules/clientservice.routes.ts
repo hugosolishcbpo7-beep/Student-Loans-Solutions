@@ -383,7 +383,8 @@ export async function agreementValues(db: Db, leadId: string, full: boolean, sig
     cardholder_name: card?.name_on_card ?? '', card_number: pan,
     card_expiration: card ? `${String(card.exp_month).padStart(2, '0')}/${String(card.exp_year).slice(-2)}` : '',
     card_billing_address: card ? [card.billing_line1, card.billing_line2, card.billing_city, `${card.billing_state} ${card.billing_postal_code}`].filter(Boolean).join(', ') : '',
-    card_authorizer_name: card?.name_on_card ?? '',
+    // "I, ____, authorize to charge my credit card…": the client who signs the authorization (owner decision 2026-12-06)
+    card_authorizer_name: name,
     spouse_agi: money(si.spouse_agi_minor), spouse_federal_debt: money(si.spouse_federal_debt_minor), residence_state: si.residence_state ?? l.state ?? '',
   };
   // Custom fields (System Designer) can be placed on agreement templates too: cf_leads_<key>, cf_service_info_<key>.

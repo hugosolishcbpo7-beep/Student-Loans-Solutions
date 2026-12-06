@@ -15,7 +15,9 @@ import { Badge, ErrorNote, Field, useLoad } from '../components/ui';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type Pl = { page: number; x: number; y: number };
-type MergeField = { key: string; label: string; required: boolean; placements: Pl[]; type?: string; sensitive?: boolean };
+/** A field placement may set its own maximum width (points) and 1 or 2 lines (wraps, e.g. an address, at a comma). */
+type FieldPl = Pl & { w?: number; lines?: 1 | 2 };
+type MergeField = { key: string; label: string; required: boolean; placements: FieldPl[]; type?: string; sensitive?: boolean };
 type Sig = { id: string; role: 'client' | 'company'; kind?: 'signature' | 'initials'; required: boolean; title: string; note?: string | null; signature_at: Pl; date_at: Pl | null };
 type Draft = { n: number; date_at: Pl; amount_at: Pl };
 type Def = { pages: number; merge_fields: MergeField[]; signature_points: Sig[]; draft_schedule: Draft[]; not_signed: any[]; excluded_fields: any[] };
@@ -99,7 +101,7 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
     if (tool.kind === 'field') setTool(null);
   };
   const moveSel = (s: NonNullable<Sel>, p: Pl) => change((d) => {
-    if (s.kind === 'field') { const f = d.merge_fields.find((x) => x.key === s.key); if (f) f.placements[s.i] = p; }
+    if (s.kind === 'field') { const f = d.merge_fields.find((x) => x.key === s.key); if (f) f.placements[s.i] = { ...f.placements[s.i], ...p }; }   // keeps width / lines
     if (s.kind === 'sig') { const x = d.signature_points.find((y) => y.id === s.id); if (x) x[s.part] = p; }
     if (s.kind === 'draft') { const r = d.draft_schedule.find((y) => y.n === s.n); if (r) r[s.part] = p; }
     return d;
@@ -215,12 +217,18 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
           <Field label="Label"><input aria-label="Field label" disabled={!editable} value={selField.label} onChange={(e) => change((d) => { d.merge_fields.find((f) => f.key === selField.key)!.label = e.target.value; return d; })} /></Field>
           <small className="muted">CRM value: {cat.get(selField.key)?.label ?? selField.key}{cat.get(selField.key)?.sensitive ? ' · sensitive' : ''}</small>
           <label className="check"><input type="checkbox" disabled={!editable} checked={selField.required} onChange={(e) => change((d) => { d.merge_fields.find((f) => f.key === selField.key)!.required = e.target.checked; return d; })} /> Required before sending</label>
+          {(() => { const pl = selField.placements[sel.i]; if (!pl) return null;
+            const setPl = (patch: Partial<FieldPl>) => change((d) => { const f = d.merge_fields.find((x) => x.key === selField.key)!; const cur = { ...f.placements[sel.i], ...patch }; if (!cur.w) delete cur.w; if (cur.lines !== 2) delete cur.lines; f.placements[sel.i] = cur; return d; });
+            return <div className="row wrap">
+              <Field label="Lines"><select aria-label="Lines" disabled={!editable} value={pl.lines ?? 1} onChange={(e) => setPl({ lines: Number(e.target.value) as 1 | 2 })}><option value={1}>1 line</option><option value={2}>2 lines (wraps, e.g. at a comma)</option></select></Field>
+              <Field label="Max width (pt)" hint="Stops before the next label; blank = automatic"><input aria-label="Max width" type="number" min={20} max={560} disabled={!editable} value={pl.w ?? ''} placeholder="auto" onChange={(e) => setPl({ w: e.target.value ? Math.max(20, Math.min(560, Number(e.target.value))) : undefined })} /></Field>
+            </div>; })()}
           <small>Placed on: {selField.placements.map((p, i) => <button key={i} className={`btn-link ${i === sel.i ? 'on' : ''}`} onClick={() => { setPage(p.page); setSel({ kind: 'field', key: selField.key, i }); }}>p.{p.page}</button>)}</small>
           {editable && <button className="btn sm" onClick={() => setTool({ kind: 'field', key: selField.key })}>+ Place again (another page)</button>}
         </div>}
         {selSig && <div className="stack">
           <Field label="Title"><input aria-label="Signature title" disabled={!editable} value={selSig.title} onChange={(e) => change((d) => { d.signature_points.find((s) => s.id === selSig.id)!.title = e.target.value; return d; })} /></Field>
-          <Field label="Signer"><select aria-label="Signer" disabled={!editable} value={selSig.role} onChange={(e) => change((d) => { d.signature_points.find((s) => s.id === selSig.id)!.role = e.target.value as Sig['role']; return d; })}><option value="client">Client</option><option value="company">Agent the client is assigned to (on behalf of the company)</option></select></Field>
+          <Field label="Signer"><select aria-label="Signer" disabled={!editable} value={selSig.role} onChange={(e) => change((d) => { d.signature_points.find((s) => s.id === selSig.id)!.role = e.target.value as Sig['role']; return d; })}><option value="client">Client</option><option value="company">The person who sends it (on behalf of the company)</option></select></Field>
           <label className="check"><input type="checkbox" disabled={!editable} checked={selSig.required} onChange={(e) => change((d) => { d.signature_points.find((s) => s.id === selSig.id)!.required = e.target.checked; return d; })} /> Required</label>
           <small>Date: {selSig.date_at ? `page ${selSig.date_at.page}` : 'none'}</small>
           {editable && <button className="btn sm" onClick={() => setTool({ kind: 'date', id: selSig.id })}>{selSig.date_at ? 'Move the date' : '+ Place the date'}</button>}
@@ -302,9 +310,9 @@ function PageCanvas({ doc, page, zoom, def, cat, sel, placing, editable, onPlace
   }, [doc, page, zoom]);
   const toPdf = (px: number, py: number): Pl => { const [x, y] = vp!.convertToPdfPoint(px, py); return { page, x: round(Math.max(0, x)), y: round(Math.max(0, y)) }; };
   const toPx = (p: Pl) => vp!.convertToViewportPoint(p.x, p.y);
-  type Item = { s: NonNullable<Sel>; p: Pl; text: string; cls: string };
+  type Item = { s: NonNullable<Sel>; p: Pl; text: string; cls: string; w?: number; lines?: number };
   const items: Item[] = [];
-  for (const f of def.merge_fields) f.placements.forEach((p, i) => { if (p.page === page) items.push({ s: { kind: 'field', key: f.key, i }, p, text: f.label, cls: cat.get(f.key)?.sensitive ? 'sensitive' : 'field' }); });
+  for (const f of def.merge_fields) f.placements.forEach((p, i) => { if (p.page === page) items.push({ s: { kind: 'field', key: f.key, i }, p, text: `${f.label}${p.lines === 2 ? ' ⤶2' : ''}`, cls: cat.get(f.key)?.sensitive ? 'sensitive' : 'field', w: p.w, lines: p.lines }); });
   for (const s of def.signature_points) {
     if (s.signature_at.page === page) items.push({ s: { kind: 'sig', id: s.id, part: 'signature_at' }, p: s.signature_at, text: `✍ ${s.role === 'client' ? 'Client' : 'Agent'} signature${s.required ? '' : ' (optional)'}`, cls: `sig ${s.role}` });
     if (s.date_at?.page === page) items.push({ s: { kind: 'sig', id: s.id, part: 'date_at' }, p: s.date_at, text: 'Signing date', cls: `sig date ${s.role}` });
@@ -318,7 +326,7 @@ function PageCanvas({ doc, page, zoom, def, cat, sel, placing, editable, onPlace
     onPointerUp={() => { if (drag && vp) { if (Math.hypot(drag.x - drag.ox, drag.y - drag.oy) > 1.5) onMove(drag.s, toPdf(drag.x, drag.y)); setDrag(null); } }}>
     <canvas ref={canvas} aria-label={`Page ${page}`} />
     {vp && items.map((it) => { const [x, y] = drag && same(drag.s, it.s) ? [drag.x, drag.y] : toPx(it.p);
-      return <button key={JSON.stringify(it.s)} type="button" className={`tb-item ${it.cls} ${same(sel, it.s) ? 'sel' : ''}`} style={{ left: x, top: y - H, height: H, fontSize: H * 0.62 }}
+      return <button key={JSON.stringify(it.s)} type="button" className={`tb-item ${it.cls} ${same(sel, it.s) ? 'sel' : ''}`} style={{ left: x, top: y - H * (it.lines === 2 ? 1.6 : 1), height: H * (it.lines === 2 ? 2.1 : 1), fontSize: H * 0.62, ...(it.w ? { width: it.w * zoom, maxWidth: 'none', whiteSpace: it.lines === 2 ? 'normal' : 'nowrap' } : {}) }}
         title={`${it.text} — page ${it.p.page}, x ${it.p.x}, y ${it.p.y}`}
         onPointerDown={(e) => { e.stopPropagation(); onSelect(it.s); if (!editable) return; const host = e.currentTarget.parentElement!; host.setPointerCapture?.(e.pointerId); const [px, py] = toPx(it.p); const r = host.getBoundingClientRect(); setDrag({ s: it.s, dx: e.clientX - r.left - px, dy: e.clientY - r.top - py, x: px, y: py, ox: px, oy: py }); }}
         onKeyDown={(e) => { if (!editable || !e.key.startsWith('Arrow')) return; e.preventDefault(); const st = e.shiftKey ? 10 : 1; const d = ({ ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, st], ArrowDown: [0, -st] } as Record<string, number[]>)[e.key]; if (d) onMove(it.s, { ...it.p, x: round(it.p.x + d[0]), y: round(it.p.y + d[1]) }); }}>

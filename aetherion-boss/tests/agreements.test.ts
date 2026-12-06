@@ -71,8 +71,8 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     const v = await request(ctx.app).get(`/api/sign/${token}`);
     expect(v.status).toBe(200);
     expect(v.body.points.length).toBe(12);
-    // the only optional signature is the spouse statement; the Credit Card Authorization is a required client signature
-    expect(v.body.points.filter((p: any) => !p.required).map((p: any) => p.id).sort()).toEqual(['spouse_statement']);
+    // every client signature is required (no optional signature fields): the client signs each one
+    expect(v.body.points.filter((p: any) => !p.required).map((p: any) => p.id)).toEqual([]);
     expect(v.body.points.find((p: any) => p.id === 'card_authorization')).toMatchObject({ required: true, title: 'Credit Card Authorization — client signature' });
     expect(JSON.stringify(v.body)).not.toContain(SSN);
     expect(v.body.disclosures.join(' ')).toMatch(/not affiliated with the U\.S\. Department of Education/);
@@ -109,7 +109,7 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     expect((await PDFDocument.load(signed.body)).getPageCount()).toBeGreaterThanOrEqual(26);   // 25 + certificate
     const d = await admin.get(`/api/agreements/packets/${packet.id}`);
     expect(d.body.packet.status).toBe('completed');
-    expect(d.body.marks.length).toBe(12);                  // 11 required client points (incl. the Credit Card Authorization) + agent
+    expect(d.body.marks.length).toBe(13);                  // all 12 client signatures (every one required) + agent
     expect(d.body.chain.ok).toBe(true);
     expect(d.body.events.map((e: any) => e.event_type)).toEqual(expect.arrayContaining(['packet.created', 'link.issued', 'document.viewed', 'consent.given', 'signature.applied', 'packet.completed']));
     expect(d.body.events.find((e: any) => e.event_type === 'packet.completed').document_sha256).toBe(done.body.signed_sha256);   // (a copy.issued event may follow)

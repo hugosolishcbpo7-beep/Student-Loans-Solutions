@@ -76,9 +76,9 @@
     {
       "id": "spouse_statement",
       "role": "client",
-      "required": false,
+      "required": true,
       "title": "Spouse information unavailable statement",
-      "note": "Optional: sign only when your spouse’s student loans are part of the enrollment and you cannot access your spouse’s information.",
+      "note": "Signed by every client: confirms the statement about access to the spouse’s information.",
       "signature_at": {
         "page": 8,
         "x": 160.3,
@@ -607,7 +607,9 @@
         {
           "page": 3,
           "x": 193.9,
-          "y": 346.3
+          "y": 346.3,
+          "w": 120,
+          "lines": 2
         }
       ]
     },

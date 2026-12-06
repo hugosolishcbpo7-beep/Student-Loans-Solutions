@@ -2,11 +2,13 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 
 export interface Placement { page: number; x: number; y: number }
+/** A merge-field placement may limit its width (points) and use 2 lines (the value wraps, preferably after a comma). */
+export interface FieldPlacement extends Placement { w?: number; lines?: 1 | 2 }
 export interface TemplateDef {
   pages: number;
   signature_points: { id: string; role: 'client' | 'company'; kind?: 'signature' | 'initials'; required: boolean; title: string; note?: string | null; signature_at: Placement; date_at: Placement | null }[];
   not_signed: { id: string; page: number; title: string; reason: string }[];
-  merge_fields: { key: string; label: string; type: string; sensitive: boolean; required: boolean; placements: Placement[] }[];
+  merge_fields: { key: string; label: string; type: string; sensitive: boolean; required: boolean; placements: FieldPlacement[] }[];
   draft_schedule: { n: number; date_at: Placement; amount_at: Placement }[];
   excluded_fields: { label: string; page: number; reason: string }[];
 }
@@ -42,10 +44,28 @@ export async function stampAgreement(source: Uint8Array, def: TemplateDef, value
     const page = pages[p.page - 1]; if (!page || !text) return;
     page.drawText(fit(f, text, size, maxW), { x: p.x, y: p.y, size, font: f, color: ink });
   };
+  /** Two lines inside one form row (e.g. "123 Main St. Los Angeles," / "CA. 90210"): one line at full size when it fits;
+   *  otherwise 8 pt, the first line raised and the second lowered so neither touches the rows above or below. */
+  const putTwoLines = (p: Placement, text: string, maxW: number) => {
+    const t = winAnsi(text).trim();
+    if (font.widthOfTextAtSize(t, 9.5) <= maxW) return put(p, t, 9.5, font, maxW);
+    const size = 8; const words = t.split(/\s+/);
+    let best = -1;   // break after the last word that still fits; prefer a break right after a comma
+    for (let i = 1; i < words.length; i++) {
+      if (font.widthOfTextAtSize(words.slice(0, i).join(' '), size) > maxW) break;
+      if (best < 0 || words[i - 1].endsWith(',') || !words[best - 1]?.endsWith(',')) best = i;
+    }
+    const cut = best > 0 ? best : 1;
+    put({ ...p, y: p.y + 3.5 }, words.slice(0, cut).join(' '), size, font, maxW);
+    put({ ...p, y: p.y - 5 }, words.slice(cut).join(' '), size, font, maxW);
+  };
   for (const fld of def.merge_fields) {
     const raw = values[fld.key]; if (raw === undefined || raw === null || raw === '') continue;
     const v = fld.sensitive && opts.maskSensitive ? maskValue(fld.type, String(raw)) : String(raw);
-    for (const pl of fld.placements) put(pl, v, 9.5, font, pl.x > 300 ? 560 - pl.x : 190);
+    for (const pl of fld.placements) {
+      const maxW = pl.w ?? (pl.x > 300 ? 560 - pl.x : 190);
+      if (pl.lines === 2) putTwoLines(pl, v, maxW); else put(pl, v, 9.5, font, maxW);
+    }
   }
   (opts.draft ?? []).forEach((row, i) => { const slot = def.draft_schedule[i]; if (!slot) return; put(slot.date_at, row.date, 9, font, 80); put(slot.amount_at, row.amount ? `$${row.amount}` : '', 9, font, 80); });
   for (const pt of def.signature_points) {
