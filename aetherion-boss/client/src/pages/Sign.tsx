@@ -59,7 +59,9 @@ export default function Sign() {
     setErr(null); setBusy(true);
     try {
       const ids = points.filter((p) => placed[p.id]).map((p) => p.id);
-      setDone(await api(`/sign/${token}/sign`, { body: { intent: true, signature_name: adopted.name, signature_image: adopted.image, initials_image: adopted.initialsImage, points: ids } }));
+      const r = await api(`/sign/${token}/sign`, { body: { intent: true, signature_name: adopted.name, signature_image: adopted.image, initials_image: adopted.initialsImage, points: ids } });
+      await load();   // the same link now shows the signed state and the copy
+      setDone(r);
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   const decline = async () => {
@@ -74,12 +76,15 @@ export default function Sign() {
   if (!d) return <div className="sign-page"><div className="sign-card"><p>Loading your agreement…</p></div></div>;
 
   if (done || d.signer.signed_at) {
-    const when = done?.signed_at_text ?? `${d.signing_date}`;
-    return <Shell><h1>Signature Package Completed</h1>
-      <p>Your signature package was successfully signed{done?.status === 'completed' || d.packet.status === 'completed' ? ' & completed' : ''}. Your document will be effective on <b>{when}</b>.</p>
-      <p>Thank you for signing with {d.sender.company}! {done?.status === 'completed' || d.packet.status === 'completed' ? 'The signed document has been emailed to you for your records.' : 'Your agent will countersign, then the signed document will be emailed to you for your records.'} Please contact <b>{d.sender.name}</b> ({d.sender.contact}) if you have any questions or concerns.</p>
-      {done?.copy_path && <p><a className="btn sign-finish-btn" href={`/api${done.copy_path}/document.pdf`} target="_blank" rel="noopener noreferrer">⭳ Download your signed copy</a>{' '}<a className="btn-link" href={done.copy_path} target="_blank" rel="noopener noreferrer">View it</a></p>}
-      <p className="muted small">Keep the Notice of Cancellation page: you may cancel within 3 business days (5 in Alaska).</p></Shell>;
+    const completed = done?.status === 'completed' || d.packet.status === 'completed';
+    const signedOn = d.signer.signed_on ?? d.signing_date;
+    return <Shell><h1>{done ? 'Signature Package Completed' : 'You have signed this agreement'}</h1>
+      <p>{done ? 'Your signature package was successfully signed' : `You signed this agreement on ${signedOn}`}{completed ? ' & completed' : ''}. Your document is effective on <b>{signedOn}</b>.</p>
+      {completed
+        ? <SaveCopy url={`/api/sign/${token}/document.pdf`} title={d.packet.title} />
+        : <p>Your agent will countersign, then your signed copy will be ready here and emailed to you.</p>}
+      <p>Thank you for signing with {d.sender.company}!{completed ? ' A copy has also been emailed to you.' : ''} Please contact <b>{d.sender.name}</b> ({d.sender.contact}) if you have any questions or concerns.</p>
+      <p className="muted small">Keep the Notice of Cancellation page: you may cancel within 3 business days (5 in Alaska). You can come back to this same link for {d.signer.copy_days ?? 30} days to download your copy again.</p></Shell>;
   }
 
   // ── Welcome ──
@@ -112,7 +117,8 @@ export default function Sign() {
           </button>
           {p.date_at && <span className={`sign-date ${on ? 'filled' : ''}`} style={box(p.date_at, 80, 13, -2)} aria-hidden={!on}>{on ? d.signing_date : 'Date'}</span>}
         </span>; })}
-      {company?.points.filter((p) => p.page === page).map((p) => <span key={p.id}>
+      {/* with an adopted signature the agent's signature and date are printed on the page itself; otherwise mark the spot */}
+      {!company?.auto && company?.points.filter((p) => p.page === page).map((p) => <span key={p.id}>
         <span className="sign-field agent" style={box(p.at, 150, 26)} title={p.title}>{company.auto ? `${company.name} — signs automatically` : `${company.name} — countersigns`}</span>
         {p.date_at && <span className="sign-date agent" style={box(p.date_at, 80, 13, -2)}>{company.auto ? d.signing_date : 'Date'}</span>}
       </span>)}
@@ -158,7 +164,7 @@ export default function Sign() {
           <h3>👤 Participants</h3>
           <ul className="sign-actions">
             <li>👁 {d.signer.name} <small className="muted">(you)</small></li>
-            {company && <li>✍ {company.name} <small className="muted">— {company.auto ? 'signs automatically when you finish' : 'countersigns after you'}</small></li>}
+            {company && <li>✍ {company.name} <small className="muted">— {company.auto ? 'already signed' : 'countersigns after you'}</small></li>}
           </ul>
           <details><summary className="small">Your information on file</summary><table className="table compact"><tbody>{d.values.map((v: any) => <tr key={v.label}><td>{v.label}</td><td>{v.value}</td></tr>)}</tbody></table>
             <small className="muted">Sensitive numbers are masked in this preview.</small></details>
@@ -175,6 +181,30 @@ export default function Sign() {
   </div>;
 }
 
+/** Save the signed copy: download to this device, or (phones, tablets and browsers that support it) the share sheet,
+ *  where Google Drive, Files, email and so on can be chosen. Without a share sheet, how to put it in Google Drive. */
+function SaveCopy({ url, title }: { url: string; title: string }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const fileName = `${title.replace(/[^\w .-]/g, '').trim() || 'Agreement'} - signed.pdf`;
+  const canShareFiles = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
+    && (() => { try { return navigator.canShare({ files: [new File([''], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } })();
+  const share = async () => {
+    setMsg(null);
+    try {
+      const blob = await (await fetch(url, { cache: 'no-store' })).blob();
+      await navigator.share({ files: [new File([blob], fileName, { type: 'application/pdf' })], title: fileName });
+    } catch (e) { if ((e as Error)?.name !== 'AbortError') setMsg('Could not open the save options. Use Download instead.'); }
+  };
+  return <div className="sign-save">
+    <a className="btn sign-finish-btn" href={`${url}?download=1`} download={fileName}>⭳ Download to this device</a>
+    {canShareFiles
+      ? <button type="button" className="btn sign-save-btn" onClick={share}>☁ Save to Google Drive / Files…</button>
+      : <small className="muted">To keep it in Google Drive: download it, then open drive.google.com and drag the file in (or choose New → File upload).</small>}
+    <a className="btn-link" href={url} target="_blank" rel="noopener noreferrer">View it</a>
+    {msg && <small className="bad-text">{msg}</small>}
+  </div>;
+}
+
 /** The client's signed copy (link in the "Document Successfully Signed" email): read-only, sensitive values masked. */
 export function SignedCopy() {
   const { token = '' } = useParams();
@@ -183,7 +213,7 @@ export function SignedCopy() {
     <div className="sign-head"><img className="sign-logo sm" src={logo} alt="Student Loans Solutions" /><span className="muted small">Your signed agreement</span></div>
     <h1>Your signed agreement</h1>
     <p className="small">This is your copy for your records. Sensitive numbers (SSN, card and ID numbers) are masked here; Student Loans Solutions keeps the complete signed original on file.</p>
-    <p><a className="btn sign-finish-btn" href={url} target="_blank" rel="noopener noreferrer">⭳ Download PDF</a></p>
+    <SaveCopy url={url} title="Student Loans Solutions - Service Agreement" />
     <div className="sign-pdf"><Suspense fallback={<p className="muted">Loading…</p>}><PdfPages url={url} label="Signed agreement" /></Suspense></div>
   </div></div>;
 }

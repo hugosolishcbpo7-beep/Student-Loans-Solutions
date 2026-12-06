@@ -148,7 +148,7 @@ describe('Completed document: integrity, retrieval, isolation', () => {
     const other = await issue();
     expect([403, 404]).toContain((await customer.get(`/api/portal/customer/agreements/${other.id}/signed.pdf`)).status);
     await request(ctx.app).get(`/api/agreements/packets/${done.id}/signed.pdf`).expect(401);
-    await request(ctx.app).get(`/api/sign/${done.token}`).expect(401);
+    expect((await request(ctx.app).get(`/api/sign/${done.token}`).expect(200)).body.signer.signed_at).toBeTruthy();   // read-only: shows it was signed
   });
 
   it('another tenant cannot read the packet, its PDF or its evidence', async () => {

@@ -90,8 +90,10 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     expect(ok.status).toBe(200);
     expect(ok.body).toEqual({ status: 'awaiting_signatures', pending: ['company'] });
   });
-  it('the link cannot be reused after signing', async () => {
-    expect((await request(ctx.app).get(`/api/sign/${token}`)).status).toBe(401);
+  it('the link cannot sign again after signing (it stays open read-only, to see it was signed)', async () => {
+    const again = await request(ctx.app).get(`/api/sign/${token}`);
+    expect(again.status).toBe(200); expect(again.body.signer.signed_at).toBeTruthy();
+    expect((await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: 'x y', points: ['p'] })).status).toBe(409);
   });
   it('only the assigned company signer can countersign; then the signed PDF + certificate is produced', async () => {
     const { agent: other } = await makeUser(ctx.holdingsId, 'manager');

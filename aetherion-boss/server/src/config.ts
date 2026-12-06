@@ -34,6 +34,9 @@ const schema = z.object({
   SMTP_PASSWORD: z.string().min(1).optional(),
   MAIL_FROM: z.string().min(3).optional(),                                  // e.g. "Student Loans Solutions <agreements@example.com>"
   DELIVERY_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(15),
+  /** Only the client signs: an agreement is sent only when the agent who signs for the company has adopted a signature
+   *  and authorized it to be applied automatically (My Account). It is shown on the agreement the client opens. */
+  AGENT_SIGNATURE_REQUIRED: z.string().default('true').transform((v) => v === 'true'),
 }).refine((c) => c.NODE_ENV !== 'production' || !!c.PUBLIC_BASE_URL, { message: 'PUBLIC_BASE_URL is required in production (e.g. https://boss.example.com)', path: ['PUBLIC_BASE_URL'] })
   .refine((c) => !c.EXTERNAL_DELIVERY_ENABLED || (!!c.SMTP_HOST && !!c.MAIL_FROM), { message: 'EXTERNAL_DELIVERY_ENABLED=true requires SMTP_HOST and MAIL_FROM (and SMTP_USER/SMTP_PASSWORD for authenticated servers)', path: ['SMTP_HOST'] });
 
@@ -51,6 +54,8 @@ const raw = {
         // Tests never send real email, whatever .env says (the e-signature tests use their own local SMTP server).
         EXTERNAL_DELIVERY_ENABLED: 'false',
         DELIVERY_INTERVAL_SECONDS: '0',
+        // the manual countersign path stays covered by the older tests; esign-autosign turns the requirement on
+        AGENT_SIGNATURE_REQUIRED: 'false',
       }
     : {}),
 };

@@ -13,7 +13,9 @@ import { config } from '../server/src/config.js';
 type Agent = Awaited<ReturnType<typeof makeUser>>['agent'];
 let ctx: Awaited<ReturnType<typeof getCtx>>; let admin: Agent;
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; if (!config.PUBLIC_BASE_URL) Object.assign(config, { PUBLIC_BASE_URL: 'http://127.0.0.1:4100' }); });
+beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; if (!config.PUBLIC_BASE_URL) Object.assign(config, { PUBLIC_BASE_URL: 'http://127.0.0.1:4100' });
+  Object.assign(config, { AGENT_SIGNATURE_REQUIRED: true });   // production default: only the client signs
+});
 
 describe('Automatic agent signature and signing dates', () => {
   it('applies the assigned agent’s adopted signature when the client signs, dates everything that day, and signs the email with the agent', async () => {
@@ -83,17 +85,47 @@ describe('Automatic agent signature and signing dates', () => {
       const pdf = await request(ctx.app).get(`/api/sign/copy/${copyToken}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
       expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
       await request(ctx.app).get(`/api/sign/copy/not-a-real-token-000000000000000000/document.pdf`).expect(401);
-      await request(ctx.app).get(`/api/sign/${token}`).expect(401);   // the signing link itself is spent
+      // the same signing link now shows that it was signed, with the copy to download — and can never sign again
+      const again = (await request(ctx.app).get(`/api/sign/${token}`).expect(200)).body;
+      expect(again.signer.signed_at).toBeTruthy(); expect(again.signer.signed_on).toBe(signingDate()); expect(again.packet.status).toBe('completed');
+      const dl = await request(ctx.app).get(`/api/sign/${token}/document.pdf?download=1`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+      expect(dl.headers['content-disposition']).toMatch(/^attachment; filename=".+signed\.pdf"$/);
+      expect((dl.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+      expect((await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: name, signature_image: PNG, points: view.points.map((p: any) => p.id) }).expect(409)).body.error.code).toBe('completed');
+      await request(ctx.app).post(`/api/sign/${token}/decline`).send({}).expect(409);
+      // staff: review in the browser (inline) or download (attachment)
+      expect((await admin.get(`/api/agreements/packets/${pk.id}/signed.pdf?inline=1`).expect(200)).headers['content-disposition']).toMatch(/^inline;/);
+      expect((await admin.get(`/api/agreements/packets/${pk.id}/signed.pdf`).expect(200)).headers['content-disposition']).toMatch(/^attachment;/);
     } finally { await db.end(); }
   });
 
-  it('without an adopted signature the agent still countersigns (nothing is signed for them)', async () => {
+  it('will not send until the signing agent has adopted a signature (nothing is ever signed for them)', async () => {
     const closer = await makeUser(ctx.holdingsId, 'manager');
     const me = (await closer.agent.get('/api/auth/me').expect(200)).body.user;
-    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Manual', last_name: `Sign ${crypto.randomUUID().slice(0, 6)} (TEST)` }).expect(201)).body.lead;
+    const email = `manual.${crypto.randomUUID().slice(0, 8)}@example.test`;
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Manual', last_name: `Sign ${crypto.randomUUID().slice(0, 6)} (TEST)`, email }).expect(201)).body.lead;
     await admin.patch(`/api/crm/leads/${lead.id}`).send({ owner_user_id: me.id }).expect(200);
     expect((await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.agent).toMatchObject({ auto: false });
     expect((await closer.agent.get('/api/auth/signature').expect(200)).body).toBeNull();
+    const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
+    const name = `${lead.first_name} ${lead.last_name}`;
+    const vals = { client_id: 'SLS-MAN01', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
+      client_ssn: '900-00-0004', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
+    const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
+    const refused = (await admin.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(409)).body.error;
+    expect(refused.code).toBe('agent_signature_required');
+    expect(refused.details).toMatchObject({ agent_user_id: me.id, is_me: false });
+    // the agent sending it themselves is told to adopt their own signature
+    const own = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}));
+    if (own.status === 409) expect(own.body.error.details).toMatchObject({ is_me: true });
+    // once adopted (with automatic signing), it goes out
+    await closer.agent.put('/api/auth/signature').send({ signature_name: me.display_name, signature_image: PNG, style: 'typed', auto_sign: true }).expect(200);
+    const sent = (await admin.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
+    // the agreement the client opens already carries the agent's signature
+    const tok = new URL(sent.signing_link).pathname.split('/').pop()!;
+    const pdf = await request(ctx.app).get(`/api/sign/${tok}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+    expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await request(ctx.app).get(`/api/sign/${tok}`).expect(200)).body.company).toMatchObject({ name: me.display_name, auto: true });
   });
 
   it('lets a user set the name shown everywhere; the adopted signature must then be adopted again', async () => {

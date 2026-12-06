@@ -267,6 +267,15 @@ export async function sendPacket(db: Db, p: Principal, packetId: string, baseUrl
   const { pk, t, signers } = await packetContext(db, packetId);
   if (!['draft', 'sent', 'viewed'].includes(pk.status)) throw new AppError(409, 'invalid_state', `Packet is ${pk.status}`);
   const client = signers.find((s) => s.role === 'client');
+  const companySigner = signers.find((s) => s.role === 'company');
+  if (config.AGENT_SIGNATURE_REQUIRED && companySigner) {
+    // only the client signs: the agent's adopted signature is already on the agreement the client opens
+    const sig = (await db.query(`SELECT user_id, auto_sign FROM packet_agent_signature($1)`, [packetId])).rows[0];
+    if (!sig?.auto_sign || sig.user_id !== companySigner.user_id) {
+      throw new AppError(409, 'agent_signature_required', `${companySigner.name} signs this agreement for Student Loans Solutions. ${companySigner.user_id === p.userId ? 'Adopt your signature' : `${companySigner.name} must adopt their signature`} (My Account → My signature, with "Apply my signature automatically" on) before it is sent, so the client only has to sign their part.`,
+        { agent_user_id: companySigner.user_id, agent_name: companySigner.name, is_me: companySigner.user_id === p.userId });
+    }
+  }
   const token = randomToken(32);
   await db.query(`UPDATE agreement_signers SET token_hash = $2, token_expires_at = now() + make_interval(days => $3), token_revoked_at = NULL WHERE id = $1`, [client.id, sha256(token), LINK_TTL_DAYS]);
   const link = `${baseUrl.replace(/\/$/, '')}/sign/${token}`;
@@ -318,7 +327,7 @@ export async function signerView(tok: { signerId: string; packetId: string; tena
       packet: { id: pk.id, title: pk.title, status: pk.status, snapshot_sha256: pk.snapshot_sha256, completed_at: pk.completed_at },
       business: company?.name ?? null,
       template: { name: t.name, version: t.version, source_sha256: t.source_sha256, pages: def.pages },
-      signer: { name: me.name, status: me.status, consented: !!me.consented_at, signed_at: me.signed_at, expires_at: me.token_expires_at ? `${signingDate(me.token_expires_at)} ${timeOf(me.token_expires_at)}` : null },
+      signer: { name: me.name, status: me.status, consented: !!me.consented_at, signed_at: me.signed_at, signed_on: me.signed_at ? signingDate(me.signed_at) : null, copy_days: COPY_TTL_DAYS, expires_at: me.token_expires_at ? `${signingDate(me.token_expires_at)} ${timeOf(me.token_expires_at)}` : null },
       sender: { name: agentSigner?.name ?? COMPANY.name, company: company?.name ?? COMPANY.name, contact: `${COMPANY.phone} · ${COMPANY.email}` },
       disclosures: t.disclosures, consent_text: ESIGN_CONSENT,
       points: def.signature_points.filter((x) => x.role === 'client').map((x) => ({ id: x.id, kind: x.kind ?? 'signature', title: x.title, required: x.required, note: x.note, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at, signed: marks.some((m) => m.point_id === x.id) })),
@@ -332,17 +341,29 @@ export async function signerView(tok: { signerId: string; packetId: string; tena
 }
 
 /** Review copy for the signer: prefilled, sensitive values masked, no signatures. */
-export async function signerPreviewPdf(tok: { packetId: string; tenantId: string }) {
+export async function signerPreviewPdf(tok: { signerId: string; packetId: string; tenantId: string }, ev?: { ip: string }) {
   return withTenant(tok.tenantId, async (db) => {
-    const { pk, t, def, payload } = await packetContext(db, tok.packetId);
-    if (pk.status === 'completed' && pk.signed_document_id) {   // after completion the signer may download a masked copy
-      const { buf } = await readDocument(db, t.source_document_id);
-      return stampAgreement(buf, def, payload.values, { maskSensitive: true, draft: payload.draft_schedule });
+    const { pk, t, def, payload, signers } = await packetContext(db, tok.packetId);
+    const name = `${pk.title.replace(/[^\w .-]/g, '')}${pk.status === 'completed' ? ' — signed' : ''}.pdf`;
+    if (pk.status === 'completed' && pk.signed_document_id) {   // after completion: the client's signed copy (masked)
+      const { buf } = await renderSigned(db, tok.packetId, true);
+      await appendEvent(db, pk.tenant_id, pk.id, { type: 'copy.viewed', actor: `signer:${tok.signerId}`, signerId: tok.signerId, detail: { ip: ev?.ip ?? null, via: 'signing_link' }, documentSha256: t.source_sha256 });
+      return { buf, name };
     }
     const { buf } = await readDocument(db, t.source_document_id);
     // before signing, the agreement shows today's date: it is dated the day the client signs
     const values = { ...payload.values }; for (const k of DATE_KEYS) if (k in values) values[k] = signingDate();
-    return stampAgreement(buf, def, values, { maskSensitive: true, draft: payload.draft_schedule });
+    // the agent's adopted signature is already on it (applied for the record the moment the client signs)
+    const sigs: Record<string, { name: string; image: string | null; date: string; initials?: boolean }> = {};
+    const agent = signers.find((s) => s.role === 'company');
+    const adopted = agent ? (await db.query(`SELECT * FROM packet_agent_signature($1)`, [pk.id])).rows[0] : null;
+    if (agent && adopted?.auto_sign && adopted.user_id === agent.user_id) {
+      for (const x of def.signature_points.filter((y) => y.role === 'company')) {
+        const ini = x.kind === 'initials';
+        sigs[x.id] = { name: adopted.signature_name, image: ini ? (adopted.initials_image ?? adopted.signature_image) : adopted.signature_image, date: signingDate(), initials: ini };
+      }
+    }
+    return { buf: await stampAgreement(buf, def, values, { maskSensitive: true, draft: payload.draft_schedule, signatures: sigs }), name };
   });
 }
 
@@ -401,8 +422,11 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
     const { def } = await packetContext(db, tok.packetId);
     if (!b.initials_image && def.signature_points.some((x) => b.points.includes(x.id) && x.kind === 'initials')) throw new AppError(400, 'initials_required', 'Adopt your initials to complete the "Initial Here" fields');
     await applyMarks(db, tok.tenantId, tok.packetId, me, b.points, `signer:${me.id}`, { ip: ev.ip });
-    await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), signature_name = $2, signature_image = $3, initials_image = $5, token_revoked_at = now(), evidence = evidence || $4 WHERE id = $1`,
-      [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' }), b.initials_image ?? null]);
+    // The link can no longer sign (signed_at is set), but stays open read-only for COPY_TTL_DAYS: the client can come back
+    // to it, see that they signed and download their (masked) copy.
+    await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), signature_name = $2, signature_image = $3, initials_image = $5,
+        token_expires_at = now() + make_interval(days => $6), evidence = evidence || $4 WHERE id = $1`,
+      [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' }), b.initials_image ?? null, COPY_TTL_DAYS]);
     await db.query(`UPDATE agreement_packets SET status = 'partially_signed' WHERE id = $1 AND status IN ('sent','viewed')`, [pk.id]);
     await autoApplyAgentSignature(db, tok.tenantId, tok.packetId);
     const { copyToken, ...r } = await finalizeIfComplete(db, tok.packetId) as Record<string, unknown> & { copyToken?: string };

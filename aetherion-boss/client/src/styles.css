@@ -179,6 +179,11 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .sign-avatar { width: 44px; height: 44px; border-radius: 50%; background: #1f4f9c; color: #fff; display: grid; place-items: center; font-weight: 700; flex: none; }
 .sign-expires { color: #1a2340; margin: 0; } .sign-doc-title { margin: 0; }
 .sign-consent { border: 2px solid #8c5bb0; border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; font-size: 14px; color: #3a4466; }
+.esign-review { flex: 1; min-height: 0; overflow: auto; max-height: calc(100vh - 140px); background: #e9ecf3; padding: 10px; border-radius: 8px; }
+.sign-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 14px 0; }
+.sign-save .btn { text-decoration: none; }
+.btn.sign-save-btn { background: #fff; border: 2px solid #1a73e8; color: #1a73e8; font-weight: 700; padding: 10px 18px; }
+.sign-save small { flex-basis: 100%; }
 .sign-consent .check { align-items: flex-start; gap: 10px; cursor: pointer; margin: 4px 0; }
 .sign-consent .check input[type="checkbox"] { flex: 0 0 auto; width: 20px; height: 20px; min-width: 20px; margin: 2px 0 0; padding: 0; accent-color: #22b35e; cursor: pointer; }
 .btn.sign-begin, .btn.sign-finish-btn, .btn.sign-adopt-start { background: #22b35e; border-color: #1c9a50; color: #fff; font-weight: 700; font-size: 16px; padding: 12px 22px; }

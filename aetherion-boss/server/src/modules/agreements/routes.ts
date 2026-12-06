@@ -18,6 +18,7 @@ import {
   resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, AGREEMENT_STATUS_LABEL, resolveCopyToken, clientCopy,
 } from './service.js';
 import { kickDelivery } from '../../ops/delivery.js';
+import { bus } from '../../events/bus.js';
 
 const ev = (req: any) => ({ ip: req.ip ?? '', ua: req.get('user-agent') ?? '' });
 
@@ -352,27 +353,43 @@ agreementsRouter.get('/agreements/packets/:id/signed.pdf', requirePerm('agreemen
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'agreements.signed.downloaded', targetType: 'agreement_packet', targetId: req.params.id });
     return readDocument(db, pk.signed_document_id);
   });
-  res.type('application/pdf').attachment(row.name).send(buf);
+  // `?inline=1` opens it in the browser to review; otherwise it downloads to the computer
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Disposition', `${req.query.inline ? 'inline' : 'attachment'}; filename="${String(row.name).replace(/[^\w .-]/g, '')}"`);
+  res.type('application/pdf').send(buf);
 }));
 
 // ───────────── public signer endpoints (one-time link token; no session) ─────────────
 export const signRouter = Router();
 signRouter.use(rateLimit({ windowMs: 60_000, max: 60 }));
 const tokenOf = async (req: any) => { const t = await resolveSignerToken(String(req.params.token ?? '')); if (!t) throw unauthorized('This signing link is invalid, expired, revoked or already used'); return t; };
-signRouter.get('/:token', ah(async (req, res) => res.json(await signerView(await tokenOf(req), ev(req)))));
-signRouter.get('/:token/document.pdf', ah(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('application/pdf').send(await signerPreviewPdf(await tokenOf(req))); }));
+/** The client has no staff session, so the whole-system sync does not see their actions. After the change is committed
+ *  (response finished), tell the tenant's open screens — the client file's Docs tab, the Agreement Center — to re-read:
+ *  "Document Opened", "Completed", "Declined" show up without a reload. No record data is sent. */
+const announceSigner = (res: any, tok: { tenantId: string }, what: string) => res.on('finish', () => {
+  if (res.statusCode < 400) bus.publish({ tenantId: tok.tenantId, type: 'data.changed', payload: { area: 'agreements', lead_id: null, route: `signer ${what}`, by: 'client' } });
+});
+signRouter.get('/:token', ah(async (req, res) => { const tok = await tokenOf(req); announceSigner(res, tok, 'viewed'); res.json(await signerView(tok, ev(req))); }));
+/** `?download=1` saves the file to the device (attachment); otherwise it opens in the browser. */
+const pdfDisposition = (req: any, name: string) => `${req.query.download ? 'attachment' : 'inline'}; filename="${name.replace(/[^\w .-]/g, '')}"`;
+signRouter.get('/:token/document.pdf', ah(async (req, res) => {
+  const { buf, name } = await signerPreviewPdf(await tokenOf(req), ev(req));
+  res.setHeader('Cache-Control', 'no-store'); res.setHeader('Content-Disposition', pdfDisposition(req, name));
+  res.type('application/pdf').send(buf);
+}));
 signRouter.post('/:token/consent', ah(async (req, res) => {
   z.object({ agree_electronic_records: z.literal(true), acknowledge_disclosures: z.literal(true) }).parse(req.body);
-  res.json(await signerConsent(await tokenOf(req), ev(req)));
+  const tok = await tokenOf(req); announceSigner(res, tok, 'consent');
+  res.json(await signerConsent(tok, ev(req)));
 }));
-signRouter.post('/:token/sign', ah(async (req, res) => { const r = await signerSign(await tokenOf(req), req.body, ev(req)); kickDelivery(); res.json(r); }));   // completion email goes out now
+signRouter.post('/:token/sign', ah(async (req, res) => { const tok = await tokenOf(req); announceSigner(res, tok, 'signed'); const r = await signerSign(tok, req.body, ev(req)); kickDelivery(); res.json(r); }));   // completion email goes out now
 /** The client's copy from the "Document Successfully Signed" email: read-only, sensitive values masked, 30 days. */
 signRouter.get('/copy/:token/document.pdf', ah(async (req, res) => {
   const tok = await resolveCopyToken(String(req.params.token ?? ''));
   if (!tok) throw unauthorized('This document link is invalid or has expired. Contact Student Loans Solutions for a copy.');
   const { buf, name } = await clientCopy(tok, ev(req));
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Content-Disposition', `inline; filename="${name.replace(/[^\w .-]/g, '')}"`);
+  res.setHeader('Content-Disposition', pdfDisposition(req, name));
   res.type('application/pdf').send(buf);
 }));
-signRouter.post('/:token/decline', ah(async (req, res) => res.json(await signerDecline(await tokenOf(req), req.body, ev(req)))));
+signRouter.post('/:token/decline', ah(async (req, res) => { const tok = await tokenOf(req); announceSigner(res, tok, 'declined'); res.json(await signerDecline(tok, req.body, ev(req))); }));

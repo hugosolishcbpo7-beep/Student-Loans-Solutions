@@ -13,13 +13,14 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 type Size = { w: number; h: number };
 type Overlay = (page: number, scale: number, size: Size) => ReactNode;
 
-export default function PdfPages({ url, label, zoom = 1, overlay }: { url: string; label: string; zoom?: number; overlay?: Overlay }) {
+export default function PdfPages({ url, label, zoom = 1, overlay, headers }: { url: string; label: string; zoom?: number; overlay?: Overlay; headers?: Record<string, string> }) {
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
   const [sizes, setSizes] = useState<Size[]>([]);
   const [failed, setFailed] = useState(false);
+  const hdr = JSON.stringify(headers ?? {});
   useEffect(() => {
     let live = true; setDoc(null); setSizes([]); setFailed(false);
-    fetch(url, { cache: 'no-store' })
+    fetch(url, { cache: 'no-store', headers: JSON.parse(hdr) })
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
       .then((buf) => pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise)
       .then(async (d) => {
@@ -29,7 +30,7 @@ export default function PdfPages({ url, label, zoom = 1, overlay }: { url: strin
       })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [url]);
+  }, [url, hdr]);
   if (failed) return <p className="error-note" role="alert">The agreement could not be shown here. Use the link below to open it.</p>;
   if (!doc) return <p className="muted" role="status">Loading the agreement…</p>;
   return <div className="pdf-pages" role="document" aria-label={label} style={{ width: `${zoom * 100}%` }}>

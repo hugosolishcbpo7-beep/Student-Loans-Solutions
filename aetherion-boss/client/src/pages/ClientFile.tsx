@@ -6,9 +6,11 @@
 import { useLayout, CustomFieldsPanel } from '../components/CustomFields';
 import { PaymentCards, Emails, ServiceInfo, AgreementFromCrm } from './ClientService';
 import { BudgetAnalysis, DebtsBoard, EnrollmentPlan, LoanPrograms, ClientSnapshot } from './ClientPrograms';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { liveSync } from '../live';
+const PdfPages = lazy(() => import('../components/PdfPages'));
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { api, download, money, when } from '../api';
+import { api, download, money, tenantHeaders, when } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, statusTone, useLoad } from '../components/ui';
 import { caseTone } from './Cases';
@@ -418,17 +420,39 @@ const ESIGN_STATUS: Record<string, [string, any]> = { draft: ['Draft', 'muted'],
   completed: ['Completed', 'ok'], declined: ['Declined', 'bad'], voided: ['Voided', 'bad'], expired: ['Expired', 'muted'] };
 function EsignDocs({ rows, onError }: { rows: any[]; onError: (e: unknown) => void }) {
   const [log, setLog] = useState<any>(null); const [menu, setMenu] = useState<string | null>(null);
+  const [review, setReview] = useState<{ title: string; id: string } | null>(null);
+  // Live updates come through the event stream; while an agreement is out for signature, also re-check every 20 s
+  // (quietly — the screen only changes when the status did), so "Completed" always shows up without a reload.
+  const waiting = rows.some((a) => ['sent', 'viewed', 'partially_signed'].includes(a.status));
+  useEffect(() => { if (!waiting) return; const t = setInterval(() => liveSync.dispatchEvent(new Event('change')), 20_000); return () => clearInterval(t); }, [waiting]);
+  const tenantHdr = tenantHeaders;
   const openLog = async (id: string) => { setMenu(null); try { setLog(await api(`/agreements/packets/${id}`)); } catch (e) { onError(e); } };
-  const viewPdf = async (a: any) => { setMenu(null); try { const tenant = document.querySelector<HTMLSelectElement>('.tenant-select select')?.value; const r = await fetch(`/api/agreements/packets/${a.id}/signed.pdf`, { headers: tenant ? { 'x-aetherion-tenant': tenant } : {} }); if (!r.ok) throw new Error(`HTTP ${r.status}`); window.open(URL.createObjectURL(await r.blob()), '_blank', 'noopener'); } catch (e) { onError(e); } };
+  const reviewPdf = (a: any) => { setMenu(null); setReview({ title: a.title, id: a.id }); };
+  const viewPdf = async (a: any) => {
+    setMenu(null);
+    const w = window.open('', '_blank');   // opened in the click, so pop-up blockers allow it
+    try {
+      const r = await fetch(`/api/agreements/packets/${a.id}/signed.pdf?inline=1`, { headers: tenantHdr() });
+      if (!r.ok) throw new Error(r.status === 403 ? 'You do not have permission to open signed documents' : `Could not open the signed document (HTTP ${r.status})`);
+      const u = URL.createObjectURL(await r.blob()); if (w) w.location.href = u; else window.open(u, '_blank');
+    } catch (e) { w?.close(); onError(e); }
+  };
+  const save = (a: { id: string; title: string }) => { setMenu(null); download(`/agreements/packets/${a.id}/signed.pdf`, `${a.title} — signed.pdf`).catch(onError); };
   return <>
     <table className="table"><thead><tr><th>Document title</th><th>Status</th><th>Sent by</th><th className="num"># Signers</th><th className="num"># Signers left</th><th>Date</th><th /></tr></thead>
       <tbody>{rows.map((a) => { const st = a.status === 'sent' && a.opened ? ESIGN_STATUS.viewed : ESIGN_STATUS[a.status] ?? [label(a.status), 'muted'];
         return <tr key={a.id}><td>{a.title}</td><td><Badge tone={st[1]}>{st[0]}</Badge></td><td>{a.sent_by ?? '—'}</td><td className="num">{a.signers}</td><td className="num">{a.signers_left}</td><td className="nowrap">{when(a.completed_at ?? a.sent_at ?? a.created_at)}</td>
-          <td className="esign-menu"><button className="btn sm btn-ghost" aria-label={`Actions for ${a.title}`} aria-expanded={menu === a.id} onClick={() => setMenu(menu === a.id ? null : a.id)}>•••</button>
+          <td className="esign-menu nowrap">
+            {a.has_signed && <><button className="btn sm" onClick={() => reviewPdf(a)}>Review</button>{' '}<button className="btn sm" onClick={() => save(a)} aria-label={`Download ${a.title}`}>⭳ Download</button>{' '}</>}
+            <button className="btn sm btn-ghost" aria-label={`Actions for ${a.title}`} aria-expanded={menu === a.id} onClick={() => setMenu(menu === a.id ? null : a.id)}>•••</button>
             {menu === a.id && <div className="esign-menu-list" role="menu">
+              {a.has_signed && <button role="menuitem" onClick={() => reviewPdf(a)}>Review here</button>}
               {a.has_signed && <button role="menuitem" onClick={() => viewPdf(a)}>View in new tab</button>}
-              {a.has_signed && <button role="menuitem" onClick={() => { setMenu(null); download(`/agreements/packets/${a.id}/signed.pdf`, `${a.title} — signed.pdf`).catch(onError); }}>Download</button>}
+              {a.has_signed && <button role="menuitem" onClick={() => save(a)}>Download</button>}
               <button role="menuitem" onClick={() => openLog(a.id)}>View document log</button></div>}</td></tr>; })}</tbody></table>
+    {review && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label={`Signed document — ${review.title}`}>
+      <div className="row between"><b>{review.title} — signed</b><span className="row"><button className="btn btn-gold" onClick={() => save(review)}>⭳ Download to my computer</button><button className="btn" onClick={() => setReview(null)}>Close</button></span></div>
+      <div className="esign-review"><Suspense fallback={<p className="muted">Loading the signed document…</p>}><PdfPages url={`/api/agreements/packets/${review.id}/signed.pdf?inline=1`} headers={tenantHdr()} label="Signed agreement" /></Suspense></div></div>}
     {log && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Document log"><div className="row between"><b>Document log — {log.packet.title}</b><button className="btn" onClick={() => setLog(null)}>Close</button></div>
       <p className="small">{log.chain?.ok ? '✓ The event chain verifies: no event was changed or removed.' : '⚠ The event chain does not verify.'}</p>
       <div style={{ overflow: 'auto' }}><table className="table compact"><thead><tr><th>When</th><th>Event</th><th>By</th></tr></thead>

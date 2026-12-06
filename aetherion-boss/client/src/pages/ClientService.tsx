@@ -1,7 +1,8 @@
 /** Client file tabs for the Student Loans Solutions workflow: payment cards (debit/credit), client email, the information
  *  the service agreement needs, and generating + sending the agreement from the CRM. The server validates everything. */
 import { Fragment, useEffect, useState } from 'react';
-import { api, when } from '../api';
+import { api, ApiError, when } from '../api';
+import SignatureManager, { type Adopted } from '../components/SignatureManager';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
 import { useLayout, CustomFieldsForm, changedCustom } from '../components/CustomFields';
@@ -248,13 +249,26 @@ export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: R
   const [tid, setTid] = useState('');
   const d = useLoad(() => api(`/crm/clients/${leadId}/agreement-data${tid ? `?template_id=${tid}` : ''}`), [leadId, tid]);
   const [showAll, setShowAll] = useState(false); const [err, setErr] = useState<unknown>(null); const [result, setResult] = useState<any>(null);
+  const { me } = useApp(); const [adopting, setAdopting] = useState(false); const [adoptBusy, setAdoptBusy] = useState(false);
   if (d.error) return <ErrorNote error={d.error} />;
   if (!d.data) return <p className="muted">Checking the client record…</p>;
   const a = d.data; const where = (key: string) => (key.startsWith('card_') ? 'cards' : PROFILE_KEYS.includes(key) || key === 'assigned_agent' ? 'profile' : 'service');
   const generate = (send: boolean) => run(async () => {
     setErr(null);
-    try { const r = await api(`/crm/clients/${leadId}/agreement`, { body: { send, template_id: a.template.id } }); setResult(r); d.reload(); } catch (e) { setErr(e); throw e; }
+    try { const r = await api(`/crm/clients/${leadId}/agreement`, { body: { send, template_id: a.template.id } }); setResult(r); d.reload(); }
+    catch (e) {
+      // only the client signs: the sender's own signature must be adopted first — open the Signature Manager right here
+      if (e instanceof ApiError && e.code === 'agent_signature_required' && (e.details as any)?.is_me) { setAdopting(true); throw new Error('Adopt your signature first — the Signature Manager is open. The agreement is sent as soon as you adopt it.'); }
+      setErr(e); throw e;
+    }
   }, send ? 'Agreement generated and sent for signature' : 'Agreement generated as a draft');
+  const adoptAndSend = async (s: Adopted) => {
+    setAdoptBusy(true); setErr(null);
+    try {
+      await api('/auth/signature', { method: 'PUT', body: { signature_name: s.name, signature_image: s.image, initials_image: s.initialsImage, style: s.style, auto_sign: true } });
+      setAdopting(false); await d.reload(); generate(true);
+    } catch (e) { setErr(e); setAdopting(false); } finally { setAdoptBusy(false); }
+  };
   return <div className="note sa-panel">
     <div className="row between wrap"><h4>{a.template.name} v{a.template.version}</h4><Badge tone={a.missing_required.length ? 'warn' : 'ok'}>{a.filled}/{a.total} fields from the CRM</Badge></div>
     {(tpls.data?.length ?? 0) > 1 && <Field label="Agreement to send"><select aria-label="Agreement to send" value={a.template.id} onChange={(e) => { setResult(null); setTid(e.target.value); }}>
@@ -262,7 +276,10 @@ export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: R
     {a.missing_required.length > 0 && <div className="error-note"><b>Required before sending:</b> {a.missing_required.map((m: any) => <button key={m.key} className="btn-link" onClick={() => goTo(where(m.key))}>{m.label}</button>)}</div>}
     {a.missing_optional.length > 0 && <p className="small muted">Still empty (optional): {a.missing_optional.map((m: any) => m.label).join(' · ')}. <button className="btn-link" onClick={() => goTo('service')}>Complete agreement information</button></p>}
     {a.agent && <p className="small">Agent signature ({a.agent.signs.join(', ')}): {a.agent.name ? <b>{a.agent.name}</b> : <span className="bad-text">no agent assigned</span>}
-      {a.agent.name && (a.agent.auto ? <> — applied automatically when the client signs, dated that day.</> : <> — <span className="bad-text">no adopted signature yet</span>: {a.agent.name} countersigns in the Agreement Center after the client signs, or adopts a signature in My Account → My signature to sign automatically.</>)}</p>}
+      {a.agent.name && (a.agent.auto ? <> — already on the agreement when the client opens it; only the client signs.</> : <> — <span className="bad-text">no adopted signature yet</span>: {a.agent.name} adopts it once (you will be asked when you send if it is you, or in My Account → My signature), then it is placed on every agreement automatically.</>)}</p>}
+    {adopting && me && <SignatureManager defaultName={me.user.display_name} lockName busy={adoptBusy} title="Adopt your signature to send" confirmLabel="Adopt & Send"
+      onAdopt={adoptAndSend} onCancel={() => setAdopting(false)} />}
+    {adopting && <p className="small">Your signature goes on the agreement for Student Loans Solutions, so the client only signs their part. It is saved to My Account → My signature and used on every agreement you send.</p>}
     <button className="btn-link" onClick={() => setShowAll(!showAll)}>{showAll ? 'Hide' : 'Preview'} the values that will be placed in the agreement</button>
     {showAll && <table className="table compact"><tbody>{a.fields.map((x: any) => <tr key={x.key}><td>{x.label}{x.required && ' *'}</td><td>{x.value || <span className="muted">—</span>}</td></tr>)}
       <tr><td>Draft schedule</td><td>{a.draft_schedule.length ? a.draft_schedule.map((r: any) => `${r.date} $${r.amount}`).join(' · ') : <span className="muted">none</span>}</td></tr></tbody></table>}

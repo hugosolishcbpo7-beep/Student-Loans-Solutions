@@ -18,6 +18,7 @@ import { audit } from '../sentinel/audit.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LOGO_CID } from '../modules/agreements/emails.js';
+import { bus } from '../events/bus.js';
 
 /** Company logo (with name and slogan), attached inline to designed emails that reference cid:sls-logo. */
 let logo: Buffer | null | undefined;
@@ -103,6 +104,8 @@ async function deliverOnce(limit: number, onlyId?: string): Promise<RunResult> {
       if (outcome.ok) out.delivered++; else if (final) out.failed++; else out.retrying++;
       if (row.packet_id && (outcome.ok || final)) {
         await withTenant(row.tenant_id, (db) => recordAgreementDelivery(db, row.packet_id, row.id, outcome.ok ? { delivered: true, messageId: (outcome as { messageId: string }).messageId } : { delivered: false, error: (outcome as { error: string }).error }));
+        // committed: open screens (Docs tab, Agreement Center) re-read and show "Sent" / the failure
+        bus.publish({ tenantId: row.tenant_id, type: 'data.changed', payload: { area: 'agreements', lead_id: null, route: 'mail delivery', by: 'system' } });
       }
       if (row.invoice_id && (outcome.ok || final)) {
         await withTenant(row.tenant_id, (db) => audit(db, { tenantId: row.tenant_id, actorType: 'system', actorId: 'mail-delivery', action: outcome.ok ? 'finance.invoice.email_delivered' : 'finance.invoice.email_failed',

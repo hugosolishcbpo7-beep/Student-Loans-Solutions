@@ -166,7 +166,8 @@ describe('Student Loans Solutions e-signature workflow', () => {
     await request(ctx.app).post(`/api/sign/${token}/consent`).send({ agree_electronic_records: true, acknowledge_disclosures: true }).expect(200);
     await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: 'Testclient Workflow', points: clientPoints() }).expect(200);
     expect(await leadStatus(lead.id)).toBe('signed');
-    await request(ctx.app).get(`/api/sign/${token}`).expect(401);                 // single use: the link is spent
+    expect((await request(ctx.app).get(`/api/sign/${token}`).expect(200)).body.signer.signed_at).toBeTruthy();   // the link signs once, then shows it was signed
+    await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: 'Testclient Workflow', points: clientPoints() }).expect(409);
 
     // 8. Company countersigns; the signed PDF is generated and preserved in the client's record.
     expect((await admin.post(`/api/agreements/packets/${pk.id}/countersign`).send({ intent: true, signature_name: adminName, points: companyPoints() }).expect(200)).body.status).toBe('completed');

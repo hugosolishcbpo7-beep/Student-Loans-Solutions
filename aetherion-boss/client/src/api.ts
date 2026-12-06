@@ -4,6 +4,8 @@ export class ApiError extends Error {
 
 let tenantHeader: string | null = null;
 export const setActingTenant = (id: string | null) => { tenantHeader = id; };
+/** Headers for a direct fetch (PDF viewers) acting in the same tenant as `api()`. */
+export const tenantHeaders = (): Record<string, string> => (tenantHeader ? { 'x-aetherion-tenant': tenantHeader } : {});
 
 export async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const r = await fetch(`/api${path}`, {
