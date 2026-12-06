@@ -437,7 +437,12 @@ export async function agreementValues(db: Db, leadId: string, full: boolean, sig
       v[`cf_${mod}_${f.key}`] = x == null || x === '' ? '' : Array.isArray(x) ? x.join(', ') : typeof x === 'boolean' ? (x ? 'Yes' : 'No') : String(x);
     }
   }
-  const drafts = ((si.draft_schedule ?? []) as { date: string; amount_minor: number }[]).map((d) => ({ date: d.date, amount: money(d.amount_minor) }));
+  // The agreement's draft schedule: the client's enrollment plan payments (Enrollment tab: every date and amount, kept
+  // current when they are changed or rescheduled); without a plan, the draft rows entered under Agreement Info.
+  const planned = (await db.query(`SELECT to_char(d.due_date, 'YYYY-MM-DD') date, d.amount_minor FROM program_deposits d JOIN program_enrollments e ON e.id = d.enrollment_id
+      WHERE e.lead_id = $1 AND e.status IN ('draft','active','paused') AND d.status <> 'cancelled' ORDER BY d.due_date LIMIT 24`, [leadId])).rows as { date: string; amount_minor: string }[];
+  const drafts = planned.length ? planned.map((d) => ({ date: d.date, amount: money(Number(d.amount_minor)) }))
+    : ((si.draft_schedule ?? []) as { date: string; amount_minor: number }[]).map((d) => ({ date: d.date, amount: money(d.amount_minor) }));
   return { lead: l, name, values: v, drafts, card };
 }
 

@@ -371,7 +371,7 @@ clientFileRouter.delete('/crm/budget/:itemId', requirePerm('crm.write'), ah(asyn
 clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
   const b = z.object({
-    program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']), term_months: z.number().int().min(3).max(84),
+    program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']), term_months: z.number().int().min(1).max(84),   // 1 = paid in full
     first_deposit_date: date, monthly_deposit_minor: money.refine((v) => v > 0, 'Deposit must be positive'), fee_bp: z.number().int().min(0).max(3500),
     debt_ids: z.array(uuid).min(1).max(100), affordability_override_reason: z.string().trim().min(10).max(500).optional(),
     plan_key: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/).optional(), custodial_account: z.string().trim().min(1).max(80).optional(),
@@ -457,7 +457,8 @@ clientFileRouter.patch('/crm/enrollments/:eid/dates', requirePerm('crm.write'), 
       if (d.isNew) await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor) VALUES ($1,$2,$3,$4,$5)`, [e.tenant_id, eid, i + 1, d.due, d.amount]);
       else await db.query(`UPDATE program_deposits SET seq = $2, due_date = $3, amount_minor = $4, status = $5, status_at = CASE WHEN $5 = 'cancelled' AND status <> 'cancelled' THEN now() ELSE status_at END WHERE id = $1`, [d.id, i + 1, d.due, d.amount, d.status]);
     }
-    await db.query(`UPDATE program_enrollments SET custom_dates = true, first_deposit_date = (SELECT min(due_date) FROM program_deposits WHERE enrollment_id = $1 AND status <> 'cancelled') WHERE id = $1`, [eid]);
+    await db.query(`UPDATE program_enrollments SET custom_dates = true, first_deposit_date = (SELECT min(due_date) FROM program_deposits WHERE enrollment_id = $1 AND status <> 'cancelled'),
+        term_months = (SELECT count(*) FROM program_deposits WHERE enrollment_id = $1 AND status <> 'cancelled') WHERE id = $1`, [eid]);
     const what = [b.dates.length && `${b.dates.length} changed`, b.add.length && `${b.add.length} added`, b.remove.length && `${b.remove.length} removed`].filter(Boolean).join(', ');
     await activity(db, p, e.lead_id, 'enrollment', `Payment schedule updated (${what})`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.dates', targetType: 'program_enrollment', targetId: eid, detail: { changed: b.dates.map((x) => x.seq), added: b.add.length, removed: b.remove } });

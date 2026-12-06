@@ -517,7 +517,7 @@
       "label": "Client date of birth",
       "type": "date",
       "sensitive": true,
-      "required": false,
+      "required": true,
       "placements": [
         {
           "page": 3,

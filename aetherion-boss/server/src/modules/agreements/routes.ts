@@ -285,7 +285,10 @@ agreementsRouter.post('/agreements/templates/:id/preview.pdf', requirePerm('agre
       merge_fields: b.definition.merge_fields.map((f) => ({ ...f, type: catalog.get(f.key)?.type ?? 'text', sensitive: catalog.get(f.key)?.sensitive ?? false })) } : t.definition;
     const { buf } = await readDocument(db, t.source_document_id);
     if (b.lead_id) {
-      const { values, drafts } = await agreementValues(db, b.lead_id, false, req.principal!.displayName);
+      // users allowed to see full identifiers (crm.pii) preview the SSN / ID in full, as the agreement prints them; audited
+      const full = hasPerm(p.permissions, 'crm.pii');
+      const { values, drafts } = await agreementValues(db, b.lead_id, full, req.principal!.displayName);
+      if (full) await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'agreements.preview.full_identifiers', targetType: 'lead', targetId: b.lead_id, detail: { template: t.id } });
       return stampAgreement(buf, def, values, { maskSensitive: true, draft: drafts });
     }
     const values = Object.fromEntries(def.merge_fields.map((f) => [f.key, `[${f.label}]`]));

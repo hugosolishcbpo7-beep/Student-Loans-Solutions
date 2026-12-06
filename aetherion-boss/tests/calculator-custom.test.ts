@@ -128,7 +128,7 @@ describe('FSA login and the agent signature', () => {
     // Credit Card Authorization: "I, <client's full name>, authorize to charge…" — the client who signs it, card on file or not
     expect((await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body.fields.find((f: any) => f.key === 'card_authorizer_name')?.value).toBe(`${name.first_name} ${name.last_name}`.trim());
     const vals = { client_id: 'SLS-T1', client_full_name: `${name.first_name} ${name.last_name}`, agreement_date: '2026-12-06', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100',
-      client_email: 'agent.rule@example.test', client_ssn: '900-00-0002', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101',
+      client_email: 'agent.rule@example.test', client_ssn: '900-00-0002', client_dob: '1985-02-03', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101',
       employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name } }).expect(201)).body;
     const d = (await admin.get(`/api/agreements/packets/${pk.id}`).expect(200)).body;

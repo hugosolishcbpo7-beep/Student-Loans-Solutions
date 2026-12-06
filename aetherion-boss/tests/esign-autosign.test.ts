@@ -36,7 +36,7 @@ describe('Automatic agent signature and signing dates', () => {
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
     const name = `${lead.first_name} ${lead.last_name}`;
     const vals = { client_id: 'SLS-AUTO1', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
-      client_ssn: '900-00-0003', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)',
+      client_ssn: '900-00-0003', client_dob: '1990-04-05', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)',
       fee_total: '499.00', monthly_assurance_fee: '30.00' };
     // someone else prepares it; the closer sends it, so the closer signs for the company (the sender signs)
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
@@ -94,6 +94,11 @@ describe('Automatic agent signature and signing dates', () => {
       expect(decrypt(copyMail.body_html_enc, `outbox-html:${copyMail.recipient}`)).toContain('VIEW DOCUMENT');
       const pdf = await request(ctx.app).get(`/api/sign/copy/${copyToken}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
       expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+      // the client's copy carries the full SSN and the full date of birth (MM/DD/YYYY) — needed for the DOE applications
+      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf.body as Buffer), isEvalSupported: false }).promise;
+      let text = ''; for (let i = 1; i <= doc.numPages; i++) text += ((await (await doc.getPage(i)).getTextContent()).items as any[]).map((x) => x.str).join(' ') + ' ';
+      expect(text).toContain('900-00-0003'); expect(text).toContain('04/05/1990'); expect(text).not.toContain('***-**-0003');
       await request(ctx.app).get(`/api/sign/copy/not-a-real-token-000000000000000000/document.pdf`).expect(401);
       // the same signing link now shows that it was signed, with the copy to download — and can never sign again
       const again = (await request(ctx.app).get(`/api/sign/${token}`).expect(200)).body;
@@ -120,7 +125,7 @@ describe('Automatic agent signature and signing dates', () => {
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
     const name = `${lead.first_name} ${lead.last_name}`;
     const vals = { client_id: 'SLS-MAN01', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
-      client_ssn: '900-00-0004', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
+      client_ssn: '900-00-0004', client_dob: '1988-06-07', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
     // the closer sends it without an adopted signature: refused, and told to adopt their own (it opens right there)
     const refused = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(409)).body.error;
@@ -148,7 +153,7 @@ describe('Automatic agent signature and signing dates', () => {
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
     const name = `${lead.first_name} ${lead.last_name}`;
     const vals = { client_id: 'SLS-WAIT1', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
-      client_ssn: '900-00-0005', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
+      client_ssn: '900-00-0005', client_dob: '1979-08-09', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
     let pkId = '';
     try {
       const pk = (await agentU.agent.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body; pkId = pk.id;

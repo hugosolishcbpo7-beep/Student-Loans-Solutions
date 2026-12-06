@@ -237,7 +237,9 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
       {inp('ref1_name', 'Reference 1 full name')}{inp('ref1_phone', 'Reference 1 phone', { type: 'tel' })}{inp('ref1_address', 'Reference 1 permanent address')}{inp('ref1_relationship', 'Reference 1 relationship')}
       {inp('ref2_name', 'Reference 2 full name')}{inp('ref2_phone', 'Reference 2 phone', { type: 'tel' })}{inp('ref2_address', 'Reference 2 permanent address')}{inp('ref2_relationship', 'Reference 2 relationship')}
     </div></fieldset>
-    <fieldset className="custom-section"><legend>Exhibit A · fees and draft schedule</legend><div className="form-grid">
+    <fieldset className="custom-section"><legend>Exhibit A · fees and draft schedule</legend>
+      <p className="small muted">When the client has an enrollment plan, the agreement's Draft Schedule is filled from the <b>Enrollment</b> tab (every payment date and amount). The rows below are used only for clients without a plan.</p>
+      <div className="form-grid">
       {inp('fee_total_minor', 'Total service fee ($)', { inputMode: 'decimal' })}{inp('monthly_assurance_fee_minor', 'Monthly assurance fee ($)', { inputMode: 'decimal' })}
     </div>
       <table className="table compact"><thead><tr><th>#</th><th>Draft date</th><th>Amount ($)</th><th /></tr></thead><tbody>

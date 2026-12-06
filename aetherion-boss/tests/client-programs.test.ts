@@ -50,6 +50,25 @@ describe('Debt system fields', () => {
 });
 
 describe('Enrollment plans and custom payment dates', () => {
+  it('a plan can be 1 payment (paid in full) up to 24 monthly payments, and the agreement draft schedule uses the plan payments', async () => {
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Paid', last_name: `InFull ${Math.random().toString(36).slice(2, 7)} (TEST)` }).expect(201)).body.lead;
+    const d = (await admin.post(`/api/crm/clients/${lead.id}/debts`).send({ kind: 'collection', creditor_name: 'Creditor (TEST)', current_balance_minor: 200_000 }).expect(201)).body;
+    const when = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+    const e = (await admin.post(`/api/crm/clients/${lead.id}/enrollment`).send({ program: 'debt_settlement', term_months: 1, first_deposit_date: when, monthly_deposit_minor: 1_499_00, fee_bp: 2500, debt_ids: [d.id],
+      affordability_override_reason: 'paid in full by the client (TEST)' }).expect(201)).body;
+    expect(e.term_months).toBe(1);
+    const file = (await admin.get(`/api/crm/clients/${lead.id}/file`).expect(200)).body;
+    expect(file.deposits.map((x: any) => [String(x.due_date).slice(0, 10), Number(x.amount_minor)])).toEqual([[when, 1_499_00]]);
+    // the agreement's Draft Schedule page comes from the plan (Enrollment tab), not the Agreement Info rows
+    const ag = (await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body;
+    expect(ag.draft_schedule).toEqual([{ date: when, amount: '1499.00' }]);
+    // adding a second payment updates the plan's count and the agreement schedule
+    const later = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ add: [{ due_date: later, amount_minor: 500_00 }] }).expect(200);
+    expect((await admin.get(`/api/crm/clients/${lead.id}/file`).expect(200)).body.enrollment.term_months).toBe(2);
+    expect((await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.draft_schedule).toEqual([{ date: when, amount: '1499.00' }, { date: later, amount: '500.00' }]);
+  });
+
   it('enrolls from a configured base plan with custom dates, refuses bad dates, and edits only scheduled payments', async () => {
     const { publish } = await publishConfig(admin, 'plans', 'enrollment', {
       plans: [{ key: 'dv_3', name: 'Debt Validation 3 (TEST)', program: 'debt_settlement', term_months: 3, fee_pct: 20 }, { key: 'old', name: 'Old plan', program: 'debt_settlement', term_months: 12, fee_pct: 25, active: false }],

@@ -98,7 +98,7 @@ describe('Customer portal', () => {
   });
   it('customer can open a signing link for their own pending agreement only', async () => {
     const tpl = (await admin.get('/api/agreements/templates')).body.find((t: any) => t.key === 'slf_service_agreement');
-    const v = { client_id: 'SLS-9', client_full_name: 'Rosa Diaz', agreement_date: '2026-12-04', street_address: '1 Main St, Bonita, CA', primary_phone: '6195550100', client_email: 'rosa.diaz@example.test', fee_total: '599.00', monthly_assurance_fee: '30.00', client_ssn: '900-00-0001', employer_name: 'Test Employer Inc (TEST)', employer_address: '1 Test Way, San Diego CA 92101', employer_phone: '(619) 555-0100', employer_for_income: 'Test Employer Inc (TEST)' };
+    const v = { client_id: 'SLS-9', client_full_name: 'Rosa Diaz', agreement_date: '2026-12-04', street_address: '1 Main St, Bonita, CA', primary_phone: '6195550100', client_email: 'rosa.diaz@example.test', fee_total: '599.00', monthly_assurance_fee: '30.00', client_ssn: '900-00-0001', client_dob: '1992-03-04', employer_name: 'Test Employer Inc (TEST)', employer_address: '1 Test Way, San Diego CA 92101', employer_phone: '(619) 555-0100', employer_for_income: 'Test Employer Inc (TEST)' };
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: v, client: { name: 'Rosa Diaz', email: 'rosa.diaz@example.test' } })).body;
     expect((await customer.post(`/api/portal/customer/agreements/${pk.id}/sign`).send({})).status).toBe(409);   // still a draft
     await admin.post(`/api/agreements/packets/${pk.id}/send`).send({});

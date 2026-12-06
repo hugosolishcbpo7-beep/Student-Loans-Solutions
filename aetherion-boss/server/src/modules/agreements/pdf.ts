@@ -18,6 +18,13 @@ export interface TemplateDef {
 export interface TextEdit { id: string; page: number; x: number; y: number; w: number; size: number; style: 'bold-italic' | 'bold' | 'italic' | 'regular'; text: string }
 export interface StampSig { name: string; image?: string | null; date: string; initials?: boolean }
 
+/** What stays hidden on the copies that travel to the client by link (review copy, signed copy): only what could be
+ *  used directly if that link were forwarded — the card number (last 4 shown), the FSA password and a bank account number.
+ *  SSN, date of birth, ID and income always print in full: the agreement and its Limited Power of Attorney must carry them
+ *  for the Department of Education applications (owner decision 2026-12-06). The signed original on file is all in full. */
+export const MASKED_ON_CLIENT_COPIES = new Set(['card', 'secret', 'account']);
+/** Dates print as MM/DD/YYYY (U.S. forms); other text as entered. */
+const printable = (type: string, v: string) => (type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v.slice(5, 7)}/${v.slice(8, 10)}/${v.slice(0, 4)}` : v);
 export const maskValue = (type: string, v: string) => {
   if (!v) return v;
   if (type === 'ssn') return `***-**-${v.replace(/\D/g, '').slice(-4)}`;
@@ -75,7 +82,7 @@ export async function stampAgreement(source: Uint8Array, def: TemplateDef, value
   };
   for (const fld of def.merge_fields) {
     const raw = values[fld.key]; if (raw === undefined || raw === null || raw === '') continue;
-    const v = fld.sensitive && opts.maskSensitive ? maskValue(fld.type, String(raw)) : String(raw);
+    const v = fld.sensitive && opts.maskSensitive && MASKED_ON_CLIENT_COPIES.has(fld.type) ? maskValue(fld.type, String(raw)) : printable(fld.type, String(raw));
     for (const pl of fld.placements) {
       const maxW = pl.w ?? (pl.x > 300 ? 560 - pl.x : 190);
       if (pl.lines === 2) putTwoLines(pl, v, maxW); else put(pl, v, 9.5, font, maxW);
