@@ -25,7 +25,7 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
   const { can } = useApp(); const list = useLoad(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
   const [f, setF] = useState<any>(null); const [shown, setShown] = useState<Record<string, string>>({}); const [shownCvv, setShownCvv] = useState<Record<string, string>>({}); const [errs, setErrs] = useState<Record<string, string>>({});
   const blank = () => ({ funding: '', issuer: '', name_on_card: `${client.first_name ?? ''} ${client.last_name ?? ''}`.trim(), card_number: '', exp_month: '', exp_year: '', cvv: '',
-    billing_line1: client.address_line1 ?? '', billing_line2: client.address_line2 ?? '', billing_city: client.city ?? '', billing_state: client.state ?? '', billing_postal_code: client.postal_code ?? '', is_primary: false });
+    billing_line1: client.address_line1 ?? '', billing_line2: client.address_line2 ?? '', billing_city: client.city ?? '', billing_state: client.state ?? '', billing_postal_code: client.postal_code ?? '', is_primary: !(list.data as any[] | null)?.some((c: any) => !c.removed_at) });   // the first card is the agreement card
   const digits = (f?.card_number ?? '').replace(/\D/g, ''); const detected = brandOf(digits);
   const numberBad = digits.length >= 13 && !luhn(digits);
   const years = Array.from({ length: 15 }, (_, i) => new Date().getFullYear() + i);
@@ -57,7 +57,18 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
     } catch (e) { setErrs(fieldErrs(e)); throw e; }
   }, 'Card saved');
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
-  const ready = f && f.funding && f.name_on_card.trim().length >= 2 && luhn(digits) && f.exp_month && f.exp_year && f.billing_line1.trim() && f.billing_city.trim() && f.billing_state && /^\d{5}(-\d{4})?$/.test(f.billing_postal_code.trim()) && !cvvBad;
+  // what still blocks saving, in plain words (shown next to Save card, so the button is never grey without a reason)
+  const now = new Date(); const expired = f?.exp_year && f?.exp_month && (Number(f.exp_year) < now.getFullYear() || (Number(f.exp_year) === now.getFullYear() && Number(f.exp_month) < now.getMonth() + 1));
+  const missing: string[] = !f ? [] : [
+    ...(!f.funding ? ['choose Debit or Credit'] : []),
+    ...(f.name_on_card.trim().length < 2 ? ['the name on the card'] : []),
+    ...(digits.length < 13 ? ['the full card number (13–19 digits)'] : !luhn(digits) ? ['a valid card number — the digits entered are not a real card number (one digit is probably mistyped)'] : []),
+    ...(!f.exp_month || !f.exp_year ? ['the expiration month and year'] : expired ? ['an expiration date that has not passed'] : []),
+    ...(cvvBad ? [`a ${cvvLen}-digit CVV`] : []),
+    ...(!f.billing_line1.trim() ? ['the billing address'] : []), ...(!f.billing_city.trim() ? ['the billing city'] : []), ...(!f.billing_state ? ['the billing state'] : []),
+    ...(!/^\d{5}(-\d{4})?$/.test(f.billing_postal_code.trim()) ? ['a 5-digit billing ZIP'] : []),
+  ];
+  const ready = !!f && missing.length === 0;
   return <div className="slf-pane">
     <p className="slf-hint">The payment method the client authorizes for Student Loans Solutions' fees. It fills the Credit Card Authorization page of the service agreement. The card number is encrypted; it is shown masked, and every full view is audited. The CVV is encrypted and kept only until the first charge is approved, then erased automatically — recurring charges run on the card on file without it (card-network rule). It never appears on the agreement.</p>
     {can('crm.write') && !f && <div className="row"><button className="btn sm btn-gold" onClick={() => { setF(blank()); setErrs({}); }}>Add card</button></div>}
@@ -87,7 +98,8 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
         </div></fieldset>
       </div>
       {errs._ && <small className="err" role="alert">{errs._}</small>}
-      <div className="row"><button className="btn btn-gold" disabled={!ready} onClick={save}>Save card</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button></div>
+      <div className="row"><button className="btn btn-gold" disabled={!ready} onClick={save}>Save card</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button>
+        {!ready && missing.length > 0 && <span className="bad-text small" role="status">To save this card, add or fix: {missing.join(' · ')}</span>}</div>
     </div>}
     {list.data?.length === 0 ? <Empty>No payment card on file.</Empty> : <table className="table"><thead><tr><th>Card</th><th>Name on card</th><th>Number</th><th>Expires</th><th>CVV</th><th>Billing address</th><th /></tr></thead>
       <tbody>{list.data?.map((c: any) => <tr key={c.id}><td><b>{BRAND[c.brand]} {c.funding}</b>{c.issuer && <><br /><small className="muted">{c.issuer}</small></>}{c.is_primary && <> <Badge tone="gold">primary</Badge></>}</td>
