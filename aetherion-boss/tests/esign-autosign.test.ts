@@ -31,15 +31,16 @@ describe('Automatic agent signature and signing dates', () => {
     const email = `autosign.${crypto.randomUUID().slice(0, 8)}@example.test`;
     const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Auto', last_name: `Sign ${crypto.randomUUID().slice(0, 6)} (TEST)`, email }).expect(201)).body.lead;
     await admin.patch(`/api/crm/leads/${lead.id}`).send({ owner_user_id: me.id }).expect(200);
-    expect((await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.agent).toMatchObject({ name: me.display_name, auto: true });
+    expect((await closer.agent.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.agent).toMatchObject({ name: me.display_name, auto: true, you: true });
 
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
     const name = `${lead.first_name} ${lead.last_name}`;
     const vals = { client_id: 'SLS-AUTO1', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
       client_ssn: '900-00-0003', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)',
       fee_total: '499.00', monthly_assurance_fee: '30.00' };
+    // someone else prepares it; the closer sends it, so the closer signs for the company (the sender signs)
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
-    const sent = (await admin.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
+    const sent = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
     const token = new URL(sent.signing_link).pathname.split('/').pop()!;
 
     // the signing email closes with the agent's email signature; the old two closing lines are gone
@@ -121,20 +122,49 @@ describe('Automatic agent signature and signing dates', () => {
     const vals = { client_id: 'SLS-MAN01', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
       client_ssn: '900-00-0004', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
-    const refused = (await admin.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(409)).body.error;
+    // the closer sends it without an adopted signature: refused, and told to adopt their own (it opens right there)
+    const refused = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(409)).body.error;
     expect(refused.code).toBe('agent_signature_required');
-    expect(refused.details).toMatchObject({ agent_user_id: me.id, is_me: false });
-    // the agent sending it themselves is told to adopt their own signature
-    const own = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}));
-    if (own.status === 409) expect(own.body.error.details).toMatchObject({ is_me: true });
+    expect(refused.details).toMatchObject({ agent_user_id: me.id, is_me: true });
     // once adopted (with automatic signing), it goes out
     await closer.agent.put('/api/auth/signature').send({ signature_name: me.display_name, signature_image: PNG, style: 'typed', auto_sign: true }).expect(200);
-    const sent = (await admin.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
+    const sent = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
     // the agreement the client opens already carries the agent's signature
     const tok = new URL(sent.signing_link).pathname.split('/').pop()!;
     const pdf = await request(ctx.app).get(`/api/sign/${tok}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
     expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
     expect((await request(ctx.app).get(`/api/sign/${tok}`).expect(200)).body.company).toMatchObject({ name: me.display_name, auto: true });
+    // prepared by the admin, sent by the closer: the closer signs for the company
+    expect((await admin.get(`/api/agreements/packets/${pk.id}`).expect(200)).body.signers.find((x: any) => x.role === 'company')).toMatchObject({ user_id: me.id, name: me.display_name });
+  });
+
+  it('adopting a signature places it on agreements the client already finished, and they complete at once', async () => {
+    // an agreement sent before the agent had a signature (the old rule): the client signs, it waits for the agent
+    Object.assign(config, { AGENT_SIGNATURE_REQUIRED: false });
+    const agentU = await makeUser(ctx.holdingsId, 'manager');
+    const me = (await agentU.agent.get('/api/auth/me').expect(200)).body.user;
+    const email = `waiting.${crypto.randomUUID().slice(0, 8)}@example.test`;
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Waiting', last_name: `Agent ${crypto.randomUUID().slice(0, 6)} (TEST)`, email }).expect(201)).body.lead;
+    const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
+    const name = `${lead.first_name} ${lead.last_name}`;
+    const vals = { client_id: 'SLS-WAIT1', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
+      client_ssn: '900-00-0005', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
+    let pkId = '';
+    try {
+      const pk = (await agentU.agent.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body; pkId = pk.id;
+      const tok = new URL((await agentU.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body.signing_link).pathname.split('/').pop()!;
+      const view = (await request(ctx.app).get(`/api/sign/${tok}`).expect(200)).body;
+      await request(ctx.app).post(`/api/sign/${tok}/consent`).send({ agree_electronic_records: true, acknowledge_disclosures: true }).expect(200);
+      expect((await request(ctx.app).post(`/api/sign/${tok}/sign`).send({ intent: true, signature_name: name, signature_image: PNG, initials_image: PNG, points: view.points.filter((p: any) => p.required).map((p: any) => p.id) }).expect(200)).body.status).toBe('awaiting_signatures');
+    } finally { Object.assign(config, { AGENT_SIGNATURE_REQUIRED: true }); }
+    // the agent adopts with automatic signing on: their signature is placed and the agreement completes right away
+    const adopted = (await agentU.agent.put('/api/auth/signature').send({ signature_name: me.display_name, signature_image: PNG, style: 'typed', auto_sign: true }).expect(200)).body;
+    expect(adopted.completed_waiting).toBe(1);
+    const d = (await admin.get(`/api/agreements/packets/${pkId}`).expect(200)).body;
+    expect(d.packet.status).toBe('completed');
+    expect(d.signers.find((x: any) => x.role === 'company').signed_at).toBeTruthy();
+    expect(d.marks.some((m: any) => d.signers.find((x: any) => x.id === m.signer_id)?.role === 'company')).toBe(true);
+    expect(d.events.map((e: any) => e.event_type)).toEqual(expect.arrayContaining(['signature.auto_applied', 'packet.completed']));
   });
 
   it('lets a user set the name shown everywhere; the adopted signature must then be adopted again', async () => {

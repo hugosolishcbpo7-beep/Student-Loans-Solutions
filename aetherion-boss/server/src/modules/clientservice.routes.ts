@@ -14,7 +14,7 @@ import { z } from 'zod';
 import crypto from 'node:crypto';
 import { ah, AppError, badRequest, notFound } from '../lib/errors.js';
 import { requirePerm, requireTenant } from '../auth/service.js';
-import { withTenant, type Db } from '../db/pool.js';
+import { withTenant, withPlatform, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { encrypt, decrypt } from '../sentinel/crypto.js';
 import { config, publicBaseUrl } from '../config.js';
@@ -347,8 +347,9 @@ export async function agreementFieldCatalog(db: Db, tenantId: string) {
   return [...base, ...extra, ...custom];
 }
 
-/** Every agreement field the CRM can supply. `full` decrypts SSN, ID number and card number (packet creation only). */
-export async function agreementValues(db: Db, leadId: string, full: boolean) {
+/** Every agreement field the CRM can supply. `full` decrypts SSN, ID number and card number (packet creation only).
+ *  `signerName`: the user who sends the agreement signs it for the company, so their name is the representative. */
+export async function agreementValues(db: Db, leadId: string, full: boolean, signerName?: string) {
   const l = await leadOr404(db, leadId);
   const si = (await db.query(`SELECT * FROM client_service_info WHERE lead_id = $1`, [leadId])).rows[0] ?? {};
   const card = (await db.query(`SELECT * FROM client_payment_cards WHERE lead_id = $1 AND removed_at IS NULL ORDER BY is_primary DESC, created_at LIMIT 1`, [leadId])).rows[0];
@@ -364,7 +365,7 @@ export async function agreementValues(db: Db, leadId: string, full: boolean) {
   const v: Record<string, string> = {
     client_id: l.client_seq ? clientNo(l.client_seq) : '', client_full_name: name, agreement_date: today(), transaction_date: today(),
     street_address: address, primary_phone: l.phone ?? '', alternate_phone: si.alternate_phone ?? '', client_email: l.email ?? '',
-    representative_name: owner ?? '',
+    representative_name: signerName ?? owner ?? '',
     new_program: si.new_program ?? '', estimated_term: si.estimated_term ?? '', estimated_new_payment: money(si.estimated_new_payment_minor),
     estimated_total_balance: si.estimated_total_balance_minor != null ? money(si.estimated_total_balance_minor) : loans.n ? money(loans.total) : '',
     loan_status: si.loan_status ?? '', number_of_loans: si.number_of_loans != null ? String(si.number_of_loans) : loans.n ? String(loans.n) : '',
@@ -406,21 +407,23 @@ function readiness(def: TemplateDef, values: Record<string, string>, drafts: unk
   };
 }
 
+/** Whether this user has adopted a signature with automatic signing on (user_signatures is readable at platform scope only). */
+const myAutoSign = (userId: string) => withPlatform(async (db) => (await db.query(`SELECT auto_sign AND signature_image IS NOT NULL a FROM user_signatures WHERE user_id = $1`, [userId])).rows[0]?.a === true);
+
 clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read'), ah(async (req, res) => {
   const id = uuid.parse(req.params.id);
   const tid = req.query.template_id ? uuid.parse(req.query.template_id) : undefined;
   res.json(await withTenant(P(req).tenantId!, async (db) => {
     const t = await currentTemplate(db, tid); const def = t.definition as TemplateDef;
-    const { lead, values, drafts } = await agreementValues(db, id, false);
+    const { values, drafts } = await agreementValues(db, id, false, P(req).displayName);
     const vals = Object.fromEntries(Object.entries(values).filter(([k]) => def.merge_fields.some((f) => f.key === k)));
     const ready = readiness(def, vals, drafts);
-    // the agent the client is assigned to signs on behalf of Student Loans Solutions
+    // the user who sends the agreement signs it for Student Loans Solutions, with their adopted signature
     const agentSigns = def.signature_points.some((s) => s.role === 'company');
-    if (agentSigns && !values.representative_name) ready.missing_required.push({ key: 'assigned_agent', label: lead.owner_user_id ? 'Assigned agent (the current one is not an active user — reassign the client)' : 'Assigned agent (signs on behalf of Student Loans Solutions)', required: true });
     return { template: { id: t.id, name: t.name, version: t.version, language: t.language },
       fields: def.merge_fields.map((f) => ({ key: f.key, label: f.label, required: f.required, sensitive: f.sensitive, value: vals[f.key] ?? '' })),
       agent: agentSigns ? { name: values.representative_name || null, signs: def.signature_points.filter((s) => s.role === 'company').map((s) => `page ${s.signature_at.page}`),
-        auto: (await db.query(`SELECT lead_agent_autosign($1) a`, [id])).rows[0].a === true } : null,
+        auto: await myAutoSign(P(req).userId), you: true } : null,
       draft_schedule: drafts, ...ready };
   }));
 }));
@@ -433,7 +436,7 @@ clientServiceRouter.post('/crm/clients/:id/agreement', requirePerm('agreements.s
   const base = publicBaseUrl(req);
   const r = await withTenant(p.tenantId!, async (db) => {
     const t = await currentTemplate(db, b.template_id); const def = t.definition as TemplateDef;
-    const { lead, name, values, drafts } = await agreementValues(db, id, true);
+    const { lead, name, values, drafts } = await agreementValues(db, id, true, p.displayName);
     const vals = Object.fromEntries(Object.entries(values).filter(([k, v]) => v && def.merge_fields.some((f) => f.key === k)));
     const ready = readiness(def, vals, drafts);
     if (ready.missing_required.length) throw new AppError(422, 'agreement_incomplete', 'Complete the client record before generating the agreement', { missing: ready.missing_required.map((m) => m.label) });

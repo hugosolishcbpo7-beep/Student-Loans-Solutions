@@ -281,7 +281,7 @@ agreementsRouter.post('/agreements/templates/:id/preview.pdf', requirePerm('agre
       merge_fields: b.definition.merge_fields.map((f) => ({ ...f, type: catalog.get(f.key)?.type ?? 'text', sensitive: catalog.get(f.key)?.sensitive ?? false })) } : t.definition;
     const { buf } = await readDocument(db, t.source_document_id);
     if (b.lead_id) {
-      const { values, drafts } = await agreementValues(db, b.lead_id, false);
+      const { values, drafts } = await agreementValues(db, b.lead_id, false, req.principal!.displayName);
       return stampAgreement(buf, def, values, { maskSensitive: true, draft: drafts });
     }
     const values = Object.fromEntries(def.merge_fields.map((f) => [f.key, `[${f.label}]`]));

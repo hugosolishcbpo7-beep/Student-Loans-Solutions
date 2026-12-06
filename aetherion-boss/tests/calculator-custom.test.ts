@@ -116,35 +116,29 @@ describe('FSA login and the agent signature', () => {
     expect(ag.fields.find((f: any) => f.key === 'fsa_password')).toMatchObject({ value: '••••••••', sensitive: true });
     expect(ag.agent).toMatchObject({ signs: ['page 25'] });
 
-    // no assigned agent → the agreement cannot be prepared; assigned → that agent is the company signer
+    // the person who sends signs for the company — whoever the client is assigned to, or with no one assigned
     await admin.patch(`/api/crm/leads/${lead}`).send({ owner_user_id: null }).expect(200);
     const none = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
-    expect(none.missing_required.map((m: any) => m.key)).toContain('assigned_agent');
+    expect(none.missing_required.map((m: any) => m.key)).not.toContain('assigned_agent');
+    const adminMe = (await admin.get('/api/auth/me').expect(200)).body.user;
+    expect(none.agent).toMatchObject({ name: adminMe.display_name, you: true });
     await admin.patch(`/api/crm/leads/${lead}`).send({ owner_user_id: mgrId }).expect(200);
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
     const name = (await admin.get(`/api/crm/clients/${lead}/file`).expect(200)).body.client;
     const vals = { client_id: 'SLS-T1', client_full_name: `${name.first_name} ${name.last_name}`, agreement_date: '2026-12-06', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100',
       client_email: 'agent.rule@example.test', client_ssn: '900-00-0002', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101',
       employer_for_income: 'Test Employer (TEST)', fee_total: '499.00', monthly_assurance_fee: '30.00' };
-    const other = (await admin.get('/api/auth/me').expect(200)).body.user.id;
-    expect((await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name }, company_signer_user_id: other }).expect(409)).body.error.code).toBe('agent_mismatch');
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name } }).expect(201)).body;
     const d = (await admin.get(`/api/agreements/packets/${pk.id}`).expect(200)).body;
-    expect(d.signers.find((x: any) => x.role === 'company').user_id).toBe(mgrId);
-    await admin.patch(`/api/crm/leads/${lead}`).send({ owner_user_id: null }).expect(200);
-    expect((await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name } }).expect(422)).body.error.code).toBe('no_assigned_agent');
+    expect(d.signers.find((x: any) => x.role === 'company')).toMatchObject({ user_id: adminMe.id, name: adminMe.display_name });   // not the assigned manager
 
-    // assigned to the platform owner (an account outside the company's own users): a company admin can still send it,
-    // and the platform owner is the agent who signs
+    // assigned to the platform owner: still the sender signs; the platform owner signs what the platform owner sends
     const db = await ownerClient();
     try {
       const owner = (await db.query(`SELECT id, display_name FROM users WHERE lower(email) = lower($1)`, [OWNER.email])).rows[0];
       await db.query(`UPDATE leads SET owner_user_id = $2 WHERE id = $1`, [lead, owner.id]);
-      const ag2 = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
-      expect(ag2.agent.name).toBe(owner.display_name);
-      expect(ag2.missing_required.map((m: any) => m.key)).not.toContain('assigned_agent');
       const pk2 = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name } }).expect(201)).body;
-      expect((await admin.get(`/api/agreements/packets/${pk2.id}`).expect(200)).body.signers.find((x: any) => x.role === 'company').user_id).toBe(owner.id);
+      expect((await admin.get(`/api/agreements/packets/${pk2.id}`).expect(200)).body.signers.find((x: any) => x.role === 'company').user_id).toBe(adminMe.id);
     } finally { await db.end(); }
   });
 });

@@ -165,12 +165,8 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   const values = Object.fromEntries(Object.entries(input.values).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ''));
   // Bind to the client record: name and email come from the lead (server-side), and anything supplied must match it,
   // so an agreement can never carry another client's identity.
-  let agent: string | null = null; let agentUser: { id: string; display_name: string } | undefined; let assignedInactive = false;
   if (input.lead_id) {
-    const lead = (await db.query(`SELECT first_name, last_name, email, phone, owner_user_id FROM leads WHERE id = $1`, [input.lead_id])).rows[0];
-    // the assigned agent may be a platform-level account, so it is read through the narrow lookup (id + name only)
-    agentUser = (await db.query(`SELECT id, display_name FROM lead_assigned_agent($1)`, [input.lead_id])).rows[0];
-    agent = agentUser?.id ?? null; assignedInactive = !!lead?.owner_user_id && !agentUser;
+    const lead = (await db.query(`SELECT first_name, last_name, email, phone FROM leads WHERE id = $1`, [input.lead_id])).rows[0];
     if (!lead) throw badRequest('Lead not found in this tenant');
     const leadName = `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim().replace(/\s+/g, ' ');
     const norm = (s?: string | null) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -186,18 +182,12 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
     if (!values.primary_phone && lead.phone && def.merge_fields.some((f) => f.key === 'primary_phone')) values.primary_phone = lead.phone;
   }
   validateValues(def, values);
-  // The company countersignature (e.g. page 25 "Signature (Agent) – On behalf of Student Loans Solutions") is signed by the
-  // agent who closed the deal: the user the client is assigned to (owner decision 2026-12-06). Without a client record,
-  // the chosen signer or the acting user signs.
-  const needsAgent = def.signature_points.some((s) => s.role === 'company');
-  if (input.lead_id && needsAgent) {
-    if (assignedInactive) throw new AppError(422, 'no_assigned_agent', 'The agent this client is assigned to is no longer an active user. Assign the client to an active agent first — the assigned agent signs the agreement on behalf of Student Loans Solutions');
-    if (!agent) throw new AppError(422, 'no_assigned_agent', 'Assign the client to an agent first — the assigned agent signs the agreement on behalf of Student Loans Solutions');
-    if (input.company_signer_user_id && input.company_signer_user_id !== agent) throw new AppError(409, 'agent_mismatch', 'The agent signature must be the agent the client is assigned to');
-  }
-  const companySigner = (input.lead_id && agent) || input.company_signer_user_id || p.userId;
+  // The company signature (e.g. page 25 "Signature (Agent) – On behalf of Student Loans Solutions") is signed by the user
+  // who sends the agreement, with their adopted signature (owner decision 2026-12-06: every user can set up their
+  // signature and send; an agreement never waits on another account). Sending re-binds it to the sender (sendPacket).
+  const companySigner = input.company_signer_user_id || p.userId;
   // The acting user (including the platform owner working inside a tenant) may always be the company signer.
-  const cu = companySigner === p.userId ? { id: p.userId, display_name: p.displayName } : agentUser && companySigner === agentUser.id ? agentUser : (await db.query(`SELECT id, display_name FROM users WHERE id = $1`, [companySigner])).rows[0];
+  const cu = companySigner === p.userId ? { id: p.userId, display_name: p.displayName } : (await db.query(`SELECT id, display_name FROM users WHERE id = $1`, [companySigner])).rows[0];
   if (!cu && def.signature_points.some((s) => s.role === 'company')) throw badRequest('Company signer must be a user of this tenant');
   const masked = Object.fromEntries(Object.entries(values).map(([k, v]) => { const f = def.merge_fields.find((x) => x.key === k)!; return [k, f.sensitive ? maskValue(f.type, String(v)) : v]; }));
   const payload = { values, draft_schedule: input.draft_schedule };
@@ -267,7 +257,13 @@ export async function sendPacket(db: Db, p: Principal, packetId: string, baseUrl
   const { pk, t, signers } = await packetContext(db, packetId);
   if (!['draft', 'sent', 'viewed'].includes(pk.status)) throw new AppError(409, 'invalid_state', `Packet is ${pk.status}`);
   const client = signers.find((s) => s.role === 'client');
-  const companySigner = signers.find((s) => s.role === 'company');
+  let companySigner = signers.find((s) => s.role === 'company');
+  // the sender signs for the company: before anyone has signed, (re)sending binds the company signature to the sender
+  if (companySigner && companySigner.user_id !== p.userId && !companySigner.signed_at && !client?.signed_at) {
+    await db.query(`UPDATE agreement_signers SET user_id = $2, name = $3 WHERE id = $1`, [companySigner.id, p.userId, p.displayName]);
+    await appendEvent(db, pk.tenant_id, packetId, { type: 'signer.assigned', actor: `user:${p.userId}`, signerId: companySigner.id, detail: { role: 'company', from: companySigner.name, to: p.displayName }, documentSha256: t.source_sha256 });
+    companySigner = { ...companySigner, user_id: p.userId, name: p.displayName };
+  }
   if (config.AGENT_SIGNATURE_REQUIRED && companySigner) {
     // only the client signs: the agent's adopted signature is already on the agreement the client opens
     const sig = (await db.query(`SELECT user_id, auto_sign FROM packet_agent_signature($1)`, [packetId])).rows[0];
@@ -282,8 +278,8 @@ export async function sendPacket(db: Db, p: Principal, packetId: string, baseUrl
   const recipient = client.email ?? client.phone ?? 'unknown';
   const delivery = config.EXTERNAL_DELIVERY_ENABLED && client.email ? 'queued_external' : 'held_local';   // email only: no SMS provider
   const expires = signingDate(new Date(Date.now() + LINK_TTL_DAYS * 86_400_000));
-  // signed off by the closer (the agent the client is assigned to): their email signature from My Account, or their name
-  const agent = signers.find((s) => s.role === 'company');
+  // signed off by the sender (who signs for the company): their email signature from My Account, or their name
+  const agent = companySigner;
   const emailSig: string | null | undefined = agent ? (await db.query(`SELECT email_signature FROM packet_agent_signature($1)`, [packetId])).rows[0]?.email_signature : null;
   const closing = closingFor(agent, emailSig);
   const signerCount = signers.filter((s) => s.role !== 'company').length;

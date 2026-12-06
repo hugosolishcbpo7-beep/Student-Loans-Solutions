@@ -249,7 +249,7 @@ export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: R
   const [tid, setTid] = useState('');
   const d = useLoad(() => api(`/crm/clients/${leadId}/agreement-data${tid ? `?template_id=${tid}` : ''}`), [leadId, tid]);
   const [showAll, setShowAll] = useState(false); const [err, setErr] = useState<unknown>(null); const [result, setResult] = useState<any>(null);
-  const { me } = useApp(); const [adopting, setAdopting] = useState(false); const [adoptBusy, setAdoptBusy] = useState(false);
+  const { me, refresh } = useApp(); const [adopting, setAdopting] = useState(false); const [adoptBusy, setAdoptBusy] = useState(false);
   if (d.error) return <ErrorNote error={d.error} />;
   if (!d.data) return <p className="muted">Checking the client record…</p>;
   const a = d.data; const where = (key: string) => (key.startsWith('card_') ? 'cards' : PROFILE_KEYS.includes(key) || key === 'assigned_agent' ? 'profile' : 'service');
@@ -265,6 +265,13 @@ export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: R
   const adoptAndSend = async (s: Adopted) => {
     setAdoptBusy(true); setErr(null);
     try {
+      // an edited name becomes the user's name everywhere (confirmed), then the signature is adopted under it
+      if (me && s.name.trim().toLowerCase() !== me.user.display_name.trim().toLowerCase()) {
+        if (!window.confirm(`Change your name everywhere from "${me.user.display_name}" to "${s.name}"?
+
+Agreements, emails and assignments will show "${s.name}". Your login stays the same.`)) { setAdoptBusy(false); return; }
+        await api('/auth/profile', { method: 'PUT', body: { display_name: s.name } }); await refresh();
+      }
       await api('/auth/signature', { method: 'PUT', body: { signature_name: s.name, signature_image: s.image, initials_image: s.initialsImage, style: s.style, auto_sign: true } });
       setAdopting(false); await d.reload(); generate(true);
     } catch (e) { setErr(e); setAdopting(false); } finally { setAdoptBusy(false); }
@@ -275,9 +282,10 @@ export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: R
       {tpls.data!.map((t: any) => <option key={t.id} value={t.id}>{t.name} — {t.language === 'es' ? 'Español' : 'English'} · v{t.version}</option>)}</select></Field>}
     {a.missing_required.length > 0 && <div className="error-note"><b>Required before sending:</b> {a.missing_required.map((m: any) => <button key={m.key} className="btn-link" onClick={() => goTo(where(m.key))}>{m.label}</button>)}</div>}
     {a.missing_optional.length > 0 && <p className="small muted">Still empty (optional): {a.missing_optional.map((m: any) => m.label).join(' · ')}. <button className="btn-link" onClick={() => goTo('service')}>Complete agreement information</button></p>}
-    {a.agent && <p className="small">Agent signature ({a.agent.signs.join(', ')}): {a.agent.name ? <b>{a.agent.name}</b> : <span className="bad-text">no agent assigned</span>}
-      {a.agent.name && (a.agent.auto ? <> — already on the agreement when the client opens it; only the client signs.</> : <> — <span className="bad-text">no adopted signature yet</span>: {a.agent.name} adopts it once (you will be asked when you send if it is you, or in My Account → My signature), then it is placed on every agreement automatically.</>)}</p>}
-    {adopting && me && <SignatureManager defaultName={me.user.display_name} lockName busy={adoptBusy} title="Adopt your signature to send" confirmLabel="Adopt & Send"
+    {a.agent && <p className="small">Agent signature ({a.agent.signs.join(', ')}): <b>{a.agent.name ?? me?.user.display_name}</b> (you — the person who sends signs for Student Loans Solutions)
+      {a.agent.auto ? <> — your adopted signature is already on the agreement when the client opens it; only the client signs.</> : <> — <span className="bad-text">no adopted signature yet</span>: when you press Generate &amp; send, you create it once (takes a few seconds), then it is placed on every agreement you send.</>}</p>}
+    {adopting && me && <SignatureManager defaultName={me.user.display_name} busy={adoptBusy} title="Adopt your signature to send" confirmLabel="Adopt & Send"
+      nameHint={`Pre-filled with your name (${me.user.email}). You can edit it; it then changes everywhere.`}
       onAdopt={adoptAndSend} onCancel={() => setAdopting(false)} />}
     {adopting && <p className="small">Your signature goes on the agreement for Student Loans Solutions, so the client only signs their part. It is saved to My Account → My signature and used on every agreement you send.</p>}
     <button className="btn-link" onClick={() => setShowAll(!showAll)}>{showAll ? 'Hide' : 'Preview'} the values that will be placed in the agreement</button>
@@ -287,7 +295,7 @@ export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: R
     <ErrorNote error={err} />
     {result && <p className="ok-text" role="status">Agreement {result.status === 'sent' ? `sent to ${result.recipient} (${result.delivery === 'queued_external' ? 'sending — the status updates when the mail server accepts it' : 'held: email sending is off'})` : 'created as a draft — send it from the Agreement Center'}.</p>}
     {can('agreements.send') ? <div className="row">
-      <button className="btn btn-gold" disabled={a.missing_required.length > 0} onClick={() => generate(true)}>Generate &amp; send for signature</button>
+      <button className="btn btn-gold" disabled={a.missing_required.length > 0} onClick={() => (a.agent && !a.agent.auto ? setAdopting(true) : generate(true))}>Generate &amp; send for signature</button>
       <button className="btn" disabled={a.missing_required.length > 0} onClick={() => generate(false)}>Generate draft only</button></div>
       : <p className="small muted">Your role cannot send agreements.</p>}
   </div>;
