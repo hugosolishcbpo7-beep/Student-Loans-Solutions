@@ -19,9 +19,10 @@ import { audit } from '../sentinel/audit.js';
 import { encrypt, decrypt } from '../sentinel/crypto.js';
 import { config, publicBaseUrl } from '../config.js';
 import { kickDelivery } from '../ops/delivery.js';
-import { createPacket, sendPacket, luhn, SLF_TEMPLATE_KEY } from './agreements/service.js';
+import { createPacket, sendPacket, luhn, SLF_TEMPLATE_KEY, loadSlfTemplateAssets } from './agreements/service.js';
 import type { TemplateDef } from './agreements/pdf.js';
 import { clientNo } from './clientfile.routes.js';
+import { validateCustom, getLayout, layoutFields } from './designer/service.js';
 
 export const clientServiceRouter = Router();
 clientServiceRouter.use('/crm', requireTenant);
@@ -58,16 +59,23 @@ const serviceIn = z.object({
   id_number: opt(z.string().trim().regex(/^[A-Za-z0-9-]{4,25}$/, 'ID number: 4–25 letters, digits or dashes')),
   id_state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Two-letter state')),
   fsa_username: opt(text(80)),
+  /** Owner decision 2026-12-06 (Limited Power of Attorney): stored encrypted, never returned except through the audited reveal. */
+  fsa_password: opt(z.string().min(1).max(200)),
   employer_name: opt(text(120)), employer_address: opt(text(200)), employer_phone: opt(phone),
   family_size: opt(z.number().int().min(1).max(30)),
   marital_status: opt(z.enum(keys(MARITAL))), tax_filing_status: opt(z.enum(keys(TAX_FILING))), income_documentation: opt(z.enum(keys(INCOME_DOC))),
   annual_income_minor: opt(z.number().int().min(0).max(1e12)), pslf_candidate: opt(z.boolean()),
+  // Student Loan Calculator: spouse income and federal loan debt (used when married filing jointly), state of residence
+  spouse_agi_minor: opt(z.number().int().min(0).max(1e12)), spouse_federal_debt_minor: opt(z.number().int().min(0).max(1e12)),
+  residence_state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Two-letter state')),
+  /** Custom fields an administrator added to Agreement Info (System Designer → Modules & Fields → Agreement Info). */
+  custom: z.record(z.string(), z.unknown()).optional(),
   ref1_name: opt(text(120)), ref1_phone: opt(phone), ref1_address: opt(text(200)), ref1_relationship: opt(text(60)),
   ref2_name: opt(text(120)), ref2_phone: opt(phone), ref2_address: opt(text(200)), ref2_relationship: opt(text(60)),
   fee_total_minor: opt(z.number().int().min(0).max(1e10)), monthly_assurance_fee_minor: z.number().int().min(0).max(1e8).optional(),
   draft_schedule: z.array(z.object({ date: isoDate, amount_minor: z.number().int().positive().max(1e10) })).max(24).optional(),
 }).strict().superRefine((b, ctx) => {
-  if (b.fsa_username && /pass(word)?/i.test(b.fsa_username)) ctx.addIssue({ code: 'custom', path: ['fsa_username'], message: 'Enter only the FSA username. The FSA password is never collected.' });
+  if (b.fsa_username && /pass(word)?/i.test(b.fsa_username)) ctx.addIssue({ code: 'custom', path: ['fsa_username'], message: 'Enter only the FSA username here; the password has its own field.' });
   // References must live at different addresses and not be PO boxes (agreement, Section 3).
   for (const k of ['ref1_address', 'ref2_address'] as const) if (b[k] && /\bp\.?\s*o\.?\s*box\b/i.test(b[k]!)) ctx.addIssue({ code: 'custom', path: [k], message: 'PO Boxes are not acceptable for references' });
   if (b.ref1_address && b.ref2_address && b.ref1_address.trim().toLowerCase() === b.ref2_address.trim().toLowerCase()) ctx.addIssue({ code: 'custom', path: ['ref2_address'], message: 'The two references must have different addresses' });
@@ -75,8 +83,8 @@ const serviceIn = z.object({
 
 function serviceOut(r: any) {
   if (!r) return null;
-  const { id_number_enc: _omit, tenant_id: _t, ...rest } = r;
-  return { ...rest, id_number_masked: r.id_last4 ? `••••${r.id_last4}` : null };
+  const { id_number_enc: _omit, fsa_password_enc: _pw, tenant_id: _t, ...rest } = r;
+  return { ...rest, id_number_masked: r.id_last4 ? `••••${r.id_last4}` : null, fsa_password_set: !!_pw };
 }
 
 clientServiceRouter.get('/crm/clients/:id/service-info', requirePerm('crm.read'), ah(async (req, res) => {
@@ -96,8 +104,13 @@ clientServiceRouter.put('/crm/clients/:id/service-info', requirePerm('crm.write'
     const sets: [string, unknown][] = [];
     for (const [k, v] of Object.entries(b)) {
       if (v === undefined) continue;
+      if (k === 'custom') {
+        const prev = (await db.query(`SELECT custom FROM client_service_info WHERE lead_id = $1`, [id])).rows[0]?.custom ?? {};
+        sets.push(['custom', JSON.stringify(await validateCustom(db, p.tenantId!, 'service_info', v as Record<string, unknown>, prev))]); continue;
+      }
       if (k === 'id_number') { sets.push(['id_number_enc', v === null ? null : encrypt(String(v).toUpperCase(), `idnum:${id}`)], ['id_last4', v === null ? null : String(v).slice(-4).toUpperCase()]); continue; }
       if (k === 'draft_schedule') { sets.push([k, JSON.stringify(v)]); continue; }
+      if (k === 'fsa_password') { sets.push(['fsa_password_enc', v === null ? null : encrypt(String(v), `fsapw:${id}`)]); continue; }
       sets.push([k, v === '' ? null : v]);
     }
     if (sets.length) await db.query(`UPDATE client_service_info SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_by = $${sets.length + 2}, updated_at = now() WHERE lead_id = $1`,
@@ -119,6 +132,17 @@ clientServiceRouter.post('/crm/clients/:id/service-info/reveal-id', requirePerm(
     if (!r?.id_number_enc) throw notFound('No ID number on file');
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.id_number.revealed', targetType: 'lead', targetId: id, detail: { reason: b.reason } });
     return { id_number: decrypt(r.id_number_enc, `idnum:${id}`) };
+  }));
+}));
+
+clientServiceRouter.post('/crm/clients/:id/service-info/reveal-fsa', requirePerm('crm.pii'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id); const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
+  res.set('Cache-Control', 'no-store');
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const r = (await db.query(`SELECT fsa_password_enc FROM client_service_info WHERE lead_id = $1`, [id])).rows[0];
+    if (!r?.fsa_password_enc) throw notFound('No FSA password on file');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fsa_password.revealed', targetType: 'lead', targetId: id, detail: { reason: b.reason } });
+    return { fsa_password: decrypt(r.fsa_password_enc, `fsapw:${id}`) };
   }));
 }));
 
@@ -244,14 +268,42 @@ clientServiceRouter.post('/crm/clients/:id/emails', requirePerm('crm.write'), ah
 // ═════════ Service agreement from the CRM ═════════
 const fmtSsn = (s: string) => { const d = s.replace(/\D/g, ''); return d.length === 9 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : s; };
 
-async function currentTemplate(db: Db) {
-  const t = (await db.query(`SELECT * FROM agreement_templates WHERE key = $1 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [SLF_TEMPLATE_KEY])).rows[0];
-  if (!t) throw new AppError(409, 'no_template', 'The Student Loans Solutions Service Agreement is not installed in this workspace');
+/** The template to generate: the one staff chose in the Docs tab (any approved template), or by default the current
+ *  Student Loans Solutions Service Agreement. */
+async function currentTemplate(db: Db, templateId?: string) {
+  if (templateId) {
+    const t = (await db.query(`SELECT * FROM agreement_templates WHERE id = $1`, [templateId])).rows[0];
+    if (!t) throw notFound('Agreement template not found');
+    if (t.status !== 'approved') throw new AppError(409, 'template_not_approved', 'Only approved templates can be used');
+    return t;
+  }
+  const t = (await db.query(`SELECT * FROM agreement_templates WHERE key = $1 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [SLF_TEMPLATE_KEY])).rows[0]
+    ?? (await db.query(`SELECT * FROM agreement_templates WHERE status = 'approved' AND doc_type = 'service_agreement' ORDER BY created_at DESC LIMIT 1`)).rows[0];
+  if (!t) throw new AppError(409, 'no_template', 'No approved service agreement is installed in this workspace');
   return t;
 }
 
+/** Every CRM value that can be placed on an agreement template (template builder palette): the Service Agreement's
+ *  fields, the Student Loan Calculator facts, and the custom fields of the client record and Agreement Info. */
+export async function agreementFieldCatalog(db: Db, tenantId: string) {
+  const GROUP = (k: string) => /^card_/.test(k) ? 'Payment card' : /^reference/.test(k) ? 'References' : /fee|draft/.test(k) ? 'Fees'
+    : /^(new_program|estimated_|loan_status|number_of_loans|pslf)/.test(k) ? 'Federal loans' : /^(client_ssn|client_dob|dl_id|fsa|employer|family|marital|tax|income|annual|spouse|residence)/.test(k) ? 'Paperwork & household' : 'Client';
+  const base = loadSlfTemplateAssets().definition.merge_fields.map((f) => ({ key: f.key, label: f.label, type: f.type, sensitive: f.sensitive, group: GROUP(f.key) }));
+  const extra = [
+    { key: 'spouse_agi', label: 'Spouse annual adjusted gross income ($)', type: 'currency', sensitive: false },
+    { key: 'spouse_federal_debt', label: 'Spouse federal student loan debt ($)', type: 'currency', sensitive: false },
+    { key: 'residence_state', label: 'State of residence', type: 'text', sensitive: false },
+  ].map((f) => ({ ...f, group: 'Paperwork & household' }));
+  const custom: typeof base = [];
+  for (const [mod, title] of [['leads', 'Custom — client'], ['service_info', 'Custom — agreement info']] as const) {
+    const lay = await getLayout(db, tenantId, mod);
+    for (const f of lay ? layoutFields(lay) : []) custom.push({ key: `cf_${mod}_${f.key}`, label: f.label, type: 'text', sensitive: false, group: title });
+  }
+  return [...base, ...extra, ...custom];
+}
+
 /** Every agreement field the CRM can supply. `full` decrypts SSN, ID number and card number (packet creation only). */
-async function agreementValues(db: Db, leadId: string, full: boolean) {
+export async function agreementValues(db: Db, leadId: string, full: boolean) {
   const l = await leadOr404(db, leadId);
   const si = (await db.query(`SELECT * FROM client_service_info WHERE lead_id = $1`, [leadId])).rows[0] ?? {};
   const card = (await db.query(`SELECT * FROM client_payment_cards WHERE lead_id = $1 AND removed_at IS NULL ORDER BY is_primary DESC, created_at LIMIT 1`, [leadId])).rows[0];
@@ -271,7 +323,7 @@ async function agreementValues(db: Db, leadId: string, full: boolean) {
     estimated_total_balance: si.estimated_total_balance_minor != null ? money(si.estimated_total_balance_minor) : loans.n ? money(loans.total) : '',
     loan_status: si.loan_status ?? '', number_of_loans: si.number_of_loans != null ? String(si.number_of_loans) : loans.n ? String(loans.n) : '',
     client_ssn: ssn, client_dob: iso(l.dob), dl_id_state: idNumber ? [idNumber, si.id_state].filter(Boolean).join(' ') : '',
-    fsa_username: si.fsa_username ?? '', employer_name: si.employer_name ?? '', employer_address: si.employer_address ?? '', employer_phone: si.employer_phone ?? '',
+    fsa_username: si.fsa_username ?? '', fsa_password: si.fsa_password_enc ? (full ? decrypt(si.fsa_password_enc, `fsapw:${leadId}`) : '••••••••') : '', employer_name: si.employer_name ?? '', employer_address: si.employer_address ?? '', employer_phone: si.employer_phone ?? '',
     family_size: si.family_size != null ? String(si.family_size) : '', marital_status: si.marital_status ? MARITAL[si.marital_status as keyof typeof MARITAL] : '',
     tax_filing_status: si.tax_filing_status ? TAX_FILING[si.tax_filing_status as keyof typeof TAX_FILING] : '',
     income_documentation: si.income_documentation ? INCOME_DOC[si.income_documentation as keyof typeof INCOME_DOC] : '',
@@ -285,7 +337,16 @@ async function agreementValues(db: Db, leadId: string, full: boolean) {
     card_expiration: card ? `${String(card.exp_month).padStart(2, '0')}/${String(card.exp_year).slice(-2)}` : '',
     card_billing_address: card ? [card.billing_line1, card.billing_line2, card.billing_city, `${card.billing_state} ${card.billing_postal_code}`].filter(Boolean).join(', ') : '',
     card_authorizer_name: card?.name_on_card ?? '',
+    spouse_agi: money(si.spouse_agi_minor), spouse_federal_debt: money(si.spouse_federal_debt_minor), residence_state: si.residence_state ?? l.state ?? '',
   };
+  // Custom fields (System Designer) can be placed on agreement templates too: cf_leads_<key>, cf_service_info_<key>.
+  for (const [mod, data] of [['leads', l.custom], ['service_info', si.custom]] as const) {
+    const lay = await getLayout(db, l.tenant_id, mod);
+    for (const f of lay ? layoutFields(lay) : []) {
+      const x = (data ?? {})[f.key];
+      v[`cf_${mod}_${f.key}`] = x == null || x === '' ? '' : Array.isArray(x) ? x.join(', ') : typeof x === 'boolean' ? (x ? 'Yes' : 'No') : String(x);
+    }
+  }
   const drafts = ((si.draft_schedule ?? []) as { date: string; amount_minor: number }[]).map((d) => ({ date: d.date, amount: money(d.amount_minor) }));
   return { lead: l, name, values: v, drafts, card };
 }
@@ -301,13 +362,19 @@ function readiness(def: TemplateDef, values: Record<string, string>, drafts: unk
 
 clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read'), ah(async (req, res) => {
   const id = uuid.parse(req.params.id);
+  const tid = req.query.template_id ? uuid.parse(req.query.template_id) : undefined;
   res.json(await withTenant(P(req).tenantId!, async (db) => {
-    const t = await currentTemplate(db); const def = t.definition as TemplateDef;
-    const { values, drafts } = await agreementValues(db, id, false);
+    const t = await currentTemplate(db, tid); const def = t.definition as TemplateDef;
+    const { lead, values, drafts } = await agreementValues(db, id, false);
     const vals = Object.fromEntries(Object.entries(values).filter(([k]) => def.merge_fields.some((f) => f.key === k)));
-    return { template: { id: t.id, name: t.name, version: t.version },
+    const ready = readiness(def, vals, drafts);
+    // the agent the client is assigned to signs on behalf of Student Loans Solutions
+    const agentSigns = def.signature_points.some((s) => s.role === 'company');
+    if (agentSigns && !lead.owner_user_id) ready.missing_required.push({ key: 'assigned_agent', label: 'Assigned agent (signs on behalf of Student Loans Solutions)', required: true });
+    return { template: { id: t.id, name: t.name, version: t.version, language: t.language },
       fields: def.merge_fields.map((f) => ({ key: f.key, label: f.label, required: f.required, sensitive: f.sensitive, value: vals[f.key] ?? '' })),
-      draft_schedule: drafts, ...readiness(def, vals, drafts) };
+      agent: agentSigns ? { name: values.representative_name || null, signs: def.signature_points.filter((s) => s.role === 'company').map((s) => `page ${s.signature_at.page}`) } : null,
+      draft_schedule: drafts, ...ready };
   }));
 }));
 
@@ -315,10 +382,10 @@ clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read
  *  record; nothing typed in the browser can replace them, so the agreement always matches the CRM. */
 clientServiceRouter.post('/crm/clients/:id/agreement', requirePerm('agreements.send'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
-  const b = z.object({ send: z.boolean().default(true) }).strict().parse(req.body ?? {});
+  const b = z.object({ send: z.boolean().default(true), template_id: uuid.optional() }).strict().parse(req.body ?? {});
   const base = publicBaseUrl(req);
   const r = await withTenant(p.tenantId!, async (db) => {
-    const t = await currentTemplate(db); const def = t.definition as TemplateDef;
+    const t = await currentTemplate(db, b.template_id); const def = t.definition as TemplateDef;
     const { lead, name, values, drafts } = await agreementValues(db, id, true);
     const vals = Object.fromEntries(Object.entries(values).filter(([k, v]) => v && def.merge_fields.some((f) => f.key === k)));
     const ready = readiness(def, vals, drafts);

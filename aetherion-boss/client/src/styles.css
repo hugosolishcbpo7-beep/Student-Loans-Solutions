@@ -489,3 +489,42 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .modal { background: var(--panel, #0b1430); border: 1px solid rgba(139, 154, 192, .3); border-radius: 10px; padding: 16px; width: min(560px, 100%); max-height: 85vh; display: flex; flex-direction: column; gap: 10px; }
 .dates-list { overflow-y: auto; max-height: 55vh; padding-right: 6px; }
 .lp-title { color: #f2994a; } .loan-programs tr.lp-active td { background: rgba(212, 167, 58, .08); }
+/* Student Loan Calculator (Loan Programs tab) */
+.slc { margin: 0 0 14px; }
+.slc-warning { border: 1px solid rgba(242, 153, 74, .55); background: rgba(242, 153, 74, .1); color: #f2c94c; border-radius: 8px; padding: 8px 12px; font-size: .86rem; }
+.slc-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.slc-side { display: grid; gap: 6px; }
+@media (max-width: 900px) { .slc-grid { grid-template-columns: 1fr; } }
+/* Agreement template builder */
+.tb { outline: none; }
+.tb-top { gap: 8px; align-items: center; margin-bottom: 8px; }
+.tb-title { font-size: 1.05rem; }
+.tb-body { display: grid; grid-template-columns: 230px minmax(0, 1fr) 240px; gap: 14px; align-items: start; }
+.tb-palette, .tb-props { position: sticky; top: 8px; max-height: calc(100vh - 40px); overflow: auto; display: grid; gap: 8px; align-content: start; padding-right: 4px; }
+.tb-palette h4, .tb-props h4 { margin: 8px 0 0; }
+.tb-tools { display: grid; gap: 6px; }
+.tb-fields { display: grid; gap: 2px; }
+.tb-group { display: block; margin: 8px 0 2px; color: var(--gold, #d4a73a); text-transform: uppercase; letter-spacing: .06em; font-size: .68rem; }
+.tb-field { display: flex; gap: 6px; align-items: center; justify-content: space-between; width: 100%; text-align: left; padding: 5px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: inherit; font: inherit; font-size: .82rem; cursor: pointer; }
+.tb-field:hover:not(:disabled) { border-color: rgba(212, 167, 58, .4); }
+.tb-field.on { border-color: #d4a73a; background: rgba(212, 167, 58, .14); }
+.tb-field.placed span { opacity: .8; }
+.tb-field:disabled { cursor: default; }
+.tb-canvas { min-width: 0; display: grid; gap: 8px; justify-items: start; }
+.tb-pager { gap: 8px; align-items: center; } .tb-pager input { width: 56px; }
+.tb-hint { color: #f2c94c; font-size: .85rem; }
+.tb-page { position: relative; box-shadow: 0 2px 18px rgba(0, 0, 0, .45); background: #fff; max-width: 100%; overflow: hidden; touch-action: none; }
+.tb-page canvas { display: block; }
+.tb-page.placing { cursor: crosshair; }
+.tb-item { position: absolute; display: inline-flex; align-items: center; padding: 0 5px; white-space: nowrap; border-radius: 3px; border: 1px solid #2f6fdf; background: rgba(47, 111, 223, .16); color: #123a8a; cursor: grab; line-height: 1; font-family: inherit; }
+.tb-item.sensitive { border-color: #c0392b; background: rgba(192, 57, 43, .14); color: #8e1f13; }
+.tb-item.sig { border-color: #1f9d55; background: rgba(31, 157, 85, .16); color: #0f5b31; font-weight: 600; }
+.tb-item.sig.company { border-color: #8e44ad; background: rgba(142, 68, 173, .14); color: #5b2370; }
+.tb-item.draft { border-color: #b7791f; background: rgba(183, 121, 31, .15); color: #6b4510; }
+.tb-item.sel { outline: 2px solid #d4a73a; outline-offset: 1px; z-index: 2; }
+.tb-item:focus-visible { outline: 2px solid #d4a73a; }
+.tb-pagestrip { display: flex; flex-wrap: wrap; gap: 4px; } .tb-pagestrip sup { color: #d4a73a; margin-left: 2px; }
+.tb-props textarea { width: 100%; }
+.tb-check { margin: 0; padding-left: 18px; }
+@media (max-width: 1500px) { .tb-body { grid-template-columns: 220px minmax(0, 1fr); } .tb-props { grid-column: 1 / -1; position: static; max-height: none; } }
+@media (max-width: 760px) { .tb-body { grid-template-columns: 1fr; } .tb-palette { position: static; max-height: 50vh; } }

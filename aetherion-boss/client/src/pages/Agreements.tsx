@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { api, download, when, ApiError } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, PageHeader, Panel, statusTone, useLoad } from '../components/ui';
 import { useSearchParams } from 'react-router-dom';
 import { agreementTone, deliveryText } from '../agreementStatus';
+
+const TemplateBuilder = lazy(() => import('./TemplateBuilder'));
+const LANG: Record<string, string> = { en: 'English', es: 'Español' };
 
 const GROUPS: [string, (k: string) => boolean][] = [
   ['Client', (k) => /^(client_id|client_full_name|agreement_date|street_address|primary_phone|alternate_phone|client_email|representative_name|case_id|transaction_date)$/.test(k)],
@@ -35,17 +38,30 @@ export default function Agreements() {
   }, [leadParam, templates.data, creating]);
   const [pdf, setPdf] = useState<string | null>(null); const [err, setErr] = useState<unknown>(null);
   const showPdf = (path: string) => pdfBlobUrl(path).then(setPdf).catch(setErr);
+  const [building, setBuilding] = useState<string | null>(null); const [uploading, setUploading] = useState(false); const [showRetired, setShowRetired] = useState(false);
+  const act = async (fn: () => Promise<any>) => { setErr(null); try { await fn(); templates.reload(); } catch (e) { setErr(e); } };
+  const newVersion = (t: any) => act(async () => { const n = await api('/agreements/templates', { body: { name: t.name, language: t.language ?? 'en', doc_type: t.doc_type ?? 'service_agreement', from_template_id: t.id } }); setBuilding(n.id); });
+  if (building) return <Suspense fallback={<p className="muted">Loading the template builder…</p>}><TemplateBuilder templateId={building} onClose={() => { setBuilding(null); templates.reload(); }} /></Suspense>;
+  const visible = (templates.data ?? []).filter((t: any) => showRetired || t.status !== 'retired');
   return (
     <div>
       <PageHeader glyph="agreement" title="Agreement Center" subtitle="Native e-signature: approved templates, frozen packets, one-time links, per-signature consent and a hash-chained audit trail" />
       <ErrorNote error={err} />
-      <Panel title="Templates">
-        {(templates.data ?? []).some((t: any) => t.status === 'retired') && <p className="muted small">Retired versions are hidden: they cannot be used for new agreements, and agreements already created from them keep their original document.</p>}
-        {templates.data?.length === 0 ? <Empty>No templates.</Empty> : <table className="table"><thead><tr><th>Template</th><th>Workspace</th><th>Status</th><th>Signature points</th><th>Fields</th><th>Source SHA-256</th><th>Packets</th><th /></tr></thead>
-          <tbody>{templates.data?.filter((t: any) => t.status !== 'retired').map((t: any) => <tr key={t.id}><td><b>{t.name}</b><br /><small className="muted">{t.key} · v{t.version}</small></td><td>{t.business_name}</td><td><Badge tone={statusTone(t.status === 'approved' ? 'approved' : 'draft')}>{t.status}</Badge></td>
+      <Panel title="Templates" actions={<span className="row">
+        {(templates.data ?? []).some((t: any) => t.status === 'retired') && <label className="check small"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> Show retired</label>}
+        {can('agreements.template') && <button className="btn sm btn-gold" onClick={() => setUploading(!uploading)}>Upload template</button>}</span>}>
+        <p className="muted small">Upload any PDF (for example the Spanish service agreement), place CRM fields and signatures on its pages, preview it with a client, and approve it. Approved templates appear in every client's Docs tab. Retired versions cannot start new agreements; agreements already created from them keep their original document.</p>
+        {uploading && <UploadTemplate templates={templates.data ?? []} onDone={(id) => { setUploading(false); templates.reload(); if (id) setBuilding(id); }} />}
+        {visible.length === 0 ? <Empty>No templates.</Empty> : <div className="table-scroll"><table className="table"><thead><tr><th>Template</th><th>Language</th><th>Status</th><th>Signatures</th><th>Fields</th><th>Source SHA-256</th><th>Agreements</th><th /></tr></thead>
+          <tbody>{visible.map((t: any) => <tr key={t.id}><td><b>{t.name}</b><br /><small className="muted">{t.key} · v{t.version}{t.business_name ? ` · ${t.business_name}` : ''}{t.doc_type === 'other' ? ' · other document' : ''}</small></td>
+            <td>{LANG[t.language] ?? t.language}</td><td><Badge tone={t.status === 'approved' ? 'ok' : t.status === 'draft' ? 'warn' : 'muted'}>{t.status}</Badge></td>
             <td>{t.signature_points}</td><td>{t.merge_fields}</td><td><code>{t.source_sha256.slice(0, 16)}…</code></td><td>{t.packets}</td>
-            <td className="row"><button className="btn sm" onClick={() => showPdf(`/agreements/templates/${t.id}/source.pdf`)}>View PDF</button>
-              {can('agreements.send') && t.status === 'approved' && <button className="btn sm btn-gold" onClick={() => setCreating(t.id)}>Prepare agreement</button>}</td></tr>)}</tbody></table>}
+            <td className="row wrap"><button className="btn sm" onClick={() => showPdf(`/agreements/templates/${t.id}/source.pdf`)}>View PDF</button>
+              <button className="btn sm" onClick={() => setBuilding(t.id)}>{t.status === 'draft' && can('agreements.template') ? 'Edit fields' : 'View fields'}</button>
+              {can('agreements.template') && t.status === 'approved' && <button className="btn sm" onClick={() => newVersion(t)}>New version</button>}
+              {can('agreements.template') && t.status === 'approved' && <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Retire “${t.name}” v${t.version}? It can no longer start new agreements.`)) act(() => api(`/agreements/templates/${t.id}/retire`, { body: {} })); }}>Retire</button>}
+              {can('agreements.template') && (t.status === 'draft' || (t.status === 'retired' && !t.packets)) && <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Delete “${t.name}” v${t.version} and its PDF? This cannot be undone.`)) act(() => api(`/agreements/templates/${t.id}`, { method: 'DELETE' })); }}>Delete</button>}
+              {can('agreements.send') && t.status === 'approved' && <button className="btn sm btn-gold" onClick={() => setCreating(t.id)}>Prepare agreement</button>}</td></tr>)}</tbody></table></div>}
       </Panel>
       {creating && <PacketForm templateId={creating} initialLead={leadParam} onDone={(id) => { setCreating(null); if (leadParam) setParams({}, { replace: true }); packets.reload(); if (id) setOpen(id); }} />}
       <Panel title="Agreements">
@@ -59,6 +75,31 @@ export default function Agreements() {
       {pdf && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Agreement document"><div className="row between"><b>Document</b><button className="btn" onClick={() => { URL.revokeObjectURL(pdf); setPdf(null); }}>Close</button></div><iframe title="Agreement PDF" src={pdf} /></div>}
     </div>
   );
+}
+
+/** Upload a PDF as a new template (or a new version of one) and open it in the template builder. */
+function UploadTemplate({ templates, onDone }: { templates: any[]; onDone: (id?: string) => void }) {
+  const [f, setF] = useState({ name: '', language: 'en', doc_type: 'service_agreement', key: '', copy: '' }); const [file, setFile] = useState<File | null>(null);
+  const [err, setErr] = useState<unknown>(null); const [busy, setBusy] = useState(false);
+  const keys = [...new Map(templates.map((t: any) => [t.key, t])).values()];
+  const submit = async () => {
+    if (!file) return; setErr(null); setBusy(true);
+    try {
+      if (file.size > 10_000_000) throw new ApiError(400, 'too_large', 'The PDF must be 10 MB or smaller');
+      const b64 = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
+      const t = await api('/agreements/templates', { body: { name: f.name.trim(), language: f.language, doc_type: f.doc_type, pdf_base64: b64, ...(f.key ? { key: f.key } : {}), ...(f.copy ? { copy_fields_from: f.copy } : {}) } });
+      onDone(t.id);
+    } catch (e) { setErr(e); } finally { setBusy(false); }
+  };
+  return <div className="note"><h4>Upload template</h4><div className="form-grid">
+    <Field label="Name *"><input aria-label="Template name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Contrato de Servicios — Student Loans Solutions" /></Field>
+    <Field label="PDF *"><input type="file" accept="application/pdf,.pdf" aria-label="Template PDF" onChange={(e) => { const x = e.target.files?.[0] ?? null; setFile(x); if (x && !f.name) setF({ ...f, name: x.name.replace(/\.pdf$/i, '') }); }} /></Field>
+    <Field label="Language"><select aria-label="Language" value={f.language} onChange={(e) => setF({ ...f, language: e.target.value })}><option value="en">English</option><option value="es">Español</option></select></Field>
+    <Field label="Type"><select aria-label="Document type" value={f.doc_type} onChange={(e) => setF({ ...f, doc_type: e.target.value })}><option value="service_agreement">Service agreement</option><option value="other">Other document</option></select></Field>
+    <Field label="New version of" hint="Leave empty for a new document. A new version replaces the old one when you approve it."><select aria-label="New version of" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })}><option value="">— new document —</option>{keys.map((t: any) => <option key={t.key} value={t.key}>{t.name}</option>)}</select></Field>
+    <Field label="Copy field positions from" hint="Useful when the new PDF has the same layout (e.g. a translation)."><select aria-label="Copy field positions from" value={f.copy} onChange={(e) => setF({ ...f, copy: e.target.value })}><option value="">— start empty —</option>{templates.map((t: any) => <option key={t.id} value={t.id}>{t.name} v{t.version} ({t.status})</option>)}</select></Field>
+  </div><ErrorNote error={err} />
+    <div className="row"><button className="btn btn-gold" disabled={!file || f.name.trim().length < 3 || busy} onClick={submit}>{busy ? 'Uploading…' : 'Upload and place fields'}</button><button className="btn btn-ghost" onClick={() => onDone()}>Cancel</button></div></div>;
 }
 
 function PacketForm({ templateId, initialLead = '', onDone }: { templateId: string; initialLead?: string; onDone: (id?: string) => void }) {
@@ -138,10 +179,11 @@ function PacketDrawer({ id, onClose, showPdf }: { id: string; onClose: () => voi
           <td><Badge tone={m.delivery_status === 'delivered' ? 'ok' : m.delivery_status === 'failed' ? 'bad' : 'warn'}>{m.delivery_status}</Badge></td>
           <td><small>{deliveryText(m)}{m.delivered_at && <> · {when(m.delivered_at)}</>}{m.provider_message_id && <><br />Message ID <code>{m.provider_message_id}</code></>}</small></td></tr>)}</tbody></table>
         {deliveries.some((m: any) => m.delivery_status === 'queued_external') && <button className="btn sm" onClick={() => d.reload()}>Refresh delivery status</button>}</>}
-      {company && company.user_id === me?.user.id && !company.signed_at && packet.status !== 'voided' && <Panel title="Company countersignature">
+      {company && company.user_id === me?.user.id && !company.signed_at && packet.status !== 'voided' && <Panel title="Agent signature — on behalf of Student Loans Solutions">
         <p className="small">{definition.signature_points.filter((x: any) => x.role === 'company').map((x: any) => x.title).join(', ')}{!clientSigned && ' — you may sign before or after the client.'}</p>
         <div className="row"><input value={sigName} onChange={(e) => setSigName(e.target.value)} aria-label="Your full name" /><button className="btn btn-gold" onClick={() => act(() => api(`/agreements/packets/${id}/countersign`, { body: { intent: true, signature_name: sigName, points: definition.signature_points.filter((x: any) => x.role === 'company').map((x: any) => x.id) } }))}>I sign as {company.name}</button></div>
       </Panel>}
+      {company && !company.signed_at && company.user_id !== me?.user.id && packet.status !== 'voided' && <p className="note small">Waiting for the agent signature of <b>{company.name}</b> (the agent the client is assigned to).</p>}
       <h4>Signers</h4>
       <table className="table compact"><tbody>{signers.map((s: any) => <tr key={s.id}><td><b>{s.role}</b> {s.name}<br /><small className="muted">{s.email}</small></td><td><Badge tone={s.status === 'signed' ? 'ok' : 'warn'}>{s.status}</Badge></td>
         <td><small>viewed {when(s.viewed_at)}<br />consent {when(s.consented_at)}<br />signed {when(s.signed_at)}</small></td></tr>)}</tbody></table>

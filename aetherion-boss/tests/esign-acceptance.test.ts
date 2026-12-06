@@ -20,7 +20,7 @@ let ctx: Awaited<ReturnType<typeof getCtx>>; let admin: Agent; let adminName: st
 const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const values = (name: string, email: string) => ({ client_id: `ACC-${crypto.randomUUID().slice(0, 6)}`, client_full_name: name, agreement_date: '2026-12-05', street_address: '1 Test St, San Diego, CA 92101',
   primary_phone: '(619) 555-0100', client_email: email, new_program: 'IDR', estimated_total_balance: '10000.00', estimated_new_payment: '0.00', number_of_loans: '1',
-  client_ssn: '987-65-4321', client_dob: '1990-01-01', pslf_candidate: 'No', fee_total: '499.00', monthly_assurance_fee: '25.00', transaction_date: '2026-12-05', case_id: 'CASE-T' });
+  client_ssn: '987-65-4321', client_dob: '1990-01-01', pslf_candidate: 'No', fee_total: '499.00', monthly_assurance_fee: '25.00', employer_name: 'Test Employer Inc (TEST)', employer_address: '1 Test Way, San Diego CA 92101', employer_phone: '(619) 555-0100', employer_for_income: 'Test Employer Inc (TEST)' });
 const clientPoints = () => def.signature_points.filter((p: any) => p.role === 'client' && p.required).map((p: any) => p.id);
 const companyPoints = () => def.signature_points.filter((p: any) => p.role === 'company').map((p: any) => p.id);
 const bin = (r: any, cb: any) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); };

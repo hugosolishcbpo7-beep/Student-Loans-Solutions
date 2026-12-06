@@ -13,8 +13,7 @@ const SSN = '123-45-6789';
 const values = {
   client_id: 'SLS-1001', client_full_name: 'Maria Elena Torres', agreement_date: '2026-12-04', street_address: '1200 Palm Ave, Chula Vista, CA 91910',
   primary_phone: '(619) 555-0142', client_email: 'maria.torres@example.test', new_program: 'IDR — SAVE successor plan', estimated_total_balance: '48250.00',
-  estimated_new_payment: '0.00', number_of_loans: '4', client_ssn: SSN, client_dob: '1988-03-14', pslf_candidate: 'No', fee_total: '699.00', monthly_assurance_fee: '30.00',
-  transaction_date: '2026-12-04', case_id: 'CASE-77',
+  estimated_new_payment: '0.00', number_of_loans: '4', client_ssn: SSN, client_dob: '1988-03-14', pslf_candidate: 'No', fee_total: '699.00', monthly_assurance_fee: '30.00', employer_name: 'Test Employer Inc (TEST)', employer_address: '1 Test Way, San Diego CA 92101', employer_phone: '(619) 555-0100', employer_for_income: 'Test Employer Inc (TEST)',
 };
 const body = (extra: Record<string, unknown> = {}) => ({ template_id: tpl.id, values, draft_schedule: [{ date: '2027-01-05', amount: '116.50' }, { date: '2027-02-05', amount: '116.50' }], client: { name: 'Maria Elena Torres', email: 'maria.torres@example.test' }, ...extra });
 const required = (def: any, role = 'client') => def.signature_points.filter((p: any) => p.role === role && p.required).map((p: any) => p.id);
@@ -40,11 +39,12 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     const other = await makeUser(ctx.demoId, 'tenant_admin');
     expect((await other.agent.get('/api/agreements/templates')).body).toEqual([]);
   });
-  it('refuses prohibited fields (FSA password, CVV) and validates required ones', async () => {
-    // Owner decision 2026-12-06: the card number is an agreement field (Luhn-checked); the CVV and FSA password never are.
-    const bad = await admin.post('/api/agreements/packets').send(body({ values: { ...values, fsa_password: 'hunter2', cvv: '123', card_number: '4111111111111112' } }));
+  it('refuses the CVV and invalid card numbers, and validates required ones', async () => {
+    // Owner decisions 2026-12-06: the card number (Luhn-checked) and the FSA password are agreement fields; the CVV never is.
+    const bad = await admin.post('/api/agreements/packets').send(body({ values: { ...values, fsa_password: 'TEST-only-pass', cvv: '123', card_number: '4111111111111112' } }));
     expect(bad.status).toBe(400);
-    expect(bad.body.error.details).toMatchObject({ fsa_password: expect.any(String), cvv: expect.any(String), card_number: 'not a valid card number' });
+    expect(bad.body.error.details).toMatchObject({ cvv: expect.any(String), card_number: 'not a valid card number' });
+    expect(bad.body.error.details.fsa_password).toBeUndefined();
     const missing = await admin.post('/api/agreements/packets').send(body({ values: { client_full_name: 'X' } }));
     expect(missing.body.error.details.client_id).toBe('required');
   });
@@ -143,14 +143,14 @@ describe('Agreement Center — template fidelity & full CRM flow', () => {
   it('the source PDF has exactly 14 signature lines = 13 signature points + the Notice of Cancellation (never signed)', async () => {
     const { execFileSync } = await import('node:child_process');
     const fs = await import('node:fs'); const path = await import('node:path');
-    const def = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'server/assets/templates/student-loans-solutions-service-agreement-v2.json'), 'utf8'));
+    const def = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'server/assets/templates/student-loans-solutions-service-agreement-v3.json'), 'utf8'));
     expect(def.signature_points.length).toBe(13);
     expect(def.signature_points.filter((p: any) => p.role === 'client').length).toBe(12);
     expect(def.signature_points.filter((p: any) => p.role === 'company').length).toBe(1);
     expect(def.not_signed.map((n: any) => n.id)).toEqual(['notice_of_cancellation']);
-    expect(def.merge_fields.length).toBe(46); expect(def.draft_schedule.length).toBe(24);
+    expect(def.merge_fields.length).toBe(45); expect(def.draft_schedule.length).toBe(24);
     let text: string | null = null;
-    try { text = execFileSync('pdftotext', ['-layout', 'server/assets/templates/student-loans-solutions-service-agreement-v2.pdf', '-'], { encoding: 'utf8' }); } catch { /* poppler not installed */ }
+    try { text = execFileSync('pdftotext', ['-layout', 'server/assets/templates/student-loans-solutions-service-agreement-v3.pdf', '-'], { encoding: 'utf8' }); } catch { /* poppler not installed */ }
     if (text) {
       const lines = text.split('\n').filter((l) => /(Client|Employee|Principal) Signature:|PURCHASER'S SIGNATURE|^\s*Signature \((Agent|Client)\)/.test(l));
       expect(lines.length).toBe(14);

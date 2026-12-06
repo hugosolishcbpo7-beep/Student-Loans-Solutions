@@ -1,0 +1,77 @@
+/** Agreement template builder: upload a PDF, place CRM fields and signatures, approve, use it from the client's Docs tab,
+ *  version it, retire and delete. Real PostgreSQL and encrypted storage; synthetic TEST data only. */
+import { describe, it, expect, beforeAll } from 'vitest';
+import crypto from 'node:crypto';
+import { PDFDocument } from 'pdf-lib';
+import { getCtx, makeUser } from './helpers.js';
+
+type Agent = Awaited<ReturnType<typeof makeUser>>['agent'];
+let admin: Agent; let agent: Agent;
+const pdf = async (pages: number) => { const d = await PDFDocument.create(); for (let i = 0; i < pages; i++) d.addPage([612, 792]); d.setTitle(`Contrato ${crypto.randomUUID()}`); return Buffer.from(await d.save()).toString('base64'); };
+
+beforeAll(async () => {
+  const ctx = await getCtx();
+  admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+  agent = (await makeUser(ctx.holdingsId, 'manager')).agent;   // can send agreements, cannot build templates
+});
+
+describe('Agreement template builder', () => {
+  it('uploads a Spanish agreement, places CRM fields and signatures, approves it and sends it from the Docs tab', async () => {
+    const catalog = (await admin.get('/api/agreements/field-catalog').expect(200)).body;
+    expect(catalog.find((f: any) => f.key === 'client_ssn')).toMatchObject({ sensitive: true });
+    expect(catalog.find((f: any) => f.key === 'card_number')).toMatchObject({ sensitive: true, group: 'Payment card' });
+    expect(catalog.find((f: any) => f.key === 'spouse_agi')).toBeTruthy();
+
+    expect((await admin.post('/api/agreements/templates').send({ name: 'Not a PDF (TEST)', pdf_base64: Buffer.from('hello').toString('base64') }).expect(400)).body.error.message).toMatch(/not a PDF/);
+    expect((await agent.post('/api/agreements/templates').send({ name: 'x (TEST)', pdf_base64: await pdf(1) })).status).toBe(403);
+    const name = `Contrato de Servicios ${crypto.randomUUID().slice(0, 6)} (TEST)`;
+    const t = (await admin.post('/api/agreements/templates').send({ name, language: 'es', pdf_base64: await pdf(2) }).expect(201)).body;
+    expect(t).toMatchObject({ status: 'draft', language: 'es', origin: 'builder', version: 1 });
+    expect(t.definition).toMatchObject({ pages: 2, merge_fields: [], signature_points: [] });
+
+    // only CRM fields, only on real pages
+    const sig = { id: 'client_sig_1', role: 'client', required: true, title: 'Firma del cliente', signature_at: { page: 2, x: 100, y: 120 }, date_at: { page: 2, x: 400, y: 120 } };
+    const bad = await admin.put(`/api/agreements/templates/${t.id}`).send({ definition: { merge_fields: [{ key: 'favourite_colour', label: 'x', required: false, placements: [{ page: 1, x: 10, y: 10 }] },
+      { key: 'client_full_name', label: 'Nombre', required: true, placements: [{ page: 3, x: 10, y: 10 }] }], signature_points: [sig], draft_schedule: [] } }).expect(400);
+    expect(Object.keys(bad.body.error.details).sort()).toEqual(['client_full_name[1]', 'favourite_colour']);
+    expect((await admin.post(`/api/agreements/templates/${t.id}/approve`).send({}).expect(422)).body.error.code).toBe('no_client_signature');
+    const saved = (await admin.put(`/api/agreements/templates/${t.id}`).send({ disclosures: ['Student Loans Solutions es una empresa privada (TEST).'], definition: {
+      merge_fields: [{ key: 'client_full_name', label: 'Nombre del cliente', required: true, placements: [{ page: 1, x: 120, y: 700 }, { page: 2, x: 120, y: 150 }] },
+        { key: 'client_ssn', label: 'SSN', required: false, placements: [{ page: 1, x: 120, y: 680 }] }],
+      signature_points: [sig], draft_schedule: [{ n: 1, date_at: { page: 1, x: 100, y: 300 }, amount_at: { page: 1, x: 300, y: 300 } }] } }).expect(200)).body;
+    expect(saved.definition.merge_fields.find((f: any) => f.key === 'client_ssn')).toMatchObject({ type: 'ssn', sensitive: true });   // type & sensitivity come from the CRM catalog
+    const preview = await admin.post(`/api/agreements/templates/${t.id}/preview.pdf`).send({}).buffer(true).parse((res, cb) => { const b: Buffer[] = []; res.on('data', (c: Buffer) => b.push(c)); res.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+    expect((preview.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+    const approved = (await admin.post(`/api/agreements/templates/${t.id}/approve`).send({}).expect(200)).body;
+    expect(approved.status).toBe('approved');
+    expect((await admin.put(`/api/agreements/templates/${t.id}`).send({ definition: saved.definition }).expect(409)).body.error.code).toBe('template_frozen');
+
+    // the client's Docs tab: choose it, generate from the CRM
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Ana', last_name: `Builder ${crypto.randomUUID().slice(0, 6)} (TEST)`, email: `ana.${crypto.randomUUID().slice(0, 6)}@example.test` }).expect(201)).body.lead;
+    const data = (await admin.get(`/api/crm/clients/${lead.id}/agreement-data?template_id=${t.id}`).expect(200)).body;
+    expect(data.template).toMatchObject({ id: t.id, language: 'es' });
+    expect(data.fields.map((f: any) => f.key)).toEqual(['client_full_name', 'client_ssn']);
+    expect(data.missing_required).toEqual([]);
+    const pk = (await admin.post(`/api/crm/clients/${lead.id}/agreement`).send({ send: false, template_id: t.id }).expect(201)).body;
+    expect(pk).toMatchObject({ status: 'draft', filled: 1, total: 2 });
+    const packets = (await admin.get('/api/agreements/packets').expect(200)).body;
+    expect(packets.find((p: any) => p.id === pk.packet_id).template_name).toBe(name);
+
+    // a new version (same PDF), approved → the old version is retired; a used version cannot be deleted
+    const v2 = (await admin.post('/api/agreements/templates').send({ name, language: 'es', from_template_id: t.id }).expect(201)).body;
+    expect(v2).toMatchObject({ key: t.key, version: 2, status: 'draft', source_sha256: t.source_sha256 });
+    expect(v2.definition.merge_fields).toHaveLength(2);
+    await admin.post(`/api/agreements/templates/${v2.id}/approve`).send({}).expect(200);
+    const list = (await admin.get('/api/agreements/templates').expect(200)).body.filter((x: any) => x.key === t.key);
+    expect(list.map((x: any) => [x.version, x.status])).toEqual([[2, 'approved'], [1, 'retired']]);
+    expect((await admin.delete(`/api/agreements/templates/${t.id}`).expect(409)).body.error.code).toBe('template_has_agreements');
+    expect((await admin.post(`/api/crm/clients/${lead.id}/agreement`).send({ send: false, template_id: t.id }).expect(409)).body.error.code).toBe('template_not_approved');
+    // an unused draft can be deleted; an approved template must be retired first
+    const draft = (await admin.post('/api/agreements/templates').send({ name: `Borrador ${crypto.randomUUID().slice(0, 6)} (TEST)`, pdf_base64: await pdf(1), copy_fields_from: v2.id }).expect(201)).body;
+    expect(draft.definition.merge_fields.every((f: any) => f.placements.every((p: any) => p.page === 1))).toBe(true);    // positions on a missing page dropped
+    await admin.delete(`/api/agreements/templates/${draft.id}`).expect(200);
+    expect((await admin.delete(`/api/agreements/templates/${v2.id}`).expect(409)).body.error.code).toBe('template_in_use');
+    await admin.post(`/api/agreements/templates/${v2.id}/retire`).send({}).expect(200);
+    await admin.delete(`/api/agreements/templates/${v2.id}`).expect(200);
+  });
+});

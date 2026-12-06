@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, setActingTenant } from './api';
+import { announceChange } from './live';
 
 export interface Me {
   user: { id: string; email: string; display_name: string }; home_tenant_id: string | null; tenant_id: string | null;
@@ -60,10 +61,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const staff = me.permissions.includes('*') || me.permissions.some((x) => !['portal.customer', 'bpo.client', 'academy.learn'].includes(x));
     if (staff && (!me.platform || !tenantId)) es = new EventSource('/api/events/stream');   // external portal users have no staff event stream
     else { // EventSource cannot send headers; platform users acting in a tenant poll the recent feed instead
-      const t = setInterval(() => api('/events/recent').then((list: any[]) => setEvents(list.slice(0, 40))).catch(() => {}), 4000);
+      const seen = new Set<string>(); let first = true;
+      const poll = () => api('/events/recent').then((list: any[]) => {
+        setEvents(list.slice(0, 40));
+        const fresh = list.filter((e) => !seen.has(e.id)); fresh.forEach((e) => seen.add(e.id));
+        if (!first) [...fresh].reverse().forEach((e) => { listeners.current.forEach((fn) => fn(e)); announceChange(e); });   // whole-system sync
+        first = false;
+      }).catch(() => {});
+      poll(); const t = setInterval(poll, 2000);
       return () => clearInterval(t);
     }
-    es.onmessage = (m) => { const e = JSON.parse(m.data); setEvents((x) => [e, ...x].slice(0, 40)); listeners.current.forEach((fn) => fn(e)); };
+    es.onmessage = (m) => { const e = JSON.parse(m.data); setEvents((x) => [e, ...x].slice(0, 40)); listeners.current.forEach((fn) => fn(e)); announceChange(e); };
     return () => es?.close();
   }, [me, tenantId]);
 

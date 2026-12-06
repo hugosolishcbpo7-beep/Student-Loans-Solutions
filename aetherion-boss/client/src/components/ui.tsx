@@ -3,6 +3,7 @@ import { Glyph, type GlyphKind } from '../three/Glyph';
 import { webglAvailable } from '../three/support';
 import { useApp } from '../state';
 import { ApiError } from '../api';
+import { liveSync } from '../live';
 
 export function Glyph3D({ kind, size = 64 }: { kind: GlyphKind; size?: number }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -69,6 +70,13 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null); const [error, setError] = useState<unknown>(null); const [loading, setLoading] = useState(true);
   const run = () => { setLoading(true); fn().then((d) => { setData(d); setError(null); }).catch(setError).finally(() => setLoading(false)); };
   useEffect(run, deps);  
+  // Whole-system sync: when anything changes anywhere in the tenant, re-read quietly; the screen only re-renders when its
+  // data actually changed (so unrelated changes never disturb what someone is typing).
+  const latest = useRef(fn); latest.current = fn;
+  useEffect(() => {
+    const h = () => { latest.current().then((d) => { setData((prev) => (JSON.stringify(prev) === JSON.stringify(d) ? prev : d)); setError(null); }).catch(() => undefined); };
+    liveSync.addEventListener('change', h); return () => liveSync.removeEventListener('change', h);
+  }, []);
   return { data, error, loading, reload: run, setData };
 }
 

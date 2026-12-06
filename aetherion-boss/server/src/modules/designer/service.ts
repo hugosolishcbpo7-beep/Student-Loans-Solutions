@@ -49,13 +49,19 @@ export async function dependencyCheck(db: Db, tenantId: string | null, kind: Con
     if (!(LAYOUT_MODULES as readonly string[]).includes(key)) problems.push(`'${key}' is not a customizable module (${LAYOUT_MODULES.join(', ')})`);
     const fields = doc.sections.flatMap((s: any) => s.fields);
     const keys = new Set(fields.map((f: any) => f.key));
+    if (key === 'budget') for (const f of fields) {
+      if (f.type !== 'currency') problems.push(`budget line '${f.key}' must be a currency field (monthly amount)`);
+      if (!f.budget_group) problems.push(`budget line '${f.key}' needs a group: income or expense`);
+    }
     for (const f of fields) if (f.type === 'formula') for (const ref of formulaRefs(f.formula)) if (!keys.has(ref)) problems.push(`formula ${f.key} references unknown field '${ref}'`);
     const prev = tenantId ? (await db.query(`SELECT document FROM config_documents WHERE kind = 'layout' AND key = $1 AND status = 'published' AND tenant_id = $2 ORDER BY version DESC LIMIT 1`, [key, tenantId])).rows[0]?.document : null;
     if (prev && (LAYOUT_MODULES as readonly string[]).includes(key)) {
       const prevFields = prev.sections.flatMap((s: any) => s.fields);
       for (const f of fields) { const o = prevFields.find((x: any) => x.key === f.key); if (o && o.type !== f.type) problems.push(`field '${f.key}' type change ${o.type} → ${f.type} is not allowed once published (add a new field instead)`); }
       for (const k of prevFields.map((f: any) => f.key).filter((k: string) => !keys.has(k))) {
-        const c = await db.query(`SELECT count(*)::int n FROM ${MODULE_TABLE[key as LayoutModule]} WHERE tenant_id = $1 AND custom ? $2`, [tenantId, k]);
+        const c = key === 'budget'
+          ? await db.query(`SELECT count(*)::int n FROM budget_items WHERE tenant_id = $1 AND form_key = $2`, [tenantId, `x_${k}`])
+          : await db.query(`SELECT count(*)::int n FROM ${MODULE_TABLE[key as Exclude<LayoutModule, 'budget'>]} WHERE tenant_id = $1 AND custom ? $2`, [tenantId, k]);
         if (c.rows[0].n > 0) warnings.push(`field '${k}' removed from the layout; ${c.rows[0].n} record(s) keep their stored value (retained, hidden)`);
       }
     }
@@ -213,7 +219,7 @@ export async function validateRecord(db: Db, tenantId: string, entityKey: string
 }
 
 // ───────────── Custom fields on built-in modules ─────────────
-const MODULE_TABLE: Record<LayoutModule, string> = { leads: 'leads', accounts: 'accounts' };
+const MODULE_TABLE: Record<Exclude<LayoutModule, 'budget'>, string> = { leads: 'leads', accounts: 'accounts', service_info: 'client_service_info', debts: 'client_debts' };
 export type LayoutDoc = z.infer<typeof layoutDoc>;
 export const layoutFields = (d: LayoutDoc) => d.sections.flatMap((s) => s.fields);
 

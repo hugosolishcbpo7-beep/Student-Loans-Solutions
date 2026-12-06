@@ -7,22 +7,37 @@ per-section signatures → company countersignature → signed PDF + Certificate
 
 Installed by `npm run seed` (new installations) or `npm run agreements:install` (existing installations) in tenant
 **Solis Holdings**, workspace **Student Loans Solutions** (`slf_service_agreement`, approved). Installing the current version
-retires every older version, so only one version can start new agreements; agreements already created from an older
-version keep their own frozen document and stay verifiable.
+removes the older versions (owner, 2026-12-06: "take the old one out delete it to avoid any confusion"): a version no
+agreement was created from is deleted together with its stored PDF; a version an agreement was already created from
+cannot be deleted (that agreement must stay verifiable against its exact document), so it is retired and hidden and can
+never start a new agreement. The database refuses to change or delete an approved version.
 
-* Source: the owner-supplied 25-page PDF (`server/assets/templates/student-loans-solutions-service-agreement-v2.pdf`,
-  received 2026-12-06), stored encrypted; SHA-256 `06a7c435eed305f1…`. It replaces v1 (`63147ee0694cd593…`): pages 2–25 are
-  identical in text and position, page 1 carries the new Student Loans Solutions logo.
-* Placement map (`…-v2.json`, unchanged from v1) generated from the PDF's own text positions:
+* Source: the owner's updated 25-page PDF (`server/assets/templates/student-loans-solutions-service-agreement-v3.pdf`,
+  received 2026-12-06), stored encrypted; SHA-256 `4a695db1c30c1082…`. It replaces v2 (`06a7c435eed305f1…`) and v1
+  (`63147ee0694cd593…`). The text sits higher on most pages than in v2, so every field, signature and draft-row position
+  was re-measured from its printed label in the new PDF (`…-v3.json`) and checked on a stamped preview; the designated
+  representative is now printed on page 2.
+* Placement map generated from the PDF's own text positions:
   * **13 signature points:** 12 client (10 required, 2 optional: spouse-information statement and card authorization) + 1 Student Loans Solutions agent.
-  * **40 merge fields** stamped at their labels.
+  * **45 merge fields** stamped at their labels, including every blank the owner listed on 2026-12-06: the client's name in
+    "between ______ (Client)" (page 4), the agreement date and the client's SSN on the Verification of Income (page 11),
+    the total service fee after every "$" on Exhibit A (page 14), and the client's name and address before ("User") on the
+    Assurance Fee Agreement (page 17). The SSN, the employer's name, address and phone are required before sending (the
+    servicer calls the employer to verify income).
   * A **24-row draft schedule**.
 * **14 vs 13 resolved:** the source PDF has **14 signature lines**; 13 are executed signature points and the 14th is the
   Notice of Cancellation purchaser line, which is intentionally never signed (verified by `tests/agreements.test.ts`).
 * **Not signed at execution:** Notice of Cancellation (page 16). The client keeps it to exercise the 3-business-day right
   (5 days in Alaska); signing it would cancel the transaction.
-* **Never collected**, per the customer-protection rule in the Master Presentation: FSA password; card number, expiration,
-  card type and billing address. The API rejects these fields.
+* **Never collected:** the card CVV (refused by the API). Owner decisions 2026-12-06: the full card number, card type,
+  expiration and billing address come from the Credit Cards tab; the FSA password is provided by the client under the
+  Limited Power of Attorney (so staff can check the loan status and follow up on the enrollment), stored encrypted
+  (`fsapw:<client>`), shown only through an audited reveal (crm.pii + reason), masked on the review copy and printed in
+  full on the signed agreement (page 3). Note for counsel: StudentAid.gov terms reserve the FSA ID to the borrower.
+* **Notice of Cancellation (page 16) is never filled or signed:** the client downloads it, fills it in and emails it to
+  request the cancellation in writing.
+* **Agent signature (page 25):** signed by the agent the client is assigned to ("Assigned To" — the agent who closed the
+  deal). An agreement for a client without an assigned agent cannot be prepared.
 * Sensitive values (SSN, DOB, ID number, income) are encrypted in the packet (AES-256-GCM bound to the packet id) and
   masked on the signer's review copy and in listings. They appear in full only in the final signed PDF, which is encrypted at rest.
 

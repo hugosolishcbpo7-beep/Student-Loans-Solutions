@@ -60,7 +60,7 @@ afterAll(async () => { Object.assign(config, { EXTERNAL_DELIVERY_ENABLED: saved.
 
 describe('Service agreement information on the client record', () => {
   it('saves every section, encrypts the ID number, and refuses an FSA password, PO boxes and duplicate reference addresses', async () => {
-    expect((await admin.put(`/api/crm/clients/${leadId}/service-info`).send({ fsa_username: 'my password is x' }).expect(400)).body.error.details[0].message).toMatch(/password is never collected/);
+    expect((await admin.put(`/api/crm/clients/${leadId}/service-info`).send({ fsa_username: 'my password is x' }).expect(400)).body.error.details[0].message).toMatch(/password has its own field/);
     await admin.put(`/api/crm/clients/${leadId}/service-info`).send({ ref1_address: 'PO Box 12, Bonita CA' }).expect(400);
     await admin.put(`/api/crm/clients/${leadId}/service-info`).send({ ref1_address: '1 A St, San Diego CA', ref2_address: '1 a st, san diego ca' }).expect(400);
     const si = (await admin.put(`/api/crm/clients/${leadId}/service-info`).send({

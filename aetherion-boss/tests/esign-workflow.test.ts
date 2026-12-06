@@ -73,7 +73,7 @@ const companyPoints = () => def.signature_points.filter((p: any) => p.role === '
 /** Fields staff complete in the Agreement Center (not collected by the website, which never asks for SSN). */
 const staffFields = () => ({ client_id: `ACC-${tag()}`, agreement_date: '2026-12-05', street_address: '1 Test St, San Diego, CA 92101', new_program: 'IDR',
   estimated_total_balance: '10000.00', estimated_new_payment: '0.00', number_of_loans: '1', client_ssn: '987-65-4321', client_dob: '1990-01-01',
-  pslf_candidate: 'No', fee_total: '499.00', monthly_assurance_fee: '25.00', transaction_date: '2026-12-05', case_id: 'CASE-T' });
+  pslf_candidate: 'No', fee_total: '499.00', monthly_assurance_fee: '25.00', employer_name: 'Test Employer Inc (TEST)', employer_address: '1 Test Way, San Diego CA 92101', employer_phone: '(619) 555-0100', employer_for_income: 'Test Employer Inc (TEST)' });
 const bin = (r: any, cb: any) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); };
 
 /** A test applicant submits the public website form; returns the client record created from it. */
@@ -87,6 +87,10 @@ async function websiteInquiry(first: string, last: string) {
 }
 async function prepare(lead: { id: string; first_name: string; last_name: string; email: string }) {
   const name = `${lead.first_name} ${lead.last_name}`;
+  // Website applications arrive unassigned; staff assign the client to the agent who closes the deal, and that agent
+  // signs the agreement on behalf of Student Loans Solutions.
+  const me = (await admin.get('/api/auth/me').expect(200)).body.user.id;
+  await admin.patch(`/api/crm/leads/${lead.id}`).send({ owner_user_id: me }).expect(200);
   return (await admin.post('/api/agreements/packets').send({ template_id: tplId, lead_id: lead.id, values: staffFields(), draft_schedule: [{ date: '2027-01-05', amount: '50.00' }], client: { name, email: lead.email } }).expect(201)).body;
 }
 /** Decode a header as a mail program would: unfold lines, then RFC 2047 encoded words (=?UTF-8?Q?…?= / =?UTF-8?B?…?=). */
@@ -200,6 +204,7 @@ describe('Student Loans Solutions e-signature workflow', () => {
     expect((await send({ name: 'Alpha Client', email: b.email }).expect(409)).body.error.code).toBe('client_mismatch');
     expect((await send({ name: 'Alpha Client', email: a.email }, { client_full_name: 'Bravo Client' }).expect(409)).body.error.code).toBe('client_mismatch');
     expect((await send({ name: 'Alpha Client', email: a.email }, { client_email: b.email }).expect(409)).body.error.code).toBe('client_mismatch');
+    await admin.patch(`/api/crm/leads/${a.id}`).send({ owner_user_id: (await admin.get('/api/auth/me').expect(200)).body.user.id }).expect(200);   // assigned agent signs
     const ok = (await send({ name: 'alpha  client', email: a.email.toUpperCase() }).expect(201)).body;     // same person, different spacing/case
     const signer = (await db<any>(`SELECT name, email FROM agreement_signers WHERE packet_id = $1 AND role = 'client'`, [ok.id]))[0];
     expect(signer).toEqual({ name: 'Alpha Client', email: a.email });

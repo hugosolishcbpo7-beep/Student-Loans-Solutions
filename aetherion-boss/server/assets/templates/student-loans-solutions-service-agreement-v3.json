@@ -1,0 +1,1281 @@
+{
+  "pages": 25,
+  "page_size": [
+    612,
+    792
+  ],
+  "signature_points": [
+    {
+      "id": "cover_ack",
+      "role": "client",
+      "required": true,
+      "title": "Welcome letter acknowledgement",
+      "note": null,
+      "signature_at": {
+        "page": 2,
+        "x": 160.3,
+        "y": 429.3
+      },
+      "date_at": {
+        "page": 2,
+        "x": 419,
+        "y": 429.3
+      }
+    },
+    {
+      "id": "info_confirmation",
+      "role": "client",
+      "required": true,
+      "title": "Client information confirmation (Preparation Service Agreement)",
+      "note": null,
+      "signature_at": {
+        "page": 4,
+        "x": 154.4,
+        "y": 637.1
+      },
+      "date_at": {
+        "page": 4,
+        "x": 425,
+        "y": 637.1
+      }
+    },
+    {
+      "id": "service_agreement",
+      "role": "client",
+      "required": true,
+      "title": "Document Preparation and Service Agreement (arbitration, class-action waiver, limitation of liability)",
+      "note": null,
+      "signature_at": {
+        "page": 8,
+        "x": 160.3,
+        "y": 533.6
+      },
+      "date_at": {
+        "page": 8,
+        "x": 429.9,
+        "y": 533.6
+      }
+    },
+    {
+      "id": "ssn_use",
+      "role": "client",
+      "required": true,
+      "title": "Understanding the use of your Social Security Number",
+      "note": null,
+      "signature_at": {
+        "page": 8,
+        "x": 160.3,
+        "y": 260.5
+      },
+      "date_at": {
+        "page": 8,
+        "x": 427.2,
+        "y": 260.5
+      }
+    },
+    {
+      "id": "spouse_statement",
+      "role": "client",
+      "required": false,
+      "title": "Spouse information unavailable statement",
+      "note": "Sign only if you cannot access your spouse’s information.",
+      "signature_at": {
+        "page": 8,
+        "x": 160.3,
+        "y": 174.2
+      },
+      "date_at": {
+        "page": 8,
+        "x": 429.9,
+        "y": 174.2
+      }
+    },
+    {
+      "id": "privacy_policy",
+      "role": "client",
+      "required": true,
+      "title": "Privacy Policy acknowledgement",
+      "note": null,
+      "signature_at": {
+        "page": 10,
+        "x": 160.3,
+        "y": 402.3
+      },
+      "date_at": {
+        "page": 10,
+        "x": 427.2,
+        "y": 402.3
+      }
+    },
+    {
+      "id": "income_verification",
+      "role": "client",
+      "required": true,
+      "title": "Verification of Income — employer release",
+      "note": null,
+      "signature_at": {
+        "page": 11,
+        "x": 178,
+        "y": 373.1
+      },
+      "date_at": {
+        "page": 11,
+        "x": 428.4,
+        "y": 373.1
+      }
+    },
+    {
+      "id": "limited_poa",
+      "role": "client",
+      "required": true,
+      "title": "Limited Power of Attorney",
+      "note": null,
+      "signature_at": {
+        "page": 12,
+        "x": 174.9,
+        "y": 161.6
+      },
+      "date_at": {
+        "page": 12,
+        "x": 428.1,
+        "y": 161.6
+      }
+    },
+    {
+      "id": "card_authorization",
+      "role": "client",
+      "required": false,
+      "title": "Credit Card Authorization",
+      "note": "Authorizes the payment card on file for the fees in Exhibit A and the Draft Schedule. The CVV is never stored.",
+      "signature_at": {
+        "page": 13,
+        "x": 160.3,
+        "y": 477.3
+      },
+      "date_at": {
+        "page": 13,
+        "x": 427.2,
+        "y": 477.3
+      }
+    },
+    {
+      "id": "exhibit_a_fees",
+      "role": "client",
+      "required": true,
+      "title": "Exhibit A — Fees and escrow",
+      "note": null,
+      "signature_at": {
+        "page": 14,
+        "x": 160.3,
+        "y": 403.8
+      },
+      "date_at": {
+        "page": 14,
+        "x": 427.2,
+        "y": 403.8
+      }
+    },
+    {
+      "id": "draft_schedule",
+      "role": "client",
+      "required": true,
+      "title": "Draft schedule, Monthly Assurance Fee and ACH/NSF authorization",
+      "note": null,
+      "signature_at": {
+        "page": 16,
+        "x": 160.3,
+        "y": 692.5
+      },
+      "date_at": {
+        "page": 16,
+        "x": 427.2,
+        "y": 692.5
+      }
+    },
+    {
+      "id": "assurance_client",
+      "role": "client",
+      "required": true,
+      "title": "Assurance Fee Agreement — Client",
+      "note": null,
+      "signature_at": {
+        "page": 25,
+        "x": 77.8,
+        "y": 599.8
+      },
+      "date_at": {
+        "page": 25,
+        "x": 400,
+        "y": 599.8
+      }
+    },
+    {
+      "id": "assurance_agent",
+      "role": "company",
+      "required": true,
+      "title": "Assurance Fee Agreement — agent signature on behalf of Student Loans Solutions (the agent the client is assigned to)",
+      "note": null,
+      "signature_at": {
+        "page": 25,
+        "x": 77.8,
+        "y": 651.4
+      },
+      "date_at": null
+    }
+  ],
+  "not_signed": [
+    {
+      "id": "notice_of_cancellation",
+      "page": 16,
+      "title": "Notice of Cancellation",
+      "reason": "Left blank on purpose (owner instruction 2026-12-06): to cancel, the client downloads this page, fills it in, signs it and emails it to request the cancellation in writing within 3 business days (5 days in Alaska). Nothing is pre-filled or signed here."
+    }
+  ],
+  "merge_fields": [
+    {
+      "key": "client_id",
+      "label": "Client ID",
+      "type": "text",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 2,
+          "x": 124.8,
+          "y": 726.5
+        },
+        {
+          "page": 3,
+          "x": 125.8,
+          "y": 674
+        },
+        {
+          "page": 14,
+          "x": 124.8,
+          "y": 649.3
+        }
+      ]
+    },
+    {
+      "key": "client_full_name",
+      "label": "Client full name",
+      "type": "text",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 2,
+          "x": 139.4,
+          "y": 761
+        },
+        {
+          "page": 3,
+          "x": 161.7,
+          "y": 656.8
+        },
+        {
+          "page": 8,
+          "x": 139.4,
+          "y": 550.3
+        },
+        {
+          "page": 11,
+          "x": 158.9,
+          "y": 563
+        },
+        {
+          "page": 14,
+          "x": 139.4,
+          "y": 683.8
+        },
+        {
+          "page": 4,
+          "x": 421,
+          "y": 569.4
+        },
+        {
+          "page": 17,
+          "x": 100,
+          "y": 684.2
+        }
+      ]
+    },
+    {
+      "key": "agreement_date",
+      "label": "Agreement date",
+      "type": "date",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 2,
+          "x": 104.3,
+          "y": 674.8
+        },
+        {
+          "page": 3,
+          "x": 407.9,
+          "y": 674
+        },
+        {
+          "page": 11,
+          "x": 104,
+          "y": 684.2
+        }
+      ]
+    },
+    {
+      "key": "street_address",
+      "label": "Street address",
+      "type": "text",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 2,
+          "x": 118.4,
+          "y": 743.8
+        },
+        {
+          "page": 3,
+          "x": 400.5,
+          "y": 639.5
+        },
+        {
+          "page": 14,
+          "x": 118.4,
+          "y": 666.5
+        },
+        {
+          "page": 17,
+          "x": 320,
+          "y": 684.2
+        }
+      ]
+    },
+    {
+      "key": "primary_phone",
+      "label": "Primary phone",
+      "type": "phone",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 2,
+          "x": 151.6,
+          "y": 709.3
+        },
+        {
+          "page": 3,
+          "x": 392,
+          "y": 656.8
+        },
+        {
+          "page": 14,
+          "x": 151.6,
+          "y": 632
+        }
+      ]
+    },
+    {
+      "key": "alternate_phone",
+      "label": "Alternate phone",
+      "type": "phone",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 156.5,
+          "y": 692
+        },
+        {
+          "page": 14,
+          "x": 156.5,
+          "y": 614.8
+        }
+      ]
+    },
+    {
+      "key": "client_email",
+      "label": "Client email",
+      "type": "email",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 3,
+          "x": 140,
+          "y": 639.5
+        }
+      ]
+    },
+    {
+      "key": "representative_name",
+      "label": "Designated representative",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 262,
+          "y": 482.4
+        }
+      ]
+    },
+    {
+      "key": "new_program",
+      "label": "New program",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 145.5,
+          "y": 501.5
+        }
+      ]
+    },
+    {
+      "key": "estimated_term",
+      "label": "Estimated term",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 153.6,
+          "y": 484.3
+        }
+      ]
+    },
+    {
+      "key": "estimated_new_payment",
+      "label": "Estimated new loan payment ($)",
+      "type": "currency",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 227.4,
+          "y": 467
+        }
+      ]
+    },
+    {
+      "key": "estimated_total_balance",
+      "label": "Estimated total federal loan balance ($)",
+      "type": "currency",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 508,
+          "y": 501.5
+        }
+      ]
+    },
+    {
+      "key": "loan_status",
+      "label": "Loan status",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 387.3,
+          "y": 484.3
+        }
+      ]
+    },
+    {
+      "key": "number_of_loans",
+      "label": "Number of loans",
+      "type": "number",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 412.4,
+          "y": 467
+        }
+      ]
+    },
+    {
+      "key": "client_ssn",
+      "label": "Client SSN",
+      "type": "ssn",
+      "sensitive": true,
+      "required": true,
+      "placements": [
+        {
+          "page": 3,
+          "x": 132.7,
+          "y": 398
+        },
+        {
+          "page": 11,
+          "x": 250,
+          "y": 530.4
+        }
+      ]
+    },
+    {
+      "key": "client_dob",
+      "label": "Client date of birth",
+      "type": "date",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 384.4,
+          "y": 398
+        }
+      ]
+    },
+    {
+      "key": "dl_id_state",
+      "label": "Driver license / ID number & state",
+      "type": "text",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 194.2,
+          "y": 380.8
+        }
+      ]
+    },
+    {
+      "key": "fsa_username",
+      "label": "FSA username",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 402.1,
+          "y": 380.8
+        }
+      ]
+    },
+    {
+      "key": "fsa_password",
+      "label": "FSA password",
+      "type": "secret",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 398.6,
+          "y": 363.9
+        }
+      ]
+    },
+    {
+      "key": "employer_name",
+      "label": "Employer name",
+      "type": "text",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 3,
+          "x": 155.8,
+          "y": 363.5
+        }
+      ]
+    },
+    {
+      "key": "employer_address",
+      "label": "Employer street address",
+      "type": "text",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 3,
+          "x": 193.9,
+          "y": 346.3
+        }
+      ]
+    },
+    {
+      "key": "employer_phone",
+      "label": "Employer phone",
+      "type": "phone",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 3,
+          "x": 158.3,
+          "y": 329
+        }
+      ]
+    },
+    {
+      "key": "family_size",
+      "label": "Family size",
+      "type": "number",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 385.3,
+          "y": 346.3
+        }
+      ]
+    },
+    {
+      "key": "marital_status",
+      "label": "Marital status",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 396.9,
+          "y": 329
+        }
+      ]
+    },
+    {
+      "key": "tax_filing_status",
+      "label": "Tax filing status",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 235,
+          "y": 315.6
+        }
+      ]
+    },
+    {
+      "key": "income_documentation",
+      "label": "Form of documented income",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 466.2,
+          "y": 315.6
+        }
+      ]
+    },
+    {
+      "key": "annual_income",
+      "label": "Current annual income ($)",
+      "type": "currency",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 199.8,
+          "y": 298.3
+        }
+      ]
+    },
+    {
+      "key": "pslf_candidate",
+      "label": "PSLF candidate (Yes/No)",
+      "type": "yesno",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 480.7,
+          "y": 298.3
+        }
+      ]
+    },
+    {
+      "key": "reference1_name",
+      "label": "Reference 1 full name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 188.1,
+          "y": 212
+        }
+      ]
+    },
+    {
+      "key": "reference1_phone",
+      "label": "Reference 1 phone",
+      "type": "phone",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 168.3,
+          "y": 194.8
+        }
+      ]
+    },
+    {
+      "key": "reference1_address",
+      "label": "Reference 1 permanent address",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 425.8,
+          "y": 212
+        }
+      ]
+    },
+    {
+      "key": "reference1_relationship",
+      "label": "Reference 1 relationship",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 435.2,
+          "y": 194.8
+        }
+      ]
+    },
+    {
+      "key": "reference2_name",
+      "label": "Reference 2 full name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 179.6,
+          "y": 177.5
+        }
+      ]
+    },
+    {
+      "key": "reference2_phone",
+      "label": "Reference 2 phone",
+      "type": "phone",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 168.3,
+          "y": 160.3
+        }
+      ]
+    },
+    {
+      "key": "reference2_address",
+      "label": "Reference 2 permanent address",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 425.8,
+          "y": 177.5
+        }
+      ]
+    },
+    {
+      "key": "reference2_relationship",
+      "label": "Reference 2 relationship",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 3,
+          "x": 435.2,
+          "y": 160.3
+        }
+      ]
+    },
+    {
+      "key": "employer_for_income",
+      "label": "Employer (Verification of Income)",
+      "type": "text",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 11,
+          "x": 167.7,
+          "y": 338.1
+        }
+      ]
+    },
+    {
+      "key": "fee_total",
+      "label": "Total service fee ($)",
+      "type": "currency",
+      "sensitive": false,
+      "required": true,
+      "placements": [
+        {
+          "page": 14,
+          "x": 415.4,
+          "y": 580.3
+        },
+        {
+          "page": 14,
+          "x": 504,
+          "y": 549.5
+        },
+        {
+          "page": 14,
+          "x": 217,
+          "y": 520.7
+        },
+        {
+          "page": 14,
+          "x": 181,
+          "y": 551.4
+        }
+      ]
+    },
+    {
+      "key": "monthly_assurance_fee",
+      "label": "Monthly Assurance Fee ($)",
+      "type": "currency",
+      "sensitive": false,
+      "required": true,
+      "placements": []
+    },
+    {
+      "key": "card_type",
+      "label": "Card type (debit/credit and brand)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 13,
+          "x": 132.3,
+          "y": 614.8
+        }
+      ]
+    },
+    {
+      "key": "cardholder_name",
+      "label": "Cardholder name (as shown on card)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 13,
+          "x": 255.8,
+          "y": 597.5
+        }
+      ]
+    },
+    {
+      "key": "card_number",
+      "label": "Card number",
+      "type": "card",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 13,
+          "x": 147.9,
+          "y": 580.3
+        }
+      ]
+    },
+    {
+      "key": "card_expiration",
+      "label": "Card expiration (mm/yy)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 13,
+          "x": 198.2,
+          "y": 563
+        }
+      ]
+    },
+    {
+      "key": "card_billing_address",
+      "label": "Cardholder billing address",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 13,
+          "x": 380,
+          "y": 545.8
+        }
+      ]
+    },
+    {
+      "key": "card_authorizer_name",
+      "label": "Authorizing cardholder (I, …)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 13,
+          "x": 88,
+          "y": 530.4
+        }
+      ]
+    }
+  ],
+  "draft_schedule": [
+    {
+      "n": 1,
+      "date_at": {
+        "page": 15,
+        "x": 168.1,
+        "y": 710.2
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 442.3,
+        "y": 710.2
+      }
+    },
+    {
+      "n": 2,
+      "date_at": {
+        "page": 15,
+        "x": 173.6,
+        "y": 690
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 446.8,
+        "y": 690
+      }
+    },
+    {
+      "n": 3,
+      "date_at": {
+        "page": 15,
+        "x": 172,
+        "y": 669.7
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 443.7,
+        "y": 669.7
+      }
+    },
+    {
+      "n": 4,
+      "date_at": {
+        "page": 15,
+        "x": 170.5,
+        "y": 649.5
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 444.1,
+        "y": 649.5
+      }
+    },
+    {
+      "n": 5,
+      "date_at": {
+        "page": 15,
+        "x": 170.5,
+        "y": 629.2
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 444.1,
+        "y": 629.2
+      }
+    },
+    {
+      "n": 6,
+      "date_at": {
+        "page": 15,
+        "x": 170.5,
+        "y": 608.9
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 444.1,
+        "y": 608.9
+      }
+    },
+    {
+      "n": 7,
+      "date_at": {
+        "page": 15,
+        "x": 170.5,
+        "y": 588.7
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 444.1,
+        "y": 588.7
+      }
+    },
+    {
+      "n": 8,
+      "date_at": {
+        "page": 15,
+        "x": 170.5,
+        "y": 568.4
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 444.1,
+        "y": 568.4
+      }
+    },
+    {
+      "n": 9,
+      "date_at": {
+        "page": 15,
+        "x": 170.5,
+        "y": 548.3
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 444.1,
+        "y": 548.3
+      }
+    },
+    {
+      "n": 10,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 527.9
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 527.9
+      }
+    },
+    {
+      "n": 11,
+      "date_at": {
+        "page": 15,
+        "x": 176.7,
+        "y": 507.8
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 449.5,
+        "y": 507.8
+      }
+    },
+    {
+      "n": 12,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 487.4
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 487.4
+      }
+    },
+    {
+      "n": 13,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 471.1
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 471.1
+      }
+    },
+    {
+      "n": 14,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 454.6
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 454.6
+      }
+    },
+    {
+      "n": 15,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 438.1
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 438.1
+      }
+    },
+    {
+      "n": 16,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 421.6
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 421.6
+      }
+    },
+    {
+      "n": 17,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 405.1
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 405.1
+      }
+    },
+    {
+      "n": 18,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 384.8
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 384.8
+      }
+    },
+    {
+      "n": 19,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 368.3
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 368.3
+      }
+    },
+    {
+      "n": 20,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 351.8
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 351.8
+      }
+    },
+    {
+      "n": 21,
+      "date_at": {
+        "page": 15,
+        "x": 175.1,
+        "y": 335.3
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 449.9,
+        "y": 335.3
+      }
+    },
+    {
+      "n": 22,
+      "date_at": {
+        "page": 15,
+        "x": 180.6,
+        "y": 318.8
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 457.3,
+        "y": 318.8
+      }
+    },
+    {
+      "n": 23,
+      "date_at": {
+        "page": 15,
+        "x": 179,
+        "y": 302.3
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 454.2,
+        "y": 302.3
+      }
+    },
+    {
+      "n": 24,
+      "date_at": {
+        "page": 15,
+        "x": 177.5,
+        "y": 285.8
+      },
+      "amount_at": {
+        "page": 15,
+        "x": 451.1,
+        "y": 285.8
+      }
+    }
+  ],
+  "excluded_fields": [
+    {
+      "label": "CVV",
+      "page": 13,
+      "reason": "Never stored (PCI DSS 3.3.1). The CVV is entered only with the payment processor at the time of a charge."
+    }
+  ]
+}

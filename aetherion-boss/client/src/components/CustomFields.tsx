@@ -3,13 +3,15 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
-export type LayoutField = { key: string; label: string; type: string; required?: boolean; help?: string; options?: string[]; min?: number; max?: number; formula?: string };
+export type LayoutField = { key: string; label: string; type: string; required?: boolean; help?: string; options?: string[]; min?: number; max?: number; formula?: string; budget_group?: 'income' | 'expense' };
+/** Built-in modules that accept custom fields (System Designer → Modules & Fields). */
+export type LayoutModule = 'leads' | 'accounts' | 'service_info' | 'debts' | 'budget';
 export type Layout = { sections: { id: string; title: string; columns?: 1 | 2; fields: LayoutField[] }[]; list_columns?: string[] };
 
 const cache = new Map<string, Promise<Layout | null>>();
 window.addEventListener('aeth:layout', () => cache.clear());
 /** The published layout for a module (null when the module has no custom fields). */
-export function useLayout(module: 'leads' | 'accounts') {
+export function useLayout(module: LayoutModule) {
   const [layout, setLayout] = useState<Layout | null>(null);
   useEffect(() => {
     if (!cache.has(module)) cache.set(module, api<any>(`/designer/effective/layout/${module}`).then((r) => (r.effective?.sections?.length ? r.effective : null)).catch(() => null));

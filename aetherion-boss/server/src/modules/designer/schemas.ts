@@ -107,8 +107,11 @@ export const reportDoc = z.object({
 });
 
 // ───── Customization of built-in modules ─────
-/** Built-in modules whose records accept custom fields (key of the layout document = module). */
-export const LAYOUT_MODULES = ['leads', 'accounts'] as const;
+/** Built-in modules whose records accept custom fields (key of the layout document = module):
+ *  leads (client file contact / Additional Information), accounts, service_info (client file → Agreement Info, incl. the
+ *  Student Loan Calculator facts), debts (Debts and Loans tabs), budget (extra Monthly Budget Analysis lines: currency
+ *  fields with an income/expense group, counted in the totals). */
+export const LAYOUT_MODULES = ['leads', 'accounts', 'service_info', 'debts', 'budget'] as const;
 export type LayoutModule = (typeof LAYOUT_MODULES)[number];
 export const LAYOUT_FIELD_TYPES = ['text', 'long_text', 'number', 'currency', 'percentage', 'date', 'time', 'datetime', 'boolean',
   'dropdown', 'multi_select', 'email', 'phone', 'url', 'formula'] as const;
@@ -119,6 +122,8 @@ export const layoutField = z.object({
   default: z.unknown().optional(),
   min: z.number().optional(), max: z.number().optional(), max_length: z.number().int().positive().max(10_000).optional(),
   formula: z.string().max(300).optional(),
+  /** Budget lines only: whether the amount is monthly income or a monthly expense. */
+  budget_group: z.enum(['income', 'expense']).optional(),
 }).superRefine((f, ctx) => {
   if ((f.type === 'dropdown' || f.type === 'multi_select') && !f.options?.length) ctx.addIssue({ code: 'custom', message: `${f.key}: options required` });
   if (f.type === 'formula' && !f.formula) ctx.addIssue({ code: 'custom', message: `${f.key}: formula required` });

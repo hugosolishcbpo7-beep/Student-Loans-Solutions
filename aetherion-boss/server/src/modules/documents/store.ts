@@ -22,6 +22,21 @@ export async function storeDocument(db: Db, tenantId: string, d: { name: string;
   return { id, sha256: hash };
 }
 
+/** Removes a stored document's record when nothing references it any more; returns its encrypted file so the caller
+ *  removes the file after the transaction commits (purgeStoredFile). Returns null when the document is still in use. */
+export async function removeDocumentIfUnused(db: Db, id: string): Promise<string | null> {
+  const used = (await db.query(
+    `SELECT EXISTS (SELECT 1 FROM agreement_templates WHERE source_document_id = $1) OR EXISTS (SELECT 1 FROM agreement_packets WHERE signed_document_id = $1)
+         OR EXISTS (SELECT 1 FROM invoices WHERE document_id = $1) OR EXISTS (SELECT 1 FROM outbox_messages WHERE attachment_document_id = $1) used`, [id])).rows[0].used;
+  if (used) return null;
+  return (await db.query(`DELETE FROM documents WHERE id = $1 RETURNING storage_ref`, [id])).rows[0]?.storage_ref ?? null;
+}
+export function purgeStoredFile(ref: string) {
+  const p = path.resolve(config.STORAGE_DIR, ref);
+  if (!p.startsWith(path.resolve(config.STORAGE_DIR) + path.sep)) return;
+  fs.rmSync(p, { force: true });
+}
+
 export async function readDocument(db: Db, id: string): Promise<{ row: any; buf: Buffer }> {
   const row = (await db.query(`SELECT * FROM documents WHERE id = $1`, [id])).rows[0];
   if (!row) throw new AppError(404, 'not_found', 'Document not found');

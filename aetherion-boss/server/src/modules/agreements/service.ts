@@ -18,12 +18,12 @@ import { audit } from '../../sentinel/audit.js';
 import { bus } from '../../events/bus.js';
 import { encrypt, decrypt, randomToken, sha256 } from '../../sentinel/crypto.js';
 import { config, ROOT } from '../../config.js';
-import { storeDocument, readDocument } from '../documents/store.js';
+import { storeDocument, readDocument, removeDocumentIfUnused } from '../documents/store.js';
 import { stampAgreement, maskValue, type TemplateDef, type StampSig } from './pdf.js';
 import type { Principal } from '../../auth/service.js';
 
 export const LINK_TTL_DAYS = 7;
-export const ESIGN_CONSENT = 'I agree to use electronic records and signatures for this agreement. I understand my electronic signature has the same effect as a handwritten signature, that I may request a paper copy, and that I may withdraw consent to electronic records by contacting Student Loan Solutions before signing.';
+export const ESIGN_CONSENT = 'I agree to use electronic records and signatures for this agreement. I understand my electronic signature has the same effect as a handwritten signature, that I may request a paper copy, and that I may withdraw consent to electronic records by contacting Student Loans Solutions before signing.';
 
 const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
 
@@ -64,39 +64,57 @@ export async function importTemplate(db: Db, tenantId: string, input: { key: str
 }
 
 /** The owner-supplied Student Loans Solutions Service Agreement (25 pages), mapped to signature points and merge fields.
- *  v2 (2026-12-06) replaces v1: same pages 2–25 and field positions; page 1 carries the new logo. */
+ *  v3 (2026-12-06, the owner's updated agreement) replaces v2: same 25 pages, wording and spelling updates, the text moved
+ *  up on most pages, so every field and signature position was re-measured from its printed label (and the designated
+ *  representative is now printed on page 2). */
 export const SLF_TEMPLATE_KEY = 'slf_service_agreement';
 export const SLF_TEMPLATE_NAME = 'Student Loans Solutions — Service Agreement Packet';
 export function loadSlfTemplateAssets() {
   const dir = path.join(ROOT, 'server/assets/templates');
   return {
-    pdf: fs.readFileSync(path.join(dir, 'student-loans-solutions-service-agreement-v2.pdf')),
-    definition: JSON.parse(fs.readFileSync(path.join(dir, 'student-loans-solutions-service-agreement-v2.json'), 'utf8')) as TemplateDef,
+    pdf: fs.readFileSync(path.join(dir, 'student-loans-solutions-service-agreement-v3.pdf')),
+    definition: JSON.parse(fs.readFileSync(path.join(dir, 'student-loans-solutions-service-agreement-v3.json'), 'utf8')) as TemplateDef,
     disclosures: [
       'Student Loans Solutions is a private company. It is not affiliated with the U.S. Department of Education or any government agency, and it is not a lender, loan servicer, debt consolidation company or law firm.',
       'You may apply for federal student loan programs yourself, free of charge, at StudentAid.gov. Official eligibility and account decisions are made only by the Department of Education and its servicers.',
       'No forgiveness, approval, payment amount or outcome is promised or guaranteed except as stated in Section 5 (Limited Money Back Guarantee).',
       'Notice of Cancellation: you may cancel without penalty within 3 business days of the transaction date (5 days for Alaska residents). Keep the Notice of Cancellation page for this purpose.',
       'This agreement contains a mandatory arbitration clause, a class action waiver and a limitation of liability (Sections 8 and 10).',
-      'Aetherion never asks for your FSA password, payment card number or CVV.',
+      'Your FSA username and password, Social Security number and payment card are kept encrypted. The FSA login is used only under the Limited Power of Attorney to check your loan status and follow up on your enrollment. We never ask for your card security code (CVV).',
     ],
   };
 }
 
-/** Installs the current Student Loans Solutions agreement (PDF + field map + disclosures) as the newest approved version and
- *  retires every older version,
- *  so only one agreement can be used for new packets. Idempotent. Existing packets keep their own frozen copy of the
- *  template they were created from (source document + SHA-256), so signed agreements stay verifiable. */
+/** Installs the current Student Loans Solutions agreement (PDF + field map + disclosures) as the newest approved version, so
+ *  only one agreement can be used for new packets, and removes the older versions (owner instruction: "take the old one
+ *  out delete it to avoid any confusion"):
+ *   - a version no agreement was ever created from is removed, with its stored PDF;
+ *   - a version an agreement was created from is retired and hidden (it cannot be removed: that agreement — signed or
+ *     sent — must stay verifiable against the exact document it was created from).
+ *  A version built by the owner in the Agreement Center (origin 'builder') is never replaced by the file. Idempotent.
+ *  Returns the encrypted files to remove once the transaction has committed. */
 export async function installSlfTemplate(db: Db, tenantId: string, businessId: string | null, userId: string | null) {
   const a = loadSlfTemplateAssets();
+  const newest = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $1 AND key = $2 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [tenantId, SLF_TEMPLATE_KEY])).rows[0];
+  if (newest?.origin === 'builder') return { template: newest, installed: false, retired_versions: [] as number[], deleted_versions: [] as number[], removed_files: [] as string[] };
   const want = sha256(a.pdf);
   let cur = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $3 AND key = $1 AND source_sha256 = $2 AND definition = $4::jsonb AND disclosures = $5::jsonb AND status = 'approved' ORDER BY version DESC LIMIT 1`,
     [SLF_TEMPLATE_KEY, want, tenantId, JSON.stringify(a.definition), JSON.stringify(a.disclosures)])).rows[0];
   const installed = !cur;
   if (!cur) cur = await importTemplate(db, tenantId, { key: SLF_TEMPLATE_KEY, name: SLF_TEMPLATE_NAME, business_id: businessId, pdf: a.pdf, definition: a.definition, disclosures: a.disclosures, userId, approve: true });
-  const retired = (await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE tenant_id = $3 AND key = $1 AND id <> $2 AND status <> 'retired' RETURNING version`, [SLF_TEMPLATE_KEY, cur.id, tenantId])).rows.map((r) => r.version);
-  if (retired.length) await audit(db, { tenantId, actorType: userId ? 'user' : 'system', actorId: userId ?? 'install', action: 'agreements.template.retired', targetType: 'agreement_template', targetId: cur.id, detail: { key: SLF_TEMPLATE_KEY, retired_versions: retired, replaced_by: cur.version } });
-  return { template: cur, installed, retired_versions: retired };
+  await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE tenant_id = $3 AND key = $1 AND id <> $2 AND status <> 'retired'`, [SLF_TEMPLATE_KEY, cur.id, tenantId]);
+  const old = (await db.query(`SELECT t.id, t.version, t.source_document_id, EXISTS (SELECT 1 FROM agreement_packets p WHERE p.template_id = t.id) used
+                                 FROM agreement_templates t WHERE t.tenant_id = $1 AND t.key = $2 AND t.id <> $3 ORDER BY t.version`, [tenantId, SLF_TEMPLATE_KEY, cur.id])).rows;
+  const deleted: number[] = []; const removed: string[] = [];
+  for (const o of old.filter((x) => !x.used)) {
+    await db.query(`DELETE FROM agreement_templates WHERE id = $1`, [o.id]);
+    const f = await removeDocumentIfUnused(db, o.source_document_id); if (f) removed.push(f);
+    deleted.push(o.version);
+  }
+  const retired = old.filter((x) => x.used).map((x) => x.version as number);
+  if (old.length) await audit(db, { tenantId, actorType: userId ? 'user' : 'system', actorId: userId ?? 'install', action: 'agreements.template.replaced', targetType: 'agreement_template', targetId: cur.id,
+    detail: { key: SLF_TEMPLATE_KEY, replaced_by: cur.version, deleted_versions: deleted, retired_versions_kept_for_sent_agreements: retired } });
+  return { template: cur, installed, retired_versions: retired, deleted_versions: deleted, removed_files: removed };
 }
 
 // ───────────── packets ─────────────
@@ -140,8 +158,10 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   const values = Object.fromEntries(Object.entries(input.values).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ''));
   // Bind to the client record: name and email come from the lead (server-side), and anything supplied must match it,
   // so an agreement can never carry another client's identity.
+  let agent: string | null = null;
   if (input.lead_id) {
-    const lead = (await db.query(`SELECT first_name, last_name, email, phone FROM leads WHERE id = $1`, [input.lead_id])).rows[0];
+    const lead = (await db.query(`SELECT first_name, last_name, email, phone, owner_user_id FROM leads WHERE id = $1`, [input.lead_id])).rows[0];
+    agent = lead?.owner_user_id ?? null;
     if (!lead) throw badRequest('Lead not found in this tenant');
     const leadName = `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim().replace(/\s+/g, ' ');
     const norm = (s?: string | null) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -157,7 +177,15 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
     if (!values.primary_phone && lead.phone && def.merge_fields.some((f) => f.key === 'primary_phone')) values.primary_phone = lead.phone;
   }
   validateValues(def, values);
-  const companySigner = input.company_signer_user_id ?? p.userId;
+  // The company countersignature (e.g. page 25 "Signature (Agent) – On behalf of Student Loans Solutions") is signed by the
+  // agent who closed the deal: the user the client is assigned to (owner decision 2026-12-06). Without a client record,
+  // the chosen signer or the acting user signs.
+  const needsAgent = def.signature_points.some((s) => s.role === 'company');
+  if (input.lead_id && needsAgent) {
+    if (!agent) throw new AppError(422, 'no_assigned_agent', 'Assign the client to an agent first — the assigned agent signs the agreement on behalf of Student Loans Solutions');
+    if (input.company_signer_user_id && input.company_signer_user_id !== agent) throw new AppError(409, 'agent_mismatch', 'The agent signature must be the agent the client is assigned to');
+  }
+  const companySigner = (input.lead_id && agent) || input.company_signer_user_id || p.userId;
   // The acting user (including the platform owner working inside a tenant) may always be the company signer.
   const cu = companySigner === p.userId ? { id: p.userId, display_name: p.displayName } : (await db.query(`SELECT id, display_name FROM users WHERE id = $1`, [companySigner])).rows[0];
   if (!cu && def.signature_points.some((s) => s.role === 'company')) throw badRequest('Company signer must be a user of this tenant');

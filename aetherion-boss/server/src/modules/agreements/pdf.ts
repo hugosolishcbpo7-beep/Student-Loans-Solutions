@@ -16,6 +16,7 @@ export const maskValue = (type: string, v: string) => {
   if (!v) return v;
   if (type === 'ssn') return `***-**-${v.replace(/\D/g, '').slice(-4)}`;
   if (type === 'date') return '**/**/' + v.slice(0, 4);
+  if (type === 'secret') return '********';
   return v.length <= 4 ? '****' : `${'*'.repeat(Math.max(4, v.length - 4))}${v.slice(-4)}`;
 };
 

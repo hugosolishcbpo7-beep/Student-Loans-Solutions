@@ -11,6 +11,8 @@
  *    PAYE and IBR-for-new-borrowers = 10 % of income above 150 % of the poverty guideline (20 years),
  *    IBR = 15 % (25 years), ICR = 20 % of income above 100 % of the guideline or the 12-year payment, whichever is lower
  *    (25 years); PAYE and IBR payments never exceed the 10-year standard payment;
+ *  - married filing jointly: income = client + spouse; when the spouse also has federal loans, the income-driven payment is
+ *    split by each spouse's share of the combined federal debt. Married filing separately: the client's income only;
  *  - poverty guidelines: HHS 2025 (48 states + DC, Alaska, Hawaii).
  * Plans created or closed by 2025–2026 legislation (e.g. the Repayment Assistance Plan) are not modelled here; staff
  * add them with the official figures through "Manually Add Program".
@@ -23,7 +25,9 @@ export const povertyGuideline = (familySize: number, state?: string | null) => {
 };
 
 export type LoanIn = { balance_minor: number; apr_bp: number };
-export type Household = { agi_minor: number | null; family_size: number | null; state: string | null };
+export type Household = { agi_minor: number | null; family_size: number | null; state: string | null;
+  /** How the client files taxes; spouse figures matter only when married filing jointly. */
+  filing?: string | null; spouse_agi_minor?: number | null; spouse_debt_minor?: number | null };
 export type PlanEstimate = { plan_key: string; name: string; months: number; initial_payment_minor: number; final_payment_minor: number; total_paid_minor: number; interest_minor: number; forgiven_minor: number };
 export type Estimates = { plans: PlanEstimate[]; skipped: { plan: string; reason: string }[]; assumptions: Record<string, unknown> };
 
@@ -90,14 +94,19 @@ export function estimatePlans(loans: LoanIn[], hh: Household): Estimates {
   const pg = povertyGuideline(size, hh.state);
   if (hh.agi_minor == null) skipped.push({ plan: 'Income-driven plans', reason: 'add the current annual income in Agreement Info' });
   else {
-    const agi = hh.agi_minor / 100; const std10 = amortized(B, r, 120);
+    const joint = hh.filing === 'married_joint';
+    const agi = (hh.agi_minor + (joint ? hh.spouse_agi_minor ?? 0 : 0)) / 100; const std10 = amortized(B, r, 120);
+    const spouseDebt = joint ? (hh.spouse_debt_minor ?? 0) / 100 : 0;
+    const share = spouseDebt > 0 ? B / (B + spouseDebt) : 1;          // the client's share of the household's federal debt
     const d150 = Math.max(0, agi - 1.5 * pg); const d100 = Math.max(0, agi - pg);
-    const paye = Math.min((0.10 * d150) / 12, std10); const ibr = Math.min((0.15 * d150) / 12, std10); const icr = Math.min((0.20 * d100) / 12, amortized(B, r, 144));
+    const paye = Math.min((0.10 * d150 * share) / 12, std10); const ibr = Math.min((0.15 * d150 * share) / 12, std10); const icr = Math.min((0.20 * d100 * share) / 12, amortized(B, r, 144));
     out('paye', 'Pay As You Earn (PAYE)', simulate(B, r, () => paye, 240));
     out('ibr', 'Income-Based Repayment (IBR)', simulate(B, r, () => ibr, 300));
     out('ibr_new', 'IBR For New Borrowers', simulate(B, r, () => paye, 240));
     out('icr', 'Income-Contingent Repayment (ICR)', simulate(B, r, () => icr, 300));
   }
   return { plans, skipped, assumptions: { balance_minor: totalMinor, loans: loans.length, weighted_rate_pct: Math.round(weighted * 1000) / 1000, consolidation_rate_pct: ratePct,
-    standard_term_months: term, agi_minor: hh.agi_minor, family_size: size, state: hh.state, poverty_guideline: pg, poverty_year: POVERTY_YEAR } };
+    standard_term_months: term, agi_minor: hh.agi_minor, family_size: size, filing: hh.filing ?? null,
+    household_agi_minor: hh.agi_minor == null ? null : hh.agi_minor + (hh.filing === 'married_joint' ? hh.spouse_agi_minor ?? 0 : 0),
+    spouse_debt_minor: hh.filing === 'married_joint' ? hh.spouse_debt_minor ?? 0 : null, state: hh.state, poverty_guideline: pg, poverty_year: POVERTY_YEAR } };
 }

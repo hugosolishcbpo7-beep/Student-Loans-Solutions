@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, money } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, Field, useLoad } from '../components/ui';
+import { useLayout, layoutFields, formatValue, CustomFieldsForm, changedCustom, type LayoutField } from '../components/CustomFields';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 const label = (s: string) => (s ?? '').replace(/_/g, ' ');
@@ -28,25 +29,30 @@ const FORM_KEYS = [...INCOME_LINES, ...EXPENSE_LINES].map(([k]) => k);
 export function BudgetAnalysis({ leadId, file, run }: { leadId: string; file: any; run: Run }) {
   const { can } = useApp(); const b = file.budget; const ro = !can('crm.write');
   const name = `${file.client.first_name} ${file.client.last_name}`.trim();
-  const [v, setV] = useState<Record<string, string>>({});
-  useEffect(() => setV(Object.fromEntries(FORM_KEYS.map((k) => [k, dollars(b.form?.[k])]))), [b.form]);
-  const other = b.items.filter((i: any) => !i.form_key);
+  const [v, setV] = useState<Record<string, string>>({}); const [dirty, setDirty] = useState(false);
+  // Lines an administrator added in System Designer (Modules & Fields → Budget lines) join the fixed form.
+  const custom: { key: string; label: string; direction: string; help: string | null }[] = b.custom_lines ?? [];
+  const INCOME = [...INCOME_LINES, ...custom.filter((c) => c.direction === 'income').map((c) => [c.key, c.label, c.help ?? ''] as [string, string, string])];
+  const EXPENSE = [...EXPENSE_LINES, ...custom.filter((c) => c.direction !== 'income').map((c) => [c.key, c.label, c.help ?? ''] as [string, string, string])];
+  const KEYS = [...FORM_KEYS, ...custom.map((c) => c.key)];
+  useEffect(() => { if (!dirty) setV(Object.fromEntries([...FORM_KEYS, ...(b.custom_lines ?? []).map((c: any) => c.key)].map((k) => [k, dollars(b.form?.[k])]))); }, [b.form, b.custom_lines, dirty]);
+  const other = b.items.filter((i: any) => !i.form_key || !KEYS.includes(i.form_key));
   const otherIncome = other.filter((i: any) => i.direction === 'income').reduce((s: number, i: any) => s + Number(i.amount_minor), 0);
   const otherExp = other.filter((i: any) => i.direction === 'expense').reduce((s: number, i: any) => s + Number(i.amount_minor), 0);
   const sum = (lines: [string, string, string][]) => lines.reduce((s, [k]) => s + (toMinor(v[k]) || 0), 0);
-  const income = sum(INCOME_LINES) + otherIncome; const expenses = sum(EXPENSE_LINES) + otherExp;
+  const income = sum(INCOME) + otherIncome; const expenses = sum(EXPENSE) + otherExp;
   const debtPay = Number(b.debt_payments_minor ?? 0); const cash = income - expenses;
   const program = file.enrollment && ['draft', 'active', 'paused'].includes(file.enrollment.status) && file.enrollment.include_in_budget ? Number(file.enrollment.monthly_deposit_minor) : 0;
-  const bad = FORM_KEYS.filter((k) => Number.isNaN(toMinor(v[k])));
-  const save = () => run(() => api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(FORM_KEYS.map((k) => [k, toMinor(v[k]) || null])) } }), 'Budget saved');
-  const clear = () => { if (window.confirm('Clear every line of the budget form? Other budget lines are kept.')) run(() => api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(FORM_KEYS.map((k) => [k, null])) } }), 'Budget form cleared'); };
+  const bad = KEYS.filter((k) => Number.isNaN(toMinor(v[k])));
+  const save = () => run(async () => { await api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(KEYS.map((k) => [k, toMinor(v[k]) || null])) } }); setDirty(false); }, 'Budget saved');
+  const clear = () => { if (window.confirm('Clear every line of the budget form? Other budget lines are kept.')) run(async () => { await api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(KEYS.map((k) => [k, null])) } }); setDirty(false); }, 'Budget form cleared'); };
   const exportCsv = () => downloadCsv(`budget-${file.client.client_no ?? leadId}.csv`, [['Section', 'Line', 'Monthly amount'],
-    ...INCOME_LINES.map(([k, l]) => ['Income', l, ((toMinor(v[k]) || 0) / 100).toFixed(2)]), ...EXPENSE_LINES.map(([k, l]) => ['Expense', l, ((toMinor(v[k]) || 0) / 100).toFixed(2)]),
+    ...INCOME.map(([k, l]) => ['Income', l, ((toMinor(v[k]) || 0) / 100).toFixed(2)]), ...EXPENSE.map(([k, l]) => ['Expense', l, ((toMinor(v[k]) || 0) / 100).toFixed(2)]),
     ...other.map((i: any) => [i.direction === 'income' ? 'Income' : 'Expense', i.label, (Number(i.amount_minor) / 100).toFixed(2)]),
     ['Total', 'Total net income', (income / 100).toFixed(2)], ['Total', 'Total expenses', (expenses / 100).toFixed(2)], ['Total', 'Expense %', pct(income ? (expenses / income) * 100 : 0)],
     ['Total', 'DTI (current debt payments / income)', pct(income ? (debtPay / income) * 100 : 0)], ['Total', 'Cash flow', (cash / 100).toFixed(2)]]);
   const line = ([k, l, help]: [string, string, string]) => <label key={k} className="ba-line"><span>{l}{help && <abbr title={help} aria-label={help}> ?</abbr>}</span>
-    <span className="ba-money">$<input aria-label={l} inputMode="decimal" disabled={ro} value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></span></label>;
+    <span className="ba-money">$<input aria-label={l} inputMode="decimal" disabled={ro} value={v[k] ?? ''} onChange={(e) => { setV({ ...v, [k]: e.target.value }); setDirty(true); }} /></span></label>;
   return <div className="slf-pane budget-analysis">
     <div className="ba-bar">{!ro && <><button className="btn sm btn-gold" disabled={bad.length > 0} onClick={save}>Save Budget</button><button className="btn sm" onClick={clear}>Clear Budget Form</button></>}
       <button className="btn sm btn-ghost" onClick={exportCsv}>Export to CSV</button></div>
@@ -60,8 +66,8 @@ export function BudgetAnalysis({ leadId, file, run }: { leadId: string; file: an
     </div>
     {bad.length > 0 && <p className="bad-text small">Enter amounts like 1250.00.</p>}
     <div className="ba-cols">
-      <fieldset className="custom-section"><legend>Monthly Income</legend>{INCOME_LINES.map(line)}</fieldset>
-      <fieldset className="custom-section"><legend>Monthly Expenses</legend>{EXPENSE_LINES.map(line)}</fieldset>
+      <fieldset className="custom-section"><legend>Monthly Income</legend>{INCOME.map(line)}</fieldset>
+      <fieldset className="custom-section"><legend>Monthly Expenses</legend>{EXPENSE.map(line)}</fieldset>
     </div>
     {other.length > 0 && <><h4>Other budget lines</h4><table className="table compact"><tbody>{other.map((i: any) => <tr key={i.id}><td>{i.direction}</td><td>{i.label}</td><td className="num">{money(Number(i.amount_minor))}</td>
       {!ro && <td><button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/budget/${i.id}`, { method: 'DELETE' }), 'Line removed')}>Remove</button></td>}</tr>)}</tbody></table></>}
@@ -94,7 +100,7 @@ const LOAN_STATUSES = ['in_school', 'grace', 'in_repayment', 'deferment', 'forbe
 const debtTone = (s: string): any => ({ settled: 'ok', paid_off: 'ok', in_negotiation: 'cyan', enrolled: 'gold', pending_review: 'muted', excluded: 'muted', withdrawn: 'muted' }[s] ?? 'muted');
 const valTone = (s: string): any => ({ requested: 'gold', validated: 'warn', not_validated: 'ok', no_response: 'ok', not_requested: 'muted' }[s] ?? 'muted');
 
-function DebtForm({ init, onSave, onCancel }: { init: any; onSave: (body: any) => void; onCancel: () => void }) {
+function DebtForm({ init, onSave, onCancel, layout }: { init: any; onSave: (body: any) => void; onCancel: () => void; layout: ReturnType<typeof useLayout> }) {
   const [d, setD] = useState<any>(init);
   const student = d.kind?.startsWith('student_loan');
   const set = (k: string) => (e: any) => setD({ ...d, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -105,6 +111,8 @@ function DebtForm({ init, onSave, onCancel }: { init: any; onSave: (body: any) =
       apr_bp: d.apr ? Math.round(Number(d.apr) * 100) : null, monthly_payment_minor: d.monthly_payment ? toMinor(d.monthly_payment) : null, whose_debt: d.whose_debt,
       last_payment_date: d.last_payment_date || null, has_summons: !!d.has_summons, poa_sent_on: d.poa_sent_on || null, summons_on: d.summons_on || null, court_on: d.court_on || null, discovery_on: d.discovery_on || null };
     if (student) for (const k of ['servicer', 'loan_program', 'repayment_plan', 'loan_status']) b[k] = d[k] || null;
+    const c = changedCustom(layout, init.custom ?? {}, d.custom ?? {});
+    if (Object.keys(c).length) b.custom = c;
     return b;
   };
   const ok = d.creditor_name.trim().length >= 2 && toMinor(d.current_balance) >= 0 && String(d.current_balance).trim() !== '';
@@ -128,23 +136,27 @@ function DebtForm({ init, onSave, onCancel }: { init: any; onSave: (body: any) =
       <Field label="Repayment plan"><select aria-label="Repayment plan" value={d.repayment_plan} onChange={set('repayment_plan')}><option value="">—</option>{['standard', 'graduated', 'extended', 'income_driven', 'other'].map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></Field>
       <Field label="Loan status"><select aria-label="Loan status" value={d.loan_status} onChange={set('loan_status')}><option value="">—</option>{LOAN_STATUSES.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></Field>
     </>}
-  </div><div className="row"><button className="btn btn-gold" disabled={!ok} onClick={() => onSave(body())}>Save</button><button className="btn btn-ghost" onClick={onCancel}>Cancel</button></div></div>;
+  </div>{layout && <CustomFieldsForm layout={layout} value={d.custom ?? {}} onChange={(c) => setD({ ...d, custom: c })} />}
+  <div className="row"><button className="btn btn-gold" disabled={!ok} onClick={() => onSave(body())}>Save</button><button className="btn btn-ghost" onClick={onCancel}>Cancel</button></div></div>;
 }
 const formOf = (x: any, kind: string) => x ? {
   kind: x.kind, creditor_name: x.creditor_name ?? '', collector_name: x.collector_name ?? '', account_last4: x.account_last4 ?? '', third_party_account_last4: x.third_party_account_last4 ?? '',
   current_balance: x.current_balance_minor != null ? (Number(x.current_balance_minor) / 100).toFixed(2) : '', original_balance: dollars(x.original_balance_minor), apr: x.apr_bp != null ? (x.apr_bp / 100).toString() : '', monthly_payment: dollars(x.monthly_payment_minor),
   whose_debt: x.whose_debt ?? 'applicant', last_payment_date: d10(x.last_payment_date), has_summons: !!x.has_summons, poa_sent_on: d10(x.poa_sent_on), summons_on: d10(x.summons_on), court_on: d10(x.court_on), discovery_on: d10(x.discovery_on),
-  servicer: x.servicer ?? '', loan_program: x.loan_program ?? '', repayment_plan: x.repayment_plan ?? '', loan_status: x.loan_status ?? '' }
+  servicer: x.servicer ?? '', loan_program: x.loan_program ?? '', repayment_plan: x.repayment_plan ?? '', loan_status: x.loan_status ?? '', custom: { ...(x.custom ?? {}) } }
   : { kind, creditor_name: '', collector_name: '', account_last4: '', third_party_account_last4: '', current_balance: '', original_balance: '', apr: '', monthly_payment: '', whose_debt: 'applicant',
-    last_payment_date: '', has_summons: false, poa_sent_on: '', summons_on: '', court_on: '', discovery_on: '', servicer: '', loan_program: '', repayment_plan: '', loan_status: '' };
+    last_payment_date: '', has_summons: false, poa_sent_on: '', summons_on: '', court_on: '', discovery_on: '', servicer: '', loan_program: '', repayment_plan: '', loan_status: '', custom: {} };
 
 export function DebtsBoard({ leadId, debts, run, only, defaultKind = 'credit_card', dv, clientNo }: { leadId: string; debts: any[]; run: Run; only?: (d: any) => boolean; defaultKind?: string; dv: boolean; clientNo?: string }) {
   const { can } = useApp(); const ro = !can('crm.write');
+  const layout = useLayout('debts');
+  // custom debt fields become columns too (Customize → tick them)
+  const ALL: Col[] = [...COLS, ...layoutFields(layout).map((f: LayoutField) => ({ key: `cf_${f.key}`, label: f.label, v: (d: any) => { const x = formatValue(f, d.custom?.[f.key]); return x === '—' ? '' : x; } }))];
   const [cols, setCols] = useState<string[]>(() => { try { return JSON.parse(store.get('aeth.debtCols') ?? 'null') ?? DEFAULT_COLS; } catch { return DEFAULT_COLS; } });
   const [picking, setPicking] = useState(false); const [editing, setEditing] = useState<any>(null);
   const list = only ? debts.filter(only) : debts;
-  const shown: Col[] = COLS.filter((c) => cols.includes(c.key)).concat(dv ? [{ key: 'validation', label: 'Validation', v: (d: any) => label(d.validation_status) }] : []);
-  const toggle = (k: string) => { const next = COLS.map((c) => c.key).filter((c) => (c === k ? !cols.includes(k) : cols.includes(c))); setCols(next); store.set('aeth.debtCols', JSON.stringify(next)); };
+  const shown: Col[] = ALL.filter((c) => cols.includes(c.key)).concat(dv ? [{ key: 'validation', label: 'Validation', v: (d: any) => label(d.validation_status) }] : []);
+  const toggle = (k: string) => { const next = ALL.map((c) => c.key).filter((c) => (c === k ? !cols.includes(k) : cols.includes(c))); setCols(next); store.set('aeth.debtCols', JSON.stringify(next)); };
   const active = list.filter((d) => !['withdrawn', 'excluded'].includes(d.status));
   const enrolled = list.filter((d) => ENROLLED.includes(d.status)); const notEnrolled = list.filter((d) => !ENROLLED.includes(d.status));
   const sum = (xs: any[], f: (d: any) => number) => xs.reduce((s, d) => s + (f(d) || 0), 0);
@@ -170,12 +182,12 @@ export function DebtsBoard({ leadId, debts, run, only, defaultKind = 'credit_car
       {!ro && !editing && <button className="btn sm btn-gold" onClick={() => setEditing({ ...formOf(null, defaultKind) })}>{defaultKind.startsWith('student_loan') ? 'Add loan' : 'Add debt'}</button>}
       <span className="spacer" />
       <button className="btn sm btn-ghost" onClick={() => downloadCsv(`debts-view-${clientNo ?? leadId}.csv`, exportRows(shown, list))}>Export Current View</button>
-      <button className="btn sm btn-ghost" onClick={() => downloadCsv(`debts-full-${clientNo ?? leadId}.csv`, exportRows(COLS, list))}>Export Full Report</button>
+      <button className="btn sm btn-ghost" onClick={() => downloadCsv(`debts-full-${clientNo ?? leadId}.csv`, exportRows(ALL, list))}>Export Full Report</button>
       <button className="btn sm btn-ghost" aria-expanded={picking} onClick={() => setPicking(!picking)}>Customize</button>
     </div>
-    {picking && <div className="note col-picker"><b>Columns</b><div className="row wrap">{COLS.map((c) => <label key={c.key} className="check"><input type="checkbox" checked={cols.includes(c.key)} onChange={() => toggle(c.key)} /> {c.label}</label>)}</div>
+    {picking && <div className="note col-picker"><b>Columns</b><div className="row wrap">{ALL.map((c) => <label key={c.key} className="check"><input type="checkbox" checked={cols.includes(c.key)} onChange={() => toggle(c.key)} /> {c.label}</label>)}</div>
       <button className="btn-link" onClick={() => { setCols(DEFAULT_COLS); store.set('aeth.debtCols', JSON.stringify(DEFAULT_COLS)); }}>Reset to default</button></div>}
-    {editing && <DebtForm key={editing.id ?? 'new'} init={editing} onSave={save} onCancel={() => setEditing(null)} />}
+    {editing && <DebtForm key={editing.id ?? 'new'} init={editing} onSave={save} onCancel={() => setEditing(null)} layout={layout} />}
     {list.length === 0 ? <Empty>Nothing recorded yet.</Empty> : <>{table('Enrolled Debts', enrolled)}{table('Not Enrolled Debts', notEnrolled)}</>}
   </div>;
 }
@@ -306,6 +318,72 @@ function ProgramForm({ init, onSave, onCancel }: { init: any; onSave: (b: any) =
   </div><div className="row"><button className="btn btn-gold" disabled={!ok} onClick={() => onSave(body())}>Save program</button><button className="btn btn-ghost" onClick={onCancel}>Cancel</button></div></div>;
 }
 
+const TAX_FILING: [string, string][] = [['single', 'Single'], ['married_joint', 'Married Filing Jointly'], ['married_separate', 'Married Filing Separately'], ['head_of_household', 'Head of Household'],
+  ['qualifying_surviving_spouse', 'Qualifying Surviving Spouse'], ['not_filed', 'Did Not File']];
+const STATES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'PR', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'];
+
+/** Student Loan Calculator: how the client files taxes, household and spouse figures, and the NSLDS loan file. Saving
+ *  stores the facts on the client record (Agreement Info) and recalculates the programs. */
+function LoanCalculator({ leadId, run, onCalculated }: { leadId: string; run: Run; onCalculated: (r: any) => void }) {
+  const { can } = useApp(); const ro = !can('crm.write');
+  const si = useLoad(() => api(`/crm/clients/${leadId}/service-info`), [leadId]);
+  const [f, setF] = useState<any>(null); const [nslds, setNslds] = useState<{ text: string; loans: any[]; pick: string[] } | null>(null); const [msg, setMsg] = useState('');
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => { if (si.data && !dirty) setF({ annual_income: dollars(si.data.annual_income_minor), tax_filing_status: si.data.tax_filing_status ?? '', spouse_agi: dollars(si.data.spouse_agi_minor),
+    family_size: si.data.family_size ?? '', spouse_federal_debt: dollars(si.data.spouse_federal_debt_minor), residence_state: si.data.residence_state ?? '' }); }, [si.data, dirty]);
+  if (!f) return null;
+  const joint = f.tax_filing_status === 'married_joint';
+  const set = (k: string) => (e: any) => { setF({ ...f, [k]: e.target.value }); setDirty(true); };
+  const amt = (k: string) => (String(f[k]).trim() === '' ? null : toMinor(f[k]));
+  const bad = ['annual_income', 'spouse_agi', 'spouse_federal_debt'].some((k) => Number.isNaN(amt(k)));
+  const calculate = () => run(async () => {
+    await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: { annual_income_minor: amt('annual_income'), tax_filing_status: f.tax_filing_status || null, spouse_agi_minor: amt('spouse_agi'),
+      family_size: f.family_size === '' ? null : Number(f.family_size), spouse_federal_debt_minor: amt('spouse_federal_debt'), residence_state: f.residence_state || null } });
+    setDirty(false); si.reload();
+    onCalculated(await api(`/crm/clients/${leadId}/loan-programs/calculate`, { body: {} }));
+  }, 'Calculated and saved');
+  const readFile = (file?: File) => { if (!file) return; setMsg('');
+    if (file.size > 3_000_000) { setMsg('The file is too large for an NSLDS aid file.'); return; }
+    file.text().then((text) => run(async () => { const r = await api(`/crm/clients/${leadId}/nslds`, { body: { text, dry_run: true } }); setNslds({ text, loans: r.loans, pick: r.loans.filter((l: any) => l.open).map((l: any) => l.ref) }); })); };
+  const importLoans = () => run(async () => {
+    const r = await api(`/crm/clients/${leadId}/nslds`, { body: { text: nslds!.text, refs: nslds!.pick } });
+    setNslds(null); setMsg(`${r.added} loan(s) added and ${r.updated} refreshed on the Loans tab.`);
+  }, 'Loans imported from the NSLDS file');
+  const field = (k: string, l: string, props: any = {}) => <Field label={l}><input aria-label={l} disabled={ro} value={f[k]} onChange={set(k)} {...props} /></Field>;
+  return <section className="note slc" aria-label="Student Loan Calculator">
+    <div className="row between wrap"><h4>Student Loan Calculator</h4>
+      <span className="row wrap small"><a href="https://studentaid.gov/" target="_blank" rel="noreferrer">FSA (StudentAid.gov)</a>
+        <a href="https://studentaid.gov/loan-simulator/" target="_blank" rel="noreferrer">Federal Loan Simulator</a>
+        <a href="https://studentaid.gov/fsa-id/create-account/launch" target="_blank" rel="noreferrer">Create FSA ID (client)</a></span></div>
+    <p className="slc-warning" role="note"><b>Warning:</b> the enrolling agent cannot create the FSA account for the client. Only the client can create the FSA account; talking the client through FSA setup by phone is acceptable. Record the FSA username and password in Agreement Info once the client has signed the Limited Power of Attorney.</p>
+    <div className="slc-grid">
+      <div className="form-grid">
+        {field('annual_income', 'Annual Adjusted Gross Income ($)', { inputMode: 'decimal' })}
+        <Field label="Tax filing status"><select aria-label="Tax filing status" disabled={ro} value={f.tax_filing_status} onChange={set('tax_filing_status')}><option value="">— select —</option>{TAX_FILING.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+        {field('spouse_agi', 'Annual Adjusted Gross Income — Spouse ($)', { inputMode: 'decimal', placeholder: joint ? '' : 'married filing jointly only' })}
+        {field('family_size', 'Family Size', { type: 'number', min: 1, max: 30 })}
+        {field('spouse_federal_debt', 'Spouse Indebtedness Amount ($)', { inputMode: 'decimal', placeholder: joint ? 'spouse\'s federal student loans' : 'married filing jointly only' })}
+        <Field label="State of Residence"><select aria-label="State of residence" disabled={ro} value={f.residence_state} onChange={set('residence_state')}><option value="">Client's address state</option>{STATES.map((x) => <option key={x}>{x}</option>)}</select></Field>
+      </div>
+      <div className="slc-side">
+        <Field label="Upload NSLDS Loan File" hint="The text file the client downloads from StudentAid.gov → My Aid Data. Only the loans are read; the file is not kept.">
+          <input type="file" accept=".txt,text/plain" aria-label="Upload NSLDS loan file" disabled={ro} onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ''; }} /></Field>
+        <small className="muted">Name, phone, email, SSN and date of birth come from the client profile.</small>
+      </div>
+    </div>
+    {nslds && <div className="note"><b>{nslds.loans.length} loan(s) found in the file</b>
+      <div className="table-scroll"><table className="table compact"><thead><tr><th /><th>Loan</th><th>Servicer</th><th className="num">Principal</th><th className="num">Interest</th><th className="num">Rate</th><th>Status</th><th /></tr></thead>
+        <tbody>{nslds.loans.map((l) => <tr key={l.ref}><td><input type="checkbox" aria-label={`Import ${l.type}`} checked={nslds.pick.includes(l.ref)} onChange={(e) => setNslds({ ...nslds, pick: e.target.checked ? [...nslds.pick, l.ref] : nslds.pick.filter((x) => x !== l.ref) })} /></td>
+          <td>{l.type}{l.loan_date && <><br /><small className="muted">{l.loan_date}{l.school ? ` · ${l.school}` : ''}</small></>}</td><td>{l.servicer ?? '—'}</td>
+          <td className="num">{money(l.principal_minor)}</td><td className="num">{money(l.interest_minor)}</td><td className="num">{l.apr_bp != null ? `${(l.apr_bp / 100).toFixed(2)}%` : '—'}</td>
+          <td>{l.status ?? '—'}{!l.open && <> <Badge tone="muted">closed</Badge></>}</td><td>{l.on_file && <Badge tone="cyan">on file — refresh</Badge>}</td></tr>)}</tbody></table></div>
+      <div className="row"><button className="btn btn-gold" disabled={!nslds.pick.length} onClick={importLoans}>Add {nslds.pick.length} loan(s) to the Loans tab</button><button className="btn btn-ghost" onClick={() => setNslds(null)}>Cancel</button></div></div>}
+    {msg && <p className="ok-text small" role="status">{msg}</p>}
+    {bad && <p className="bad-text small">Enter amounts like 45000.00.</p>}
+    {!ro && <div className="row"><button className="btn btn-gold" disabled={bad} onClick={calculate}>Calculate &amp; Save</button></div>}
+  </section>;
+}
+
 export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run: Run; refreshKey?: number }) {
   const { can } = useApp(); const ro = !can('crm.write');
   const d = useLoad(() => api(`/crm/clients/${leadId}/loan-programs`), [leadId, refreshKey]);
@@ -322,6 +400,7 @@ export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run:
     <div className="row between wrap"><h4 className="lp-title">Student Loan Programs</h4>
       {!ro && <span className="row"><button className="btn sm btn-gold" onClick={retrieve}>Retrieve Loans and Programs</button>
         <button className="btn sm" onClick={() => setEditing({ name: '', months: '', initial_payment_minor: '', final_payment_minor: '', total_paid_minor: '', interest_minor: '', forgiven_minor: '', notes: '' })}>Manually Add Program</button></span>}</div>
+    <LoanCalculator leadId={leadId} run={run} onCalculated={setCalc} />
     {editing && <ProgramForm key={editing.id ?? 'new'} init={editing} onSave={save} onCancel={() => setEditing(null)} />}
     {programs.length === 0 ? <Empty>No programs yet. Add the client's federal loans (Loans tab, with balance and interest rate) and the income and family size (Agreement Info), then Retrieve Loans and Programs.</Empty> :
       <div className="table-scroll"><table className="table compact"><thead><tr><th>Active</th><th>Repayment Plans</th><th className="num">Months in Repayment</th><th className="num">Initial Monthly Payments</th><th className="num">Final Monthly Payments</th>
@@ -338,7 +417,7 @@ export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run:
         </tr>)}</tbody></table></div>}
     {calc?.skipped?.length > 0 && <p className="small muted">Not calculated: {calc.skipped.map((s: any) => `${s.plan} (${s.reason})`).join('; ')}.</p>}
     {assumptions && <p className="small muted">Estimate based on {money(Number(assumptions.balance_minor))} in {assumptions.loans} federal loan(s), consolidated at {assumptions.consolidation_rate_pct}% (weighted {assumptions.weighted_rate_pct}%)
-      {assumptions.agi_minor != null ? `, income ${money(Number(assumptions.agi_minor))}, family of ${assumptions.family_size}${assumptions.state ? ` in ${assumptions.state}` : ''}, ${assumptions.poverty_year} poverty guideline ${money(Number(assumptions.poverty_guideline) * 100)}` : ''}; income held flat.</p>}
+      {assumptions.agi_minor != null ? `, ${assumptions.filing === 'married_joint' ? `household income ${money(Number(assumptions.household_agi_minor))} (married filing jointly${Number(assumptions.spouse_debt_minor) > 0 ? `, payment split by share of ${money(Number(assumptions.spouse_debt_minor))} spouse federal debt` : ''})` : `income ${money(Number(assumptions.agi_minor))}`}, family of ${assumptions.family_size}${assumptions.state ? ` in ${assumptions.state}` : ''}, ${assumptions.poverty_year} poverty guideline ${money(Number(assumptions.poverty_guideline) * 100)}` : ''}; income held flat.</p>}
     <p className="small muted">These are estimates. Official payment amounts and eligibility come from the StudentAid.gov Loan Simulator and the loan servicer; federal plans changed in 2025–2026 (for example the new Repayment Assistance Plan). Enter official figures with “Manually Add Program”. Editing an estimate turns it into a manual program. The active program fills the service agreement's Section 2.</p>
   </div>;
 }

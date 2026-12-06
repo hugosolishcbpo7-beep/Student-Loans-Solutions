@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { api, when } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
+import { useLayout, CustomFieldsForm, changedCustom } from '../components/CustomFields';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 export const US_STATES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'PR', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'];
@@ -114,27 +115,30 @@ export function Emails({ leadId, client, run }: { leadId: string; client: any; r
 const MARITAL: [string, string][] = [['single', 'Single'], ['married', 'Married'], ['married_separated', 'Married, separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']];
 const TAX: [string, string][] = [['single', 'Single'], ['married_joint', 'Married filing jointly'], ['married_separate', 'Married filing separately'], ['head_of_household', 'Head of household'], ['qualifying_surviving_spouse', 'Qualifying surviving spouse'], ['not_filed', 'Did not file']];
 const INCOME_DOC: [string, string][] = [['paystubs', 'Pay stubs (30–31 consecutive days)'], ['tax_return', 'Most recent tax return'], ['no_income', 'No income'], ['other', 'Other']];
-const MONEY_KEYS = ['estimated_new_payment_minor', 'estimated_total_balance_minor', 'annual_income_minor', 'fee_total_minor', 'monthly_assurance_fee_minor'];
+const MONEY_KEYS = ['estimated_new_payment_minor', 'estimated_total_balance_minor', 'annual_income_minor', 'fee_total_minor', 'monthly_assurance_fee_minor', 'spouse_agi_minor', 'spouse_federal_debt_minor'];
 const INT_KEYS = ['number_of_loans', 'family_size'];
 const TEXT_KEYS = ['alternate_phone', 'new_program', 'estimated_term', 'loan_status', 'id_state', 'fsa_username', 'employer_name', 'employer_address', 'employer_phone',
-  'marital_status', 'tax_filing_status', 'income_documentation', 'ref1_name', 'ref1_phone', 'ref1_address', 'ref1_relationship', 'ref2_name', 'ref2_phone', 'ref2_address', 'ref2_relationship'];
+  'marital_status', 'tax_filing_status', 'income_documentation', 'residence_state', 'ref1_name', 'ref1_phone', 'ref1_address', 'ref1_relationship', 'ref2_name', 'ref2_phone', 'ref2_address', 'ref2_relationship'];
 
 export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run; onSaved?: () => void }) {
   const { can } = useApp(); const d = useLoad(() => api(`/crm/clients/${leadId}/service-info`), [leadId]);
   const [f, setF] = useState<any>(null); const [errs, setErrs] = useState<Record<string, string>>({});
+  const layout = useLayout('service_info');
+  const [dirty, setDirty] = useState(false);   // while editing, live updates from other users do not overwrite the form
   useEffect(() => {
-    if (!d.data) return;
-    const v: any = { id_number: '' };
+    if (!d.data || dirty) return;
+    const v: any = { id_number: '', fsa_password: '' };
     for (const k of TEXT_KEYS) v[k] = d.data[k] ?? '';
     for (const k of MONEY_KEYS) v[k] = dollars(d.data[k]);
     for (const k of INT_KEYS) v[k] = d.data[k] ?? '';
     v.pslf_candidate = d.data.pslf_candidate === null || d.data.pslf_candidate === undefined ? '' : d.data.pslf_candidate ? 'yes' : 'no';
     v.draft_schedule = (d.data.draft_schedule ?? []).map((r: any) => ({ date: r.date, amount: dollars(r.amount_minor) }));
+    v.custom = { ...(d.data.custom ?? {}) };
     setF(v);
-  }, [d.data]);
+  }, [d.data, dirty]);
   if (!f) return <div className="slf-pane"><p className="muted">Loading…</p></div>;
   const ro = !can('crm.write');
-  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const set = (k: string) => (e: any) => { setF({ ...f, [k]: e.target.value }); setDirty(true); };
   const inp = (k: string, label: string, props: any = {}) => <Field label={label} hint={errs[k]}><input aria-label={label} disabled={ro} value={f[k] ?? ''} onChange={set(k)} {...props} /></Field>;
   const sel = (k: string, label: string, opts: [string, string][]) => <Field label={label} hint={errs[k]}><select aria-label={label} disabled={ro} value={f[k] ?? ''} onChange={set(k)}><option value="">— select —</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Field>;
   const genDrafts = () => {
@@ -142,7 +146,7 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
     const start = window.prompt('First draft date (YYYY-MM-DD):', new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)); if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return;
     const total = toMinor(f.fee_total_minor); if (!total || Number.isNaN(total)) { window.alert('Enter the total service fee first.'); return; }
     const each = Math.floor(total / n); const [y, m, day] = start.split('-').map(Number);
-    setF({ ...f, draft_schedule: Array.from({ length: n }, (_, i) => { const dt = new Date(Date.UTC(y, m - 1 + i, Math.min(day, 28))); return { date: dt.toISOString().slice(0, 10), amount: dollars(i === n - 1 ? total - each * (n - 1) : each) }; }) });
+    setDirty(true); setF({ ...f, draft_schedule: Array.from({ length: n }, (_, i) => { const dt = new Date(Date.UTC(y, m - 1 + i, Math.min(day, 28))); return { date: dt.toISOString().slice(0, 10), amount: dollars(i === n - 1 ? total - each * (n - 1) : each) }; }) });
   };
   const save = () => run(async () => {
     setErrs({});
@@ -156,8 +160,11 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
     for (const k of INT_KEYS) b[k] = f[k] === '' || f[k] === null ? null : Number(f[k]);
     b.pslf_candidate = f.pslf_candidate === '' ? null : f.pslf_candidate === 'yes';
     if (f.id_number.trim()) b.id_number = f.id_number.trim();
+    if (f.fsa_password) b.fsa_password = f.fsa_password;
     b.draft_schedule = f.draft_schedule.filter((r: any) => r.date && r.amount).map((r: any) => ({ date: r.date, amount_minor: toMinor(r.amount) }));
-    try { await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: b }); d.reload(); onSaved?.(); } catch (e) { setErrs(fieldErrs(e)); throw e; }
+    const custom = changedCustom(layout, d.data.custom ?? {}, f.custom);
+    if (Object.keys(custom).length) b.custom = custom;
+    try { await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: b }); setDirty(false); d.reload(); onSaved?.(); } catch (e) { setErrs(fieldErrs(e)); throw e; }
   }, 'Agreement information saved');
   return <div className="slf-pane service-info">
     <p className="slf-hint">Everything the Student Loans Solutions Service Agreement needs. Name, address, phone, email, SSN and date of birth come from the profile on the left; the payment card from the Credit Cards tab. Generate the agreement from the Docs tab.</p>
@@ -171,11 +178,13 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
       <Field label="Driver's license / ID number" hint={errs.id_number ?? (d.data.id_number_masked ? `On file: ${d.data.id_number_masked} — type to replace` : 'Stored encrypted')}><input aria-label="ID number" disabled={ro} autoComplete="off" value={f.id_number} onChange={set('id_number')} /></Field>
       <Field label="ID state" hint={errs.id_state}><select aria-label="ID state" disabled={ro} value={f.id_state ?? ''} onChange={set('id_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
       {inp('fsa_username', 'FSA username', { autoComplete: 'off' })}
+      <Field label="FSA password" hint={errs.fsa_password ?? (d.data.fsa_password_set ? 'On file (encrypted) — type to replace' : 'Stored encrypted; printed on the signed agreement')}>
+        <span className="row"><input aria-label="FSA password" type="password" autoComplete="new-password" disabled={ro} value={f.fsa_password ?? ''} onChange={set('fsa_password')} />
+          {d.data.fsa_password_set && can('crm.pii') && <button type="button" className="btn sm btn-ghost" onClick={() => { const reason = window.prompt('Reason for viewing the FSA password (recorded in the audit log):'); if (reason) run(async () => { const r = await api(`/crm/clients/${leadId}/service-info/reveal-fsa`, { body: { reason } }); window.alert(`FSA password: ${r.fsa_password}`); }); }}>Reveal</button>}</span></Field>
       {inp('employer_name', 'Employer name')}{inp('employer_address', 'Employer street address')}{inp('employer_phone', 'Employer phone', { type: 'tel' })}
-      {inp('family_size', 'Family size', { type: 'number', min: 1, max: 30 })}{sel('marital_status', 'Marital status', MARITAL)}{sel('tax_filing_status', 'Tax filing status', TAX)}
-      {sel('income_documentation', 'Form of documented income', INCOME_DOC)}{inp('annual_income_minor', 'Current annual income ($)', { inputMode: 'decimal' })}
-      {sel('pslf_candidate', 'PSLF candidate', [['yes', 'Yes'], ['no', 'No']])}
-    </div><small className="muted">The FSA password is never collected.</small></fieldset>
+      {sel('income_documentation', 'Form of documented income', INCOME_DOC)}{sel('pslf_candidate', 'PSLF candidate', [['yes', 'Yes'], ['no', 'No']])}
+    </div><small className="muted">The FSA password is provided by the client under the Limited Power of Attorney; it is encrypted and every view is logged.</small></fieldset>
+    <HouseholdFields f={f} set={set} inp={inp} sel={sel} ro={ro} errs={errs} />
     <fieldset className="custom-section"><legend>References · two people at different addresses, no PO Boxes, not living with the client, inside the U.S.</legend><div className="form-grid">
       {inp('ref1_name', 'Reference 1 full name')}{inp('ref1_phone', 'Reference 1 phone', { type: 'tel' })}{inp('ref1_address', 'Reference 1 permanent address')}{inp('ref1_relationship', 'Reference 1 relationship')}
       {inp('ref2_name', 'Reference 2 full name')}{inp('ref2_phone', 'Reference 2 phone', { type: 'tel' })}{inp('ref2_address', 'Reference 2 permanent address')}{inp('ref2_relationship', 'Reference 2 relationship')}
@@ -185,35 +194,54 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
     </div>
       <table className="table compact"><thead><tr><th>#</th><th>Draft date</th><th>Amount ($)</th><th /></tr></thead><tbody>
         {f.draft_schedule.map((r: any, i: number) => <tr key={i}><td>{i + 1}</td>
-          <td><input aria-label={`Draft ${i + 1} date`} type="date" disabled={ro} value={r.date} onChange={(e) => { const s = [...f.draft_schedule]; s[i] = { ...r, date: e.target.value }; setF({ ...f, draft_schedule: s }); }} /></td>
-          <td><input aria-label={`Draft ${i + 1} amount`} inputMode="decimal" disabled={ro} value={r.amount} onChange={(e) => { const s = [...f.draft_schedule]; s[i] = { ...r, amount: e.target.value }; setF({ ...f, draft_schedule: s }); }} /></td>
-          <td>{!ro && <button className="btn sm btn-ghost" aria-label={`Remove draft ${i + 1}`} onClick={() => setF({ ...f, draft_schedule: f.draft_schedule.filter((_: any, j: number) => j !== i) })}>×</button>}</td></tr>)}
+          <td><input aria-label={`Draft ${i + 1} date`} type="date" disabled={ro} value={r.date} onChange={(e) => { const s = [...f.draft_schedule]; s[i] = { ...r, date: e.target.value }; setF({ ...f, draft_schedule: s }); setDirty(true); }} /></td>
+          <td><input aria-label={`Draft ${i + 1} amount`} inputMode="decimal" disabled={ro} value={r.amount} onChange={(e) => { const s = [...f.draft_schedule]; s[i] = { ...r, amount: e.target.value }; setF({ ...f, draft_schedule: s }); setDirty(true); }} /></td>
+          <td>{!ro && <button className="btn sm btn-ghost" aria-label={`Remove draft ${i + 1}`} onClick={() => { setF({ ...f, draft_schedule: f.draft_schedule.filter((_: any, j: number) => j !== i) }); setDirty(true); }}>×</button>}</td></tr>)}
       </tbody></table>
-      {!ro && <div className="row"><button className="btn sm" disabled={f.draft_schedule.length >= 24} onClick={() => setF({ ...f, draft_schedule: [...f.draft_schedule, { date: '', amount: '' }] })}>+ Add draft</button>
+      {!ro && <div className="row"><button className="btn sm" disabled={f.draft_schedule.length >= 24} onClick={() => { setF({ ...f, draft_schedule: [...f.draft_schedule, { date: '', amount: '' }] }); setDirty(true); }}>+ Add draft</button>
         <button className="btn sm" onClick={genDrafts}>Split the fee into monthly drafts…</button>
         <small className="muted">Drafts total ${f.draft_schedule.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0).toFixed(2)}{f.fee_total_minor ? ` of $${Number(f.fee_total_minor).toFixed(2)}` : ''}</small></div>}
     </fieldset>
+    {layout && <CustomFieldsForm layout={layout} value={f.custom} onChange={(c) => { setF({ ...f, custom: c }); setDirty(true); }} errors={errs} disabled={ro} />}
     {errs._ && <small className="err" role="alert">{errs._}</small>}
     {!ro && <div className="row sticky-actions"><button className="btn btn-gold" onClick={save}>Save agreement information</button></div>}
   </div>;
 }
 
+/** How the client files taxes, household and spouse figures — the Student Loan Calculator facts (also on Loan Programs). */
+function HouseholdFields({ f, set, inp, sel, ro, errs }: { f: any; set: (k: string) => (e: any) => void; inp: (k: string, l: string, p?: any) => any; sel: (k: string, l: string, o: [string, string][]) => any; ro: boolean; errs: Record<string, string> }) {
+  const joint = f.tax_filing_status === 'married_joint';
+  return <fieldset className="custom-section"><legend>Household &amp; taxes (Student Loan Calculator)</legend><div className="form-grid">
+    {sel('tax_filing_status', 'Tax filing status', TAX)}{sel('marital_status', 'Marital status', MARITAL)}
+    {inp('annual_income_minor', 'Annual adjusted gross income ($)', { inputMode: 'decimal' })}{inp('family_size', 'Family size', { type: 'number', min: 1, max: 30 })}
+    {inp('spouse_agi_minor', 'Annual adjusted gross income — spouse ($)', { inputMode: 'decimal', placeholder: joint ? '' : 'used when married filing jointly' })}
+    {inp('spouse_federal_debt_minor', 'Spouse federal student loan debt ($)', { inputMode: 'decimal', placeholder: joint ? '' : 'used when married filing jointly' })}
+    <Field label="State of residence" hint={errs.residence_state ?? 'blank = the state on the client\'s address'}><select aria-label="State of residence" disabled={ro} value={f.residence_state ?? ''} onChange={set('residence_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+  </div></fieldset>;
+}
+
 // ───────────── Docs: generate the service agreement from the CRM ─────────────
 const PROFILE_KEYS = ['client_ssn', 'client_dob', 'street_address', 'primary_phone', 'client_email', 'client_full_name', 'client_id'];
 export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: Run; goTo: (view: string) => void }) {
-  const { can } = useApp(); const d = useLoad(() => api(`/crm/clients/${leadId}/agreement-data`), [leadId]);
+  const { can } = useApp();
+  const tpls = useLoad(() => (can('agreements.read') ? api<any[]>('/agreements/templates').then((l) => l.filter((t) => t.status === 'approved')) : Promise.resolve([])));
+  const [tid, setTid] = useState('');
+  const d = useLoad(() => api(`/crm/clients/${leadId}/agreement-data${tid ? `?template_id=${tid}` : ''}`), [leadId, tid]);
   const [showAll, setShowAll] = useState(false); const [err, setErr] = useState<unknown>(null); const [result, setResult] = useState<any>(null);
   if (d.error) return <ErrorNote error={d.error} />;
   if (!d.data) return <p className="muted">Checking the client record…</p>;
-  const a = d.data; const where = (key: string) => (key.startsWith('card_') ? 'cards' : PROFILE_KEYS.includes(key) ? 'profile' : 'service');
+  const a = d.data; const where = (key: string) => (key.startsWith('card_') ? 'cards' : PROFILE_KEYS.includes(key) || key === 'assigned_agent' ? 'profile' : 'service');
   const generate = (send: boolean) => run(async () => {
     setErr(null);
-    try { const r = await api(`/crm/clients/${leadId}/agreement`, { body: { send } }); setResult(r); d.reload(); } catch (e) { setErr(e); throw e; }
+    try { const r = await api(`/crm/clients/${leadId}/agreement`, { body: { send, template_id: a.template.id } }); setResult(r); d.reload(); } catch (e) { setErr(e); throw e; }
   }, send ? 'Agreement generated and sent for signature' : 'Agreement generated as a draft');
   return <div className="note sa-panel">
-    <div className="row between"><h4>Service Agreement — {a.template.name} v{a.template.version}</h4><Badge tone={a.missing_required.length ? 'warn' : 'ok'}>{a.filled}/{a.total} fields from the CRM</Badge></div>
+    <div className="row between wrap"><h4>{a.template.name} v{a.template.version}</h4><Badge tone={a.missing_required.length ? 'warn' : 'ok'}>{a.filled}/{a.total} fields from the CRM</Badge></div>
+    {(tpls.data?.length ?? 0) > 1 && <Field label="Agreement to send"><select aria-label="Agreement to send" value={a.template.id} onChange={(e) => { setResult(null); setTid(e.target.value); }}>
+      {tpls.data!.map((t: any) => <option key={t.id} value={t.id}>{t.name} — {t.language === 'es' ? 'Español' : 'English'} · v{t.version}</option>)}</select></Field>}
     {a.missing_required.length > 0 && <div className="error-note"><b>Required before sending:</b> {a.missing_required.map((m: any) => <button key={m.key} className="btn-link" onClick={() => goTo(where(m.key))}>{m.label}</button>)}</div>}
     {a.missing_optional.length > 0 && <p className="small muted">Still empty (optional): {a.missing_optional.map((m: any) => m.label).join(' · ')}. <button className="btn-link" onClick={() => goTo('service')}>Complete agreement information</button></p>}
+    {a.agent && <p className="small">Agent signature ({a.agent.signs.join(', ')}): {a.agent.name ? <b>{a.agent.name}</b> : <span className="bad-text">no agent assigned</span>} — the agent this client is assigned to countersigns in the Agreement Center after the client signs.</p>}
     <button className="btn-link" onClick={() => setShowAll(!showAll)}>{showAll ? 'Hide' : 'Preview'} the values that will be placed in the agreement</button>
     {showAll && <table className="table compact"><tbody>{a.fields.map((x: any) => <tr key={x.key}><td>{x.label}{x.required && ' *'}</td><td>{x.value || <span className="muted">—</span>}</td></tr>)}
       <tr><td>Draft schedule</td><td>{a.draft_schedule.length ? a.draft_schedule.map((r: any) => `${r.date} $${r.amount}`).join(' · ') : <span className="muted">none</span>}</td></tr></tbody></table>}

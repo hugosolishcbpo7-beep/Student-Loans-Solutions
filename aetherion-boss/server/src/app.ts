@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { coreRouter, authed } from './modules/core.routes.js';
+import { changeNotifier } from './events/sync.js';
 import { businessRouter } from './modules/business.routes.js';
 import { platformRouter } from './modules/platform.routes.js';
 import { integrationRouter } from './modules/integration.routes.js';
@@ -63,6 +64,7 @@ export function buildApp() {
   app.use('/api/certificates', certificateRouter);   // public certificate verification
   app.use('/api', coreRouter);
   app.use('/api', authed);
+  authed.use(changeNotifier);                        // whole-system sync: every committed change refreshes every open screen
   authed.use(platformRouter);
   authed.use(agreementsRouter);
   authed.use(workforceRouter);

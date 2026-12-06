@@ -19,7 +19,7 @@ import { requirePerm, requireTenant } from '../auth/service.js';
 import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { encrypt, decrypt } from '../sentinel/crypto.js';
-import { resolveEffective } from './designer/service.js';
+import { resolveEffective, validateCustom, getLayout, layoutFields } from './designer/service.js';
 
 export const clientFileRouter = Router();
 clientFileRouter.use('/crm', requireTenant);
@@ -70,7 +70,10 @@ async function budgetOf(db: Db, leadId: string) {
   // Debt-to-income uses the client's current monthly payments on debts still open on the file.
   const debtPay = Number((await db.query(`SELECT coalesce(sum(monthly_payment_minor),0)::bigint n FROM client_debts WHERE lead_id = $1 AND status NOT IN ('excluded','withdrawn','paid_off','settled')`, [leadId])).rows[0].n);
   const form = Object.fromEntries(items.filter((i) => i.form_key).map((i) => [i.form_key, Number(i.amount_minor)]));
-  return { items, form, income_minor: income, expenses_minor: expenses, net_minor: income - expenses, debt_payments_minor: debtPay,
+  // Budget lines an administrator added (System Designer → Modules & Fields → Budget lines), shown under Income / Expenses.
+  const lay = await getLayout(db, (await db.query(`SELECT tenant_id FROM leads WHERE id = $1`, [leadId])).rows[0].tenant_id, 'budget');
+  const custom_lines = (lay ? layoutFields(lay) : []).map((f) => ({ key: `x_${f.key}`, label: f.label, direction: f.budget_group ?? 'expense', help: f.help ?? null, required: !!f.required }));
+  return { items, form, custom_lines, income_minor: income, expenses_minor: expenses, net_minor: income - expenses, debt_payments_minor: debtPay,
     expense_pct: income > 0 ? Math.round((expenses / income) * 10000) / 100 : 0, dti_pct: income > 0 ? Math.round((debtPay / income) * 10000) / 100 : 0 };
 }
 
@@ -237,6 +240,8 @@ const debtFields = {
   third_party_account_last4: z.string().regex(/^\d{4}$/, 'Enter only the last 4 digits').nullable().optional(),
   last_payment_date: date.nullable().optional(), has_summons: z.boolean().optional(),
   poa_sent_on: date.nullable().optional(), summons_on: date.nullable().optional(), court_on: date.nullable().optional(), discovery_on: date.nullable().optional(),
+  /** Custom fields an administrator added to Debts/Loans (System Designer → Modules & Fields → Debts & loans). */
+  custom: z.record(z.string(), z.unknown()).optional(),
 };
 const debtBody = z.object(debtFields).strict();
 const debtPatch = z.object({ ...debtFields, status: z.enum(['pending_review', 'excluded', 'in_negotiation', 'paid_off', 'withdrawn']) }).partial().strict();
@@ -244,6 +249,7 @@ clientFileRouter.post('/crm/clients/:id/debts', requirePerm('crm.write'), ah(asy
   const p = P(req); const id = uuid.parse(req.params.id); const b = debtBody.parse(req.body);
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
     await loadLead(db, id);
+    if (b.custom) (b as any).custom = JSON.stringify(await validateCustom(db, p.tenantId!, 'debts', b.custom));
     const cols = Object.keys(b);
     const d = (await db.query(`INSERT INTO client_debts (tenant_id, lead_id, created_by, ${cols.join(', ')}) VALUES ($1,$2,$3,${cols.map((_, i) => `$${i + 4}`).join(',')}) RETURNING *`,
       [p.tenantId, id, p.userId, ...cols.map((k) => (b as Record<string, unknown>)[k] ?? null)])).rows[0];
@@ -259,6 +265,7 @@ clientFileRouter.patch('/crm/debts/:debtId', requirePerm('crm.write'), ah(async 
     if (!prev) throw notFound('Debt not found');
     if (prev.status === 'settled') throw conflict('Settled debts are frozen; record changes as a note');
     if (b.status === 'in_negotiation' && !['enrolled', 'in_negotiation'].includes(prev.status)) throw conflict('Only enrolled debts can go into negotiation');
+    if (b.custom) (b as any).custom = JSON.stringify(await validateCustom(db, p.tenantId!, 'debts', b.custom, prev.custom));
     const sets = Object.entries(b).filter(([, v]) => v !== undefined);
     if (!sets.length) return prev;
     const d = (await db.query(`UPDATE client_debts SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, [debtId, ...sets.map(([, v]) => v)])).rows[0];
@@ -321,12 +328,17 @@ clientFileRouter.post('/crm/clients/:id/budget', requirePerm('crm.write'), ah(as
 /** Save the Monthly Budget Analysis form in one step (blank or 0 removes the line). */
 clientFileRouter.put('/crm/clients/:id/budget-form', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
-  const b = z.object({ lines: z.record(z.string(), money.nullable()).refine((l) => Object.keys(l).every((k) => k in BUDGET_FORM), 'Unknown budget line') }).strict().parse(req.body);
+  const b = z.object({ lines: z.record(z.string().max(70), money.nullable()) }).strict().parse(req.body);
   res.json(await withTenant(p.tenantId!, async (db) => {
-    await loadLead(db, id, true);
+    const lead = await loadLead(db, id, true);
+    const lay = await getLayout(db, lead.tenant_id, 'budget');
+    const extra: typeof BUDGET_FORM = Object.fromEntries((lay ? layoutFields(lay) : []).map((f) => [`x_${f.key}`,
+      { direction: f.budget_group ?? 'expense', category: f.budget_group === 'income' ? 'other_income' : 'other_expense', label: f.label.slice(0, 80) }]));
+    const unknown = Object.keys(b.lines).filter((k) => !(k in BUDGET_FORM) && !(k in extra));
+    if (unknown.length) throw new AppError(400, 'validation_failed', 'Unknown budget line', Object.fromEntries(unknown.map((k) => [k, 'not a line of the budget form'])));
     const changed: string[] = [];
     for (const [k, v] of Object.entries(b.lines)) {
-      const f = BUDGET_FORM[k];
+      const f = BUDGET_FORM[k] ?? extra[k];
       const prev = (await db.query(`SELECT amount_minor FROM budget_items WHERE lead_id = $1 AND form_key = $2`, [id, k])).rows[0];
       if (!v) { if (prev) { await db.query(`DELETE FROM budget_items WHERE lead_id = $1 AND form_key = $2`, [id, k]); changed.push(`${f.label} removed`); } continue; }
       if (prev && Number(prev.amount_minor) === v) continue;

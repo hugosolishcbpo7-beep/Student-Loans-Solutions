@@ -67,14 +67,15 @@ export default function Designer() {
           <div className="row between"><b>{KINDS.find((k) => k[0] === kind)![1]}</b>{can('designer.write') && tenantId && <button className="btn sm btn-gold" onClick={startNew}>New</button>}</div>
           {list.data?.length === 0 && <Empty>Nothing yet.</Empty>}
           {list.data?.map((c: any) => <button key={c.id} className={`list-item ${sel?.key === c.key ? 'active' : ''}`} onClick={() => open(c)}>
-            <span>{kind === 'layout' ? (c.key === 'leads' ? 'Leads & contacts' : c.key === 'accounts' ? 'Accounts' : c.key) : kind === 'plans' ? 'Enrollment plans' : kind === 'tabs' ? (c.scope_level === 'role' ? `Role: ${(roles.data ?? []).find((r: any) => r.id === c.scope_id)?.name ?? 'role'}` : 'Everyone') : c.document?.label ?? c.document?.name ?? c.document?.title ?? c.document?.product_name ?? c.key}</span>
+            <span>{kind === 'layout' ? (LAYOUT_MODULE_NAMES[c.key] ?? c.key) : kind === 'plans' ? 'Enrollment plans' : kind === 'tabs' ? (c.scope_level === 'role' ? `Role: ${(roles.data ?? []).find((r: any) => r.id === c.scope_id)?.name ?? 'role'}` : 'Everyone') : c.document?.label ?? c.document?.name ?? c.document?.title ?? c.document?.product_name ?? c.key}</span>
             <small>{c.key} · v{c.version}{c.latest_version > c.version ? ` (draft v${c.latest_version})` : ''} · {c.scope_level}</small>
             <Badge tone={statusTone(c.status)}>{c.status}</Badge></button>)}
         </aside>
         <section className="designer-main">
           {!sel ? <Empty>Select an item or create a new one.</Empty> : <>
             <div className="row wrap">
-              {kind === 'layout' ? <Field label="Module"><select aria-label="Module" value={sel.key} disabled={!!sel.id} onChange={(e) => setSel({ ...sel, key: e.target.value })}><option value="leads">Leads & contacts (client file)</option><option value="accounts">Accounts</option></select></Field>
+              {kind === 'layout' ? <Field label="Module"><select aria-label="Module" value={sel.key} disabled={!!sel.id} onChange={(e) => setSel({ ...sel, key: e.target.value, doc: e.target.value === 'budget' ? { sections: [{ id: 'budget_lines', title: 'Budget lines', columns: 2, fields: [] }], list_columns: [] } : sel.doc })}>
+                {Object.entries(LAYOUT_MODULE_NAMES).map(([k, t]) => <option key={k} value={k} disabled={!sel.id && list.data?.some((c: any) => c.key === k)}>{t}</option>)}</select></Field>
                 : kind === 'tabs' || kind === 'plans' ? null
                 : <Field label="Key (permanent identifier)"><input value={sel.key} disabled={!!sel.id && sel.status !== undefined && list.data?.some((c: any) => c.key === sel.key)} onChange={(e) => setSel({ ...sel, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} placeholder="e.g. enrollment" /></Field>}
               {kind === 'layout' ? <p className="muted small">Custom fields apply to everyone in this tenant and are enforced by the server on every save.</p>
@@ -85,7 +86,7 @@ export default function Designer() {
                 : kind === 'plans' ? <p className="muted small">Plans offered on every client's Enrollment screen in this tenant.</p>
                 : <Field label="Scope"><select aria-label="Scope level" value={sel.scope_level} onChange={(e) => setSel({ ...sel, scope_level: e.target.value })}>{(meta.data?.scopes ?? []).filter((s: string) => s !== 'platform').map((s: string) => <option key={s}>{s}</option>)}</select></Field>}
             </div>
-            <Builder kind={kind} doc={sel.doc} setDoc={(doc) => setSel({ ...sel, doc })} fieldTypes={meta.data?.field_types ?? []} />
+            <Builder kind={kind} doc={sel.doc} setDoc={(doc) => setSel({ ...sel, doc })} fieldTypes={meta.data?.field_types ?? []} module={sel.key} />
             <ErrorNote error={err} />
             {check && <div className={`check-result ${check.problems.length ? 'bad' : 'ok'}`}>
               <b>{check.problems.length ? 'Dependency problems' : 'Valid'}</b>
@@ -108,12 +109,16 @@ export default function Designer() {
   );
 }
 
-function Builder({ kind, doc, setDoc, fieldTypes }: { kind: Kind; doc: any; setDoc: (d: any) => void; fieldTypes: string[] }) {
+/** Built-in screens that accept custom fields (System Designer → Modules & Fields). */
+const LAYOUT_MODULE_NAMES: Record<string, string> = { leads: 'Client file — contact & Additional Information', service_info: 'Client file — Agreement Info', debts: 'Client file — Debts & Loans',
+  budget: 'Client file — Budget lines (income / expense)', accounts: 'Accounts' };
+
+function Builder({ kind, doc, setDoc, fieldTypes, module }: { kind: Kind; doc: any; setDoc: (d: any) => void; fieldTypes: string[]; module?: string }) {
   const up = (patch: any) => setDoc({ ...doc, ...patch });
   const entities = useLoad(() => api('/designer/configs?kind=entity'), []);
   const pubEntities = (entities.data ?? []).filter((e: any) => e.status === 'published');
   switch (kind) {
-    case 'layout': return <LayoutBuilder doc={doc} up={up} />;
+    case 'layout': return <LayoutBuilder doc={doc} up={up} budget={module === 'budget'} />;
     case 'tabs': return <TabsBuilder doc={doc} up={up} />;
     case 'plans': return <PlansBuilder doc={doc} up={up} />;
     case 'entity': return <EntityBuilder doc={doc} up={up} fieldTypes={fieldTypes} entities={pubEntities} />;
@@ -343,7 +348,7 @@ function LayoutPreview({ doc }: { doc: any }) {
 }
 
 /** Modules & Fields: sections of custom fields for a built-in module, like a CRM layout editor. */
-function LayoutBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
+function LayoutBuilder({ doc, up, budget }: { doc: any; up: (p: any) => void; budget?: boolean }) {
   const sections: any[] = doc.sections;
   const setSections = (next: any[]) => { const keys = new Set(next.flatMap((s) => s.fields.map((f: any) => f.key))); up({ sections: next, list_columns: (doc.list_columns ?? []).filter((k: string) => keys.has(k)) }); };
   const setSec = (si: number, p: any) => { const n = structuredClone(sections); n[si] = { ...n[si], ...p }; setSections(n); };
@@ -355,7 +360,8 @@ function LayoutBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
   const nextKey = () => { let i = allKeys.length + 1; while (allKeys.includes(`field_${i}`)) i++; return `field_${i}`; };
   const toggleList = (k: string, on: boolean) => up({ list_columns: on ? [...(doc.list_columns ?? []), k].slice(0, 8) : (doc.list_columns ?? []).filter((x: string) => x !== k) });
   return <div className="stack">
-    <p className="muted small">Group custom fields into sections. They appear on the record's form and detail view; tick "List" to show a field as a column in the list (up to 8). Removing a field never deletes stored values; changing a field's type is blocked once published.</p>
+    {budget ? <p className="muted small">Each line is a monthly amount on the client's Monthly Budget Analysis. Choose whether it is income or an expense; it is added to the totals, expense % and cash flow. Removing a line never deletes amounts already saved.</p>
+      : <p className="muted small">Group custom fields into sections. They appear on the record's form and detail view; tick "List" to show a field as a column in the list (up to 8). Removing a field never deletes stored values; changing a field's type is blocked once published. Client-file fields can also be placed on agreement templates (Agreement Center → template builder).</p>}
     {sections.map((s, si) => <Panel key={si} title={<input className="inline" aria-label="Section title" value={s.title} onChange={(e) => setSec(si, { title: e.target.value })} />}
       actions={<span className="row">
         <select aria-label="Columns" value={s.columns ?? 2} onChange={(e) => setSec(si, { columns: Number(e.target.value) })}><option value={2}>2 columns</option><option value={1}>1 column</option></select>
@@ -363,12 +369,13 @@ function LayoutBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
         <button className="btn btn-ghost sm" aria-label="Move section down" disabled={si === sections.length - 1} onClick={() => moveSec(si, 1)}>↓</button>
         <button className="btn btn-ghost sm" disabled={sections.length === 1} onClick={() => setSections(sections.filter((_, j) => j !== si))}>Remove section</button></span>}>
       {s.fields.length === 0 ? <p className="muted small">No fields in this section yet.</p> :
-        <table className="table compact fields-table"><thead><tr><th /><th>Label</th><th>Key</th><th>Type</th><th>Req</th><th>List</th><th>Options / formula / limits</th><th>Help text</th><th>Section</th><th /></tr></thead>
+        <table className="table compact fields-table"><thead><tr><th /><th>Label</th><th>Key</th><th>{budget ? 'Income / expense' : 'Type'}</th><th>Req</th><th>List</th><th>Options / formula / limits</th><th>Help text</th><th>Section</th><th /></tr></thead>
           <tbody>{s.fields.map((f: any, fi: number) => <tr key={fi}>
             <td><button className="btn btn-ghost sm" aria-label="Move field up" disabled={!fi} onClick={() => moveF(si, fi, -1)}>↑</button><button className="btn btn-ghost sm" aria-label="Move field down" disabled={fi === s.fields.length - 1} onClick={() => moveF(si, fi, 1)}>↓</button></td>
             <td><input aria-label="Field label" value={f.label} onChange={(e) => setF(si, fi, { label: e.target.value })} /></td>
             <td><input aria-label="Field key" value={f.key} onChange={(e) => setF(si, fi, { key: slug(e.target.value) })} /></td>
-            <td><select aria-label="Field type" value={f.type} onChange={(e) => setF(si, fi, { type: e.target.value })}>{LAYOUT_TYPES.map((t) => <option key={t}>{t}</option>)}</select></td>
+            <td>{budget ? <select aria-label="Income or expense" value={f.budget_group ?? 'expense'} onChange={(e) => setF(si, fi, { budget_group: e.target.value, type: 'currency' })}><option value="income">Income</option><option value="expense">Expense</option></select>
+              : <select aria-label="Field type" value={f.type} onChange={(e) => setF(si, fi, { type: e.target.value })}>{LAYOUT_TYPES.map((t) => <option key={t}>{t}</option>)}</select>}</td>
             <td><input type="checkbox" aria-label="Required" checked={!!f.required} onChange={(e) => setF(si, fi, { required: e.target.checked })} /></td>
             <td><input type="checkbox" aria-label="Show in list" checked={(doc.list_columns ?? []).includes(f.key)} onChange={(e) => toggleList(f.key, e.target.checked)} /></td>
             <td>{['dropdown', 'multi_select'].includes(f.type) ? <input aria-label="Options" placeholder="Option A, Option B" value={(f.options ?? []).join(', ')} onChange={(e) => setF(si, fi, { options: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
@@ -378,7 +385,7 @@ function LayoutBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
             <td>{sections.length > 1 && <select aria-label="Move to section" value={si} onChange={(e) => toSection(si, fi, Number(e.target.value))}>{sections.map((x, j) => <option key={j} value={j}>{x.title}</option>)}</select>}</td>
             <td><button className="btn btn-ghost sm" aria-label="Remove field" onClick={() => setSec(si, { fields: s.fields.filter((_: any, j: number) => j !== fi) })}>×</button></td>
           </tr>)}</tbody></table>}
-      <button className="btn sm" onClick={() => { const k = nextKey(); setSec(si, { fields: [...s.fields, { key: k, label: `New field`, type: 'text' }] }); }}>+ Add field</button>
+      <button className="btn sm" onClick={() => { const k = nextKey(); setSec(si, { fields: [...s.fields, budget ? { key: k, label: 'New budget line', type: 'currency', budget_group: 'expense' } : { key: k, label: `New field`, type: 'text' }] }); }}>{budget ? '+ Add budget line' : '+ Add field'}</button>
     </Panel>)}
     <button className="btn" disabled={sections.length >= 20} onClick={() => { let i = sections.length + 1; while (sections.some((x) => x.id === `section_${i}`)) i++; setSections([...sections, { id: `section_${i}`, title: `Section ${i}`, columns: 2, fields: [] }]); }}>+ Add section</button>
   </div>;

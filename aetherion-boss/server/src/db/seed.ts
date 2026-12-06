@@ -14,6 +14,7 @@ import { hashPassword } from '../auth/service.js';
 import { randomToken } from '../sentinel/crypto.js';
 import { ROOT } from '../config.js';
 import { installSlfTemplate } from '../modules/agreements/service.js';
+import { purgeStoredFile } from '../modules/documents/store.js';
 import { seedAcademy } from './academy-seed.js';
 
 const BUSINESSES = [
@@ -70,7 +71,8 @@ export async function seed(opts: { ownerEmail?: string; ownerPassword?: string; 
     const slf = (await db.query(`SELECT id FROM businesses WHERE tenant_id = $1 AND slug = 'student-loans-solutions'`, [holdings.id])).rows[0];
     if (slf) {
       const owner = (await db.query(`SELECT id FROM users WHERE tenant_id IS NULL ORDER BY created_at LIMIT 1`)).rows[0];
-      await installSlfTemplate(db, holdings.id, slf.id, owner?.id ?? null);
+      // Older versions no agreement uses are removed; their encrypted PDFs are unreadable without the removed record.
+      (await installSlfTemplate(db, holdings.id, slf.id, owner?.id ?? null)).removed_files.forEach(purgeStoredFile);
     }
     const mca = (await db.query(`SELECT id FROM businesses WHERE tenant_id = $1 AND slug = 'mca-academy'`, [holdings.id])).rows[0];
     await seedAcademy(db, holdings.id, mca?.id ?? null);
