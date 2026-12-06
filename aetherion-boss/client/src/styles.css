@@ -158,7 +158,11 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .sign-card input, .sign-card select { background: #fff; color: #1a2340; border-color: #b9c1d9; } .sign-card .field { color: #44507a; } .sign-card .muted { color: #6b7598; }
 .sign-card .table td { border-color: #e4e8f2; } .sign-card .error-note { color: #7a0d1f; }
 .disclosures { background: #f6f8fd; border-left: 4px solid #13205a; padding: 8px 14px; border-radius: 6px; } .disclosures li { margin: 4px 0; }
-.sign-pdf { width: 100%; height: 70vh; border: 1px solid #ccd3e6; border-radius: 8px; }
+.sign-pdf { width: 100%; height: 70vh; overflow: auto; border: 1px solid #ccd3e6; border-radius: 8px; background: #e9edf5; padding: 8px; box-sizing: border-box; -webkit-overflow-scrolling: touch; }
+.pdf-pages { display: grid; gap: 10px; }
+.pdf-page { position: relative; width: 100%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.pdf-page canvas { display: block; width: 100%; height: 100%; }
+.pdf-page-no { position: absolute; right: 8px; bottom: 6px; color: #667; font-size: .72rem; background: rgba(255,255,255,.85); padding: 0 4px; border-radius: 4px; }
 .sign-points { list-style: none; padding: 0; } .sign-points li { padding: 8px 0; border-bottom: 1px solid #e4e8f2; } .sign-points label { align-items: flex-start; }
 .check.block, .block { display: flex; margin: 8px 0; } small.block { display: block; color: #8a5a00; }
 .sig-pad-wrap { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; align-items: flex-start; } .sig-pad { width: 100%; max-width: 560px; height: 140px; border: 1px dashed #8a95b8; border-radius: 8px; background: #fbfcff; touch-action: none; }

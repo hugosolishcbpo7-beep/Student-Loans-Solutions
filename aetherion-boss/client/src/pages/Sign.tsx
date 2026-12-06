@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api';
 import { ErrorNote } from '../components/ui';
+
+const PdfPages = lazy(() => import('../components/PdfPages'));
 
 /** Public signing page — reached only through a one-time link. No login, no navigation into the platform. */
 export default function Sign() {
@@ -51,7 +53,9 @@ export default function Sign() {
         {done || d.signer.signed_at ? <div className="sign-done"><h2>Thank you — your signature is recorded.</h2><p>{done?.status === 'completed' || d.packet.status === 'completed' ? 'The agreement is complete. Student Loans Solutions will provide your signed copy.' : 'Student Loans Solutions will countersign and provide your signed copy.'}</p><p className="muted small">Keep the Notice of Cancellation page: you may cancel within 3 business days (5 in Alaska).</p></div> : <>
           <section className="disclosures"><h3>Important disclosures</h3><ul>{d.disclosures.map((x: string) => <li key={x}>{x}</li>)}</ul></section>
           <section><h3>Review the full agreement ({d.template.pages} pages)</h3>
-            <iframe className="sign-pdf" title="Agreement document" src={`/api/sign/${token}/document.pdf`} />
+            {/* drawn in the page (works on phones and in browsers set to download PDFs); the link opens the same PDF */}
+            <div className="sign-pdf"><Suspense fallback={<p className="muted">Loading the agreement…</p>}><PdfPages url={`/api/sign/${token}/document.pdf`} label="Agreement document" /></Suspense></div>
+            <p><a className="btn sm" href={`/api/sign/${token}/document.pdf`} target="_blank" rel="noopener noreferrer">Open / download the full agreement (PDF)</a></p>
             <p className="muted small">Sensitive numbers are masked in this preview. Document fingerprint {d.template.source_sha256.slice(0, 16)}… · packet {d.packet.snapshot_sha256.slice(0, 16)}…</p>
             <details><summary>Your information on file</summary><table className="table compact"><tbody>{d.values.map((v: any) => <tr key={v.label}><td>{v.label}</td><td>{v.value}</td></tr>)}</tbody></table></details>
           </section>
