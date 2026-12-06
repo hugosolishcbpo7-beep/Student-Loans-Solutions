@@ -167,6 +167,46 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .check.block, .block { display: flex; margin: 8px 0; } small.block { display: block; color: #8a5a00; }
 .sig-pad-wrap { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; align-items: flex-start; } .sig-pad { width: 100%; max-width: 560px; height: 140px; border: 1px dashed #8a95b8; border-radius: 8px; background: #fbfcff; touch-action: none; }
 .btn.big { font-size: 16px; padding: 12px 22px; } .sign-done { padding: 30px 0; text-align: center; }
+/* signing (ClixSign-style): highlighted fields over the pages, field summary, signature manager */
+.sign-card.wide { max-width: 1280px; }
+.sign-toolbar { position: sticky; top: 0; z-index: 3; background: #fff; padding: 8px 0; border-bottom: 1px solid #e4e8f2; gap: 8px; align-items: center; }
+.sign-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; margin-top: 10px; }
+.sign-layout .sign-pdf { height: 75vh; }
+.sign-side { position: sticky; top: 56px; display: grid; gap: 6px; font-size: 14px; }
+.sign-side h3 { margin: 0; }
+.sign-fields { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; max-height: 32vh; overflow: auto; }
+.sign-fields li.ok .btn-link { color: #1b7a3a; }
+.sign-finish { position: sticky; bottom: 0; background: #fff; padding: 12px 0 4px; border-top: 1px solid #e4e8f2; margin-top: 12px; display: grid; gap: 6px; justify-items: start; z-index: 3; }
+.pdf-page { overflow: hidden; }
+.sign-field { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 4px; font: 600 clamp(9px, 1.4vw, 13px) var(--font); cursor: pointer; padding: 0; z-index: 2; }
+.sign-field.required { background: #ffe25a; border: 2px solid #d29a00; color: #5a3d00; box-shadow: 0 0 0 0 rgba(255, 196, 0, .7); animation: signPulse 1.6s infinite; }
+.sign-field.optional { background: #fff6c4; border: 2px dashed #d29a00; color: #5a3d00; }
+.sign-field.signed { background: rgba(225, 245, 233, .55); border: 1px solid #4caf74; }
+.sign-field.signed img { width: 100%; height: 100%; object-fit: contain; object-position: left center; }
+.sign-field.agent { background: #e8eefc; border: 1px dashed #6d84c9; color: #2a3f86; cursor: default; font-weight: 500; font-size: clamp(7px, 1vw, 10px); text-align: center; }
+.sign-field:focus-visible { outline: 3px solid #2b59ff; outline-offset: 2px; }
+.sign-date { position: absolute; display: flex; align-items: center; padding: 0 3px; font: 500 clamp(8px, 1.2vw, 12px) var(--font); color: #8a7a3a; background: #fff6c4; border: 1px dashed #d2b44a; border-radius: 3px; z-index: 2; }
+.sign-date.filled { background: transparent; border-color: transparent; color: #0d1f73; }
+.sign-date.agent { background: #e8eefc; border-color: #6d84c9; color: #2a3f86; }
+@keyframes signPulse { 0% { box-shadow: 0 0 0 0 rgba(255, 196, 0, .7); } 70% { box-shadow: 0 0 0 8px rgba(255, 196, 0, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 196, 0, 0); } }
+@media (prefers-reduced-motion: reduce) { .sign-field.required { animation: none; } }
+@media (max-width: 900px) { .sign-layout { grid-template-columns: 1fr; } .sign-side { position: static; } .sign-layout .sign-pdf { height: 65vh; } }
+.sigmgr { position: fixed; inset: 0; z-index: 50; background: rgba(10, 18, 45, .55); display: grid; place-items: center; padding: 16px; }
+.sigmgr-card { background: #fff; color: #1a2340; border-radius: 14px; padding: 20px 22px; width: min(640px, 100%); max-height: 92vh; overflow: auto; display: grid; gap: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+.sigmgr-card h2 { margin: 0; color: #13205a; font-size: 20px; }
+.sigmgr-card input { background: #fff; color: #1a2340; border-color: #b9c1d9; }
+.sigmgr-card .muted { color: #6b7598; }
+.sigmgr-tabs { display: flex; gap: 4px; border-bottom: 1px solid #d8deec; }
+.sigmgr-tabs button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 14px; font: 600 14px var(--font); color: #44507a; cursor: pointer; }
+.sigmgr-tabs button.on { border-bottom-color: #d29a00; color: #13205a; }
+.sigmgr-styles { display: grid; gap: 8px; }
+.sigmgr-style { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fbfcff; border: 2px solid #d8deec; border-radius: 8px; padding: 8px 14px; cursor: pointer; color: #0d1f73; text-align: left; }
+.sigmgr-style span { font-size: 30px; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sigmgr-style small { color: #6b7598; flex: none; }
+.sigmgr-style.on { border-color: #d29a00; background: #fffbe8; }
+.sigmgr-pad { width: 100%; aspect-ratio: 4 / 1; border: 1px dashed #8a95b8; border-radius: 8px; background: #fbfcff; touch-action: none; }
+.mysig-preview { background: #fff; border-radius: 8px; padding: 6px 10px; max-width: 320px; }
+.mysig-preview img { width: 100%; display: block; }
 .login-art { position: absolute; left: 3vw; top: 50%; transform: translateY(-50%); width: min(44vw, 760px); border-radius: 18px; border: 1px solid rgba(212, 167, 58, .5); box-shadow: 0 0 80px rgba(31, 107, 255, .35); z-index: 1; }
 .login-card { z-index: 2; }
 @media (min-width: 1100px) { .login-card { margin-left: 46vw; } }

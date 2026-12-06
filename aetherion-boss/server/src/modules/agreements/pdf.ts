@@ -53,9 +53,9 @@ export async function stampAgreement(source: Uint8Array, def: TemplateDef, value
     const page = pages[pt.signature_at.page - 1];
     if (s.image?.startsWith('data:image/png;base64,')) {
       const png = await pdf.embedPng(Buffer.from(s.image.split(',')[1], 'base64'));
-      const h = 18, w = Math.min(150, (png.width / png.height) * h);
+      const h = 24, w = Math.min(150, (png.width / png.height) * h);   // 4:1 signature area
       page.drawImage(png, { x: pt.signature_at.x, y: pt.signature_at.y - 3, width: w, height: h });
-      put({ ...pt.signature_at, x: pt.signature_at.x + w + 4 }, `/s/ ${s.name}`, 7, sigFont, 110);
+      put({ ...pt.signature_at, x: pt.signature_at.x + Math.min(w, 100) + 4, y: pt.signature_at.y - 1 }, `/s/ ${s.name}`, 6.5, sigFont, 110);
     } else put(pt.signature_at, `/s/ ${s.name}`, 11, sigFont, 220);
     if (pt.date_at) put(pt.date_at, s.date, 9.5, font, 90);
   }

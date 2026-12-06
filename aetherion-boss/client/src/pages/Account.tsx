@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { api, when } from '../api';
 import { Badge, ErrorNote, PageHeader, Panel, useLoad } from '../components/ui';
+import { useApp } from '../state';
+import SignatureManager from '../components/SignatureManager';
 
 /** Self-service account security: MFA, recovery codes, verified phone, password, active sessions. */
 export default function Account() {
@@ -29,6 +31,7 @@ export default function Account() {
         </Panel>
         <Panel title="Password"><PasswordChange onDone={sessions.reload} /></Panel>
       </div>}
+      <MySignature />
       <Panel title="Active sessions">
         <table className="table compact"><thead><tr><th>Signed in</th><th>Last seen</th><th>Device</th><th>Status</th><th /></tr></thead>
           <tbody>{sessions.data?.map((x: any) => <tr key={x.id}><td>{when(x.created_at)}</td><td>{when(x.last_seen_at)}</td><td><small>{x.user_agent?.slice(0, 70) ?? '—'}</small></td>
@@ -74,4 +77,40 @@ function PasswordChange({ onDone }: { onDone: () => void }) {
     <input type="password" aria-label="Confirm new password" placeholder="Confirm new password" autoComplete="new-password" value={n2} onChange={(e) => setN2(e.target.value)} />
     {n2 && n1 !== n2 && <small className="err">Passwords do not match</small>}
     <button className="btn btn-gold" disabled={!cur || n1.length < 12 || n1 !== n2}>Change password</button>{ok && <p className="ok-text" role="status">{ok}</p>}<ErrorNote error={err} /></form>;
+}
+
+/** My signature: adopt a signature once; optionally authorize it to be applied automatically to the service agreements of
+ *  clients assigned to me (applied when the client signs, dated that day). Also the closing of emails sent to my clients. */
+function MySignature() {
+  const { me } = useApp();
+  const sig = useLoad(() => api<any>('/auth/signature'));
+  const [open, setOpen] = useState(false); const [auto, setAuto] = useState<boolean | null>(null);
+  const [emailSig, setEmailSig] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  const cur = sig.data;
+  const autoOn = auto ?? (cur?.auto_sign ?? true);
+  const emailText = emailSig ?? cur?.email_signature ?? '';
+  const save = async (body: any, ok: string) => { setErr(null); setMsg(''); setBusy(true); try { await api('/auth/signature', { method: 'PUT', body }); setMsg(ok); setOpen(false); setAuto(null); sig.reload(); } catch (e) { setErr(e); } finally { setBusy(false); } };
+  const saveEmail = async () => { setErr(null); setMsg(''); try { await api('/auth/email-signature', { method: 'PUT', body: { email_signature: emailText } }); setEmailSig(null); setMsg('Email signature saved'); sig.reload(); } catch (e) { setErr(e); } };
+  const remove = async () => { if (!window.confirm('Remove your adopted signature? Agreements for your clients will then need your countersignature in the Agreement Center.')) return; try { await api('/auth/signature', { method: 'DELETE' }); setMsg('Signature removed'); sig.reload(); } catch (e) { setErr(e); } };
+  return <Panel title="My signature">
+    <p className="muted small">Your signature as the agent who closes the deal. When automatic signing is on, it is applied to the service agreement of every client assigned to you the moment the client signs, dated that day — no countersigning needed.</p>
+    {cur?.signature_image ? <div className="stack">
+      <div className="mysig-preview"><img src={cur.signature_image} alt={`Adopted signature of ${cur.signature_name}`} /></div>
+      <small className="muted">Adopted {when(cur.adopted_at)} · {cur.style === 'drawn' ? 'drawn' : 'typed'}{cur.auto_sign ? ` · automatic signing authorized ${when(cur.auto_sign_authorized_at)}` : ' · automatic signing off'}</small>
+      <label className="check"><input type="checkbox" checked={autoOn} onChange={(e) => setAuto(e.target.checked)} /> Apply my signature automatically to the agreements of clients assigned to me</label>
+      <div className="row"><button className="btn sm" onClick={() => setOpen(true)}>Change signature</button>
+        {auto !== null && auto !== cur.auto_sign && <button className="btn sm btn-gold" disabled={busy} onClick={() => save({ signature_name: cur.signature_name, signature_image: cur.signature_image, style: cur.style, auto_sign: autoOn }, autoOn ? 'Automatic signing turned on' : 'Automatic signing turned off')}>Save</button>}
+        <button className="btn sm btn-ghost" onClick={remove}>Remove</button></div>
+    </div> : <div className="stack"><p>No signature adopted yet.</p>
+      <label className="check"><input type="checkbox" checked={autoOn} onChange={(e) => setAuto(e.target.checked)} /> Apply my signature automatically to the agreements of clients assigned to me</label>
+      <button className="btn btn-gold" onClick={() => setOpen(true)}>Create my signature</button></div>}
+    <h4>Email signature</h4>
+    <p className="muted small">The closing of the signing emails sent to your clients (for example your name, title, phone and email). Without it, emails close with your name and Student Loans Solutions.</p>
+    <textarea aria-label="Email signature" rows={4} maxLength={600} value={emailText} onChange={(e) => setEmailSig(e.target.value)} placeholder={`${me?.user.display_name ?? 'Your name'}\nStudent Loans Solutions\n(619) 000-0000 · you@studentloanssolutions.com`} />
+    <div className="row"><button className="btn sm" disabled={emailSig === null} onClick={saveEmail}>Save email signature</button></div>
+    {msg && <small className="ok-text" role="status">{msg}</small>}<ErrorNote error={err ?? sig.error} />
+    {open && me && <SignatureManager defaultName={me.user.display_name} lockName title="Adopt my signature" busy={busy}
+      onAdopt={(a) => save({ signature_name: a.name, signature_image: a.image, style: a.style, auto_sign: autoOn }, autoOn ? 'Signature adopted — it is applied automatically to your clients\u2019 agreements' : 'Signature adopted')} onCancel={() => setOpen(false)} />}
+  </Panel>;
 }

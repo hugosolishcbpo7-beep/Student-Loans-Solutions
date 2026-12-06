@@ -75,6 +75,43 @@ coreRouter.post('/auth/mfa/recovery', pinLimiter, authenticate({ allowUnverified
   res.json(r);
 }));
 coreRouter.get('/auth/security', authenticate(), ah(async (req, res) => res.json(await securityOverview(req.principal!))));
+// ───── My signature: an agent adopts a signature once and may authorize it to be applied automatically to the service
+// agreements of clients assigned to them (applied when the client signs, dated that day). Own row only.
+const pngSig = z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).max(300_000)
+  .refine((v) => { const b = Buffer.from(v.slice(v.indexOf(',') + 1), 'base64'); return b.length >= 67 && b.length <= 200_000 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); }, 'The signature must be a PNG image of at most 200 KB');
+/** Email signature only (no adopted signature needed): the closing block of emails sent to the agent's clients. */
+coreRouter.put('/auth/email-signature', authenticate(), ah(async (req, res) => {
+  const p = req.principal!; const b = z.object({ email_signature: z.string().trim().max(600) }).strict().parse(req.body);
+  res.json(await withPlatform(async (db) => (await db.query(`INSERT INTO user_signatures (user_id, email_signature) VALUES ($1, $2)
+    ON CONFLICT (user_id) DO UPDATE SET email_signature = EXCLUDED.email_signature RETURNING email_signature`, [p.userId, b.email_signature || null])).rows[0]));
+}));
+coreRouter.get('/auth/signature', authenticate(), ah(async (req, res) => {
+  const p = req.principal!;
+  res.json(await withPlatform(async (db) => (await db.query(`SELECT signature_name, signature_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature FROM user_signatures WHERE user_id = $1`, [p.userId])).rows[0] ?? null));
+}));
+coreRouter.put('/auth/signature', authenticate(), ah(async (req, res) => {
+  const p = req.principal!;
+  const b = z.object({ signature_name: z.string().trim().min(2).max(120), signature_image: pngSig, style: z.enum(['drawn', 'typed']), auto_sign: z.boolean(),
+    email_signature: z.string().trim().max(600).nullable().optional() }).strict().parse(req.body);
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (norm(b.signature_name) !== norm(p.displayName)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${p.displayName}`);
+  res.json(await withPlatform(async (db) => {
+    const r = (await db.query(`INSERT INTO user_signatures (user_id, signature_name, signature_image, style, auto_sign, auto_sign_authorized_at, email_signature) VALUES ($1,$2,$3,$4,$5, CASE WHEN $5 THEN now() END, $6)
+      ON CONFLICT (user_id) DO UPDATE SET signature_name = EXCLUDED.signature_name, signature_image = EXCLUDED.signature_image, style = EXCLUDED.style, auto_sign = EXCLUDED.auto_sign,
+        adopted_at = now(), auto_sign_authorized_at = CASE WHEN EXCLUDED.auto_sign THEN now() END, email_signature = coalesce($6, user_signatures.email_signature)
+      RETURNING signature_name, signature_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature`, [p.userId, b.signature_name, b.signature_image, b.style, b.auto_sign, b.email_signature ?? null])).rows[0];
+    await audit(db, { tenantId: p.homeTenantId ?? null, actorType: 'user', actorId: p.userId, action: 'account.signature.adopted', targetType: 'user', targetId: p.userId, detail: { style: b.style, auto_sign: b.auto_sign } });
+    return r;
+  }));
+}));
+coreRouter.delete('/auth/signature', authenticate(), ah(async (req, res) => {
+  const p = req.principal!;
+  await withPlatform(async (db) => {
+    await db.query(`DELETE FROM user_signatures WHERE user_id = $1`, [p.userId]);
+    await audit(db, { tenantId: p.homeTenantId ?? null, actorType: 'user', actorId: p.userId, action: 'account.signature.removed', targetType: 'user', targetId: p.userId });
+  });
+  res.json({ ok: true });
+}));
 coreRouter.post('/auth/password', reauthLimiter, authenticate(), ah(async (req, res) => {
   const b = z.object({ current_password: z.string().min(1), new_password: z.string().min(1) }).parse(req.body);
   res.json(await changePassword(req.principal!, b.current_password, b.new_password));

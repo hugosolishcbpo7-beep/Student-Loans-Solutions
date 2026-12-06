@@ -23,6 +23,10 @@ import { stampAgreement, maskValue, type TemplateDef, type StampSig } from './pd
 import type { Principal } from '../../auth/service.js';
 
 export const LINK_TTL_DAYS = 7;
+/** Dates on agreements are the business's calendar day (REPORTING_TIMEZONE, Pacific by default), US format. */
+export const signingDate = (d: Date | string = new Date()) => new Intl.DateTimeFormat('en-US', { timeZone: config.REPORTING_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d));
+/** Fields that carry the agreement's date: filled with the day the client signs. */
+const DATE_KEYS = ['agreement_date', 'transaction_date'];
 export const ESIGN_CONSENT = 'I agree to use electronic records and signatures for this agreement. I understand my electronic signature has the same effect as a handwritten signature, that I may request a paper copy, and that I may withdraw consent to electronic records by contacting Student Loans Solutions before signing.';
 
 const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
@@ -265,15 +269,18 @@ export async function sendPacket(db: Db, p: Principal, packetId: string, baseUrl
   const link = `${baseUrl.replace(/\/$/, '')}/sign/${token}`;
   const recipient = client.email ?? client.phone ?? 'unknown';
   const delivery = config.EXTERNAL_DELIVERY_ENABLED && client.email ? 'queued_external' : 'held_local';   // email only: no SMS provider
-  const expires = new Date(Date.now() + LINK_TTL_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const expires = signingDate(new Date(Date.now() + LINK_TTL_DAYS * 86_400_000));
+  // signed off by the closer (the agent the client is assigned to): their email signature from My Account, or their name
+  const agent = signers.find((s) => s.role === 'company');
+  const emailSig: string | null | undefined = agent ? (await db.query(`SELECT email_signature FROM packet_agent_signature($1)`, [packetId])).rows[0]?.email_signature : null;
+  const closing = emailSig?.trim() ? emailSig.trim().split(/\r?\n/) : agent ? [agent.name, 'Student Loans Solutions'] : ['Student Loans Solutions'];
   const body = [
     `Hello ${client.name},`, '',
     `Student Loans Solutions has prepared your agreement "${pk.title}" for your review and electronic signature.`, '',
     `Review and sign securely here (no account or password needed):`, link, '',
     `This personal link expires on ${expires} and can be used only by you. Do not forward it.`,
     `You will be asked to agree to electronic records before signing, and you may download a copy of the signed agreement.`, '',
-    `Student Loans Solutions will never ask for your FSA ID password, payment card number or CVV by email.`,
-    `If you did not expect this message, do not use the link and contact Student Loans Solutions.`,
+    'Sincerely,', ...closing,
   ].join('\n');
   await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status, packet_id, lead_id, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [pk.tenant_id, client.email ? 'email' : 'sms', recipient, `Please review and sign: ${pk.title}`, encrypt(body, `outbox:${recipient}`), delivery, packetId, pk.lead_id, p.userId]);
@@ -303,13 +310,19 @@ export async function signerView(tok: { signerId: string; packetId: string; tena
       await appendEvent(db, pk.tenant_id, pk.id, { type: 'document.viewed', actor: `signer:${me.id}`, signerId: me.id, detail: { ip: ev.ip }, documentSha256: t.source_sha256 });
     }
     const company = (await db.query(`SELECT name FROM businesses WHERE id = $1`, [pk.business_id])).rows[0];
+    const agentSigner = signers.find((s) => s.role === 'company');
+    const auto = agentSigner ? (await db.query(`SELECT auto_sign FROM packet_agent_signature($1)`, [pk.id])).rows[0]?.auto_sign === true : false;
+    const companyView = agentSigner ? { name: agentSigner.name, signed: !!agentSigner.signed_at, auto, points: def.signature_points.filter((x) => x.role === 'company').map((x) => ({ id: x.id, title: x.title, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at })) } : null;
     return {
       packet: { id: pk.id, title: pk.title, status: pk.status, snapshot_sha256: pk.snapshot_sha256, completed_at: pk.completed_at },
       business: company?.name ?? null,
       template: { name: t.name, version: t.version, source_sha256: t.source_sha256, pages: def.pages },
       signer: { name: me.name, status: me.status, consented: !!me.consented_at, signed_at: me.signed_at },
       disclosures: t.disclosures, consent_text: ESIGN_CONSENT,
-      points: def.signature_points.filter((x) => x.role === 'client').map((x) => ({ id: x.id, title: x.title, required: x.required, note: x.note, page: x.signature_at.page, signed: marks.some((m) => m.point_id === x.id) })),
+      points: def.signature_points.filter((x) => x.role === 'client').map((x) => ({ id: x.id, title: x.title, required: x.required, note: x.note, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at, signed: marks.some((m) => m.point_id === x.id) })),
+      // the agent's signature: applied automatically when the client signs (adopted signature + standing authorization)
+      company: companyView,
+      signing_date: signingDate(),
       not_signed: def.not_signed, excluded_fields: def.excluded_fields,
       values: Object.entries(pk.values_masked).filter(([k]) => k !== 'draft_rows').map(([k, v]) => ({ label: def.merge_fields.find((f) => f.key === k)?.label ?? k, value: v })),
     };
@@ -325,7 +338,9 @@ export async function signerPreviewPdf(tok: { packetId: string; tenantId: string
       return stampAgreement(buf, def, payload.values, { maskSensitive: true, draft: payload.draft_schedule });
     }
     const { buf } = await readDocument(db, t.source_document_id);
-    return stampAgreement(buf, def, payload.values, { maskSensitive: true, draft: payload.draft_schedule });
+    // before signing, the agreement shows today's date: it is dated the day the client signs
+    const values = { ...payload.values }; for (const k of DATE_KEYS) if (k in values) values[k] = signingDate();
+    return stampAgreement(buf, def, values, { maskSensitive: true, draft: payload.draft_schedule });
   });
 }
 
@@ -382,6 +397,7 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
     await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), signature_name = $2, signature_image = $3, token_revoked_at = now(), evidence = evidence || $4 WHERE id = $1`,
       [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' })]);
     await db.query(`UPDATE agreement_packets SET status = 'partially_signed' WHERE id = $1 AND status IN ('sent','viewed')`, [pk.id]);
+    await autoApplyAgentSignature(db, tok.tenantId, tok.packetId);
     const r = await finalizeIfComplete(db, tok.packetId);
     await syncLeadAgreement(db, tok.packetId);
     return r;
@@ -429,6 +445,24 @@ export async function expireStalePackets() {
   return due.length;
 }
 
+/** The agent the client is assigned to signs for the company. When that agent has adopted a signature and authorized it
+ *  to be applied automatically (My Account), it is applied the moment the client finishes signing, dated the same day,
+ *  and the agreement completes at once. Otherwise the agent countersigns in the Agreement Center. */
+async function autoApplyAgentSignature(db: Db, tenantId: string, packetId: string) {
+  const { t, def, signers } = await packetContext(db, packetId);
+  const agent = signers.find((s) => s.role === 'company');
+  if (!agent || agent.signed_at || signers.some((s) => s.role !== 'company' && !s.signed_at)) return false;
+  const sig = (await db.query(`SELECT * FROM packet_agent_signature($1)`, [packetId])).rows[0];
+  if (!sig?.auto_sign || sig.user_id !== agent.user_id) return false;
+  const points = def.signature_points.filter((x) => x.role === 'company').map((x) => x.id);
+  if (!points.length) return false;
+  await applyMarks(db, tenantId, packetId, agent, points, `user:${agent.user_id}`, { auto_applied: true, authorized_at: sig.auto_sign_authorized_at });
+  await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3,
+      evidence = evidence || $4 WHERE id = $1`, [agent.id, sig.signature_name, sig.signature_image, JSON.stringify({ auto_applied: true, adopted_at: sig.adopted_at, auto_sign_authorized_at: sig.auto_sign_authorized_at })]);
+  await appendEvent(db, tenantId, packetId, { type: 'signature.auto_applied', actor: `user:${agent.user_id}`, signerId: agent.id, detail: { points, authorized_at: sig.auto_sign_authorized_at }, documentSha256: t.source_sha256 });
+  return true;
+}
+
 export async function countersign(db: Db, p: Principal, packetId: string, body: unknown) {
   const b = signIn.parse(body);
   const { pk, signers } = await packetContext(db, packetId, true);   // lock: serialized with client signing / void
@@ -454,12 +488,17 @@ async function finalizeIfComplete(db: Db, packetId: string) {
   const { pk, t, def, payload, signers, marks } = await packetContext(db, packetId);
   if (!signers.every((s) => s.signed_at)) return { status: 'awaiting_signatures', pending: signers.filter((s) => !s.signed_at).map((s) => s.role) };
   const sigs: Record<string, StampSig> = {};
-  for (const m of marks) { const s = signers.find((x) => x.id === m.signer_id)!; sigs[m.point_id] = { name: s.signature_name, image: s.signature_image, date: new Date(m.signed_at).toISOString().slice(0, 10) }; }
+  for (const m of marks) { const s = signers.find((x) => x.id === m.signer_id)!; sigs[m.point_id] = { name: s.signature_name, image: s.signature_image, date: signingDate(m.signed_at) }; }
+  // the agreement is dated the day the client signed
+  const clientSigned = signers.find((s) => s.role === 'client')?.signed_at;
+  const dated = clientSigned ? signingDate(clientSigned) : signingDate();
+  const values = { ...payload.values }; for (const k of DATE_KEYS) if (k in values) values[k] = dated;
   const events = (await db.query(`SELECT event_type, created_at, hash FROM agreement_events WHERE packet_id = $1 ORDER BY seq`, [packetId])).rows;
   const cert = [
     `Agreement: ${pk.title}`, `Packet ID: ${pk.id}`, `Template: ${t.name} (${t.key} v${t.version})`,
     `Source document SHA-256: ${t.source_sha256}`, `Frozen packet snapshot SHA-256: ${pk.snapshot_sha256}`, '',
-    'Signers:', ...signers.map((s) => `${s.role.toUpperCase()} — ${s.name}${s.email ? ` <${s.email}>` : ''} · consented ${s.consented_at ? new Date(s.consented_at).toISOString() : '—'} · signed ${new Date(s.signed_at).toISOString()} · IP ${s.evidence?.sign_ip ?? 'internal user session'}`),
+    `Agreement date: ${dated} (the day the client signed; ${config.REPORTING_TIMEZONE})`, '',
+    'Signers:', ...signers.map((s) => `${s.role.toUpperCase()} — ${s.name}${s.evidence?.auto_applied ? ' (adopted signature applied automatically under the agent\'s authorization of ' + new Date(s.evidence.auto_sign_authorized_at).toISOString() + ')' : ''}${s.email ? ` <${s.email}>` : ''} · consented ${s.consented_at ? new Date(s.consented_at).toISOString() : '—'} · signed ${new Date(s.signed_at).toISOString()} · IP ${s.evidence?.sign_ip ?? 'internal user session'}`),
     '', 'Signature points:', ...def.signature_points.map((x) => { const m = marks.find((y) => y.point_id === x.id); return `${x.title} (page ${x.signature_at.page}): ${m ? `signed ${new Date(m.signed_at).toISOString()}` : x.required ? 'MISSING' : 'not applicable (optional, not signed)'}`; }),
     '', 'Not signed at execution:', ...def.not_signed.map((n) => `${n.title} (page ${n.page}) — ${n.reason}`),
     '', 'Fields intentionally not collected:', ...def.excluded_fields.map((e) => `${e.label} (page ${e.page}) — ${e.reason}`),
@@ -468,7 +507,7 @@ async function finalizeIfComplete(db: Db, packetId: string) {
     '', 'This certificate was generated by the Aetherion BOSS Agreement Center. The signed PDF SHA-256 is recorded in the packet.completed event.',
   ];
   const { buf } = await readDocument(db, t.source_document_id);
-  const signed = await stampAgreement(buf, def, payload.values, { maskSensitive: false, draft: payload.draft_schedule, signatures: sigs, certificate: cert });
+  const signed = await stampAgreement(buf, def, values, { maskSensitive: false, draft: payload.draft_schedule, signatures: sigs, certificate: cert });
   const doc = await storeDocument(db, pk.tenant_id, { name: `${pk.title.replace(/[^\w .-]/g, '')} — signed.pdf`, mime: 'application/pdf', buf: signed, category: 'signed_agreement', related_type: 'agreement_packet', related_id: pk.id });
   await db.query(`UPDATE agreement_packets SET status = 'completed', completed_at = now(), signed_document_id = $2, signed_sha256 = $3 WHERE id = $1`, [pk.id, doc.id, doc.sha256]);
   await appendEvent(db, pk.tenant_id, pk.id, { type: 'packet.completed', actor: 'system', detail: { signed_document_id: doc.id }, documentSha256: doc.sha256 });

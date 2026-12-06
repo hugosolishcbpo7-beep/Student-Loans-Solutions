@@ -1,0 +1,80 @@
+/** Signing like ClixSign with the closer's adopted signature: the agent adopts a signature and authorizes automatic signing;
+ *  the client signs (all highlighted fields) and the agent's signature is applied in the same moment, dated the same day;
+ *  the agreement and every signature date carry the day the client signed; the signing email closes with the agent.
+ *  Real PostgreSQL, real PDF stamping and encryption; synthetic TEST data only. */
+import { describe, it, expect, beforeAll } from 'vitest';
+import request from 'supertest';
+import crypto from 'node:crypto';
+import { getCtx, makeUser, ownerClient } from './helpers.js';
+import { decrypt } from '../server/src/sentinel/crypto.js';
+import { signingDate } from '../server/src/modules/agreements/service.js';
+
+type Agent = Awaited<ReturnType<typeof makeUser>>['agent'];
+let ctx: Awaited<ReturnType<typeof getCtx>>; let admin: Agent;
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; });
+
+describe('Automatic agent signature and signing dates', () => {
+  it('applies the assigned agent’s adopted signature when the client signs, dates everything that day, and signs the email with the agent', async () => {
+    const closer = await makeUser(ctx.holdingsId, 'manager');
+    const me = (await closer.agent.get('/api/auth/me').expect(200)).body.user;
+    // the agent adopts a signature (name must match the account) and authorizes automatic signing
+    expect((await closer.agent.put('/api/auth/signature').send({ signature_name: 'Someone Else', signature_image: PNG, style: 'drawn', auto_sign: true }).expect(400)).body.error.code).toBe('name_mismatch');
+    await closer.agent.put('/api/auth/signature').send({ signature_name: 'x', signature_image: 'data:image/png;base64,AAAA', style: 'drawn', auto_sign: true }).expect(400);
+    const adopted = (await closer.agent.put('/api/auth/signature').send({ signature_name: me.display_name, signature_image: PNG, style: 'typed', auto_sign: true }).expect(200)).body;
+    expect(adopted).toMatchObject({ auto_sign: true, style: 'typed' });
+    await closer.agent.put('/api/auth/email-signature').send({ email_signature: `${me.display_name}\nSenior Consultant (TEST)\n(619) 555-0199` }).expect(200);
+
+    const email = `autosign.${crypto.randomUUID().slice(0, 8)}@example.test`;
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Auto', last_name: `Sign ${crypto.randomUUID().slice(0, 6)} (TEST)`, email }).expect(201)).body.lead;
+    await admin.patch(`/api/crm/leads/${lead.id}`).send({ owner_user_id: me.id }).expect(200);
+    expect((await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.agent).toMatchObject({ name: me.display_name, auto: true });
+
+    const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === 'slf_service_agreement' && t.status === 'approved');
+    const name = `${lead.first_name} ${lead.last_name}`;
+    const vals = { client_id: 'SLS-AUTO1', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
+      client_ssn: '900-00-0003', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)',
+      fee_total: '499.00', monthly_assurance_fee: '30.00' };
+    const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
+    const sent = (await admin.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
+    const token = new URL(sent.signing_link).pathname.split('/').pop()!;
+
+    // the signing email closes with the agent's email signature; the old two closing lines are gone
+    const db = await ownerClient();
+    try {
+      const o = (await db.query(`SELECT recipient, body_enc FROM outbox_messages WHERE packet_id = $1 ORDER BY created_at DESC LIMIT 1`, [pk.id])).rows[0];
+      const body = decrypt(o.body_enc, `outbox:${o.recipient}`);
+      expect(body).toMatch(new RegExp(`Sincerely,\\n${me.display_name}\\nSenior Consultant \\(TEST\\)`));
+      expect(body).not.toMatch(/will never ask|did not expect this message/);
+
+      // the client sees where to sign (positions) and that the agent signs automatically; dates are today's
+      const view = (await request(ctx.app).get(`/api/sign/${token}`).expect(200)).body;
+      expect(view.points.length).toBeGreaterThan(0);
+      expect(view.points[0].at).toMatchObject({ page: expect.any(Number), x: expect.any(Number), y: expect.any(Number) });
+      expect(view.company).toMatchObject({ name: me.display_name, auto: true });
+      expect(view.signing_date).toBe(signingDate());
+      await request(ctx.app).post(`/api/sign/${token}/consent`).send({ agree_electronic_records: true, acknowledge_disclosures: true }).expect(200);
+      const done = (await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: name, signature_image: PNG, points: view.points.map((p: any) => p.id) }).expect(200)).body;
+      expect(done.status).toBe('completed');   // no countersign step: the agent's signature was applied with the client's
+
+      const d = (await admin.get(`/api/agreements/packets/${pk.id}`).expect(200)).body;
+      const company = d.signers.find((x: any) => x.role === 'company');
+      expect(company).toMatchObject({ user_id: me.id }); expect(company.signed_at).toBeTruthy();
+      const ev = (await db.query(`SELECT event_type FROM agreement_events WHERE packet_id = $1 ORDER BY seq`, [pk.id])).rows.map((r) => r.event_type);
+      expect(ev).toContain('signature.auto_applied');
+      expect(ev.indexOf('signature.auto_applied')).toBeLessThan(ev.indexOf('packet.completed'));
+      const marks = (await db.query(`SELECT s.role, m.signed_at FROM agreement_signature_marks m JOIN agreement_signers s ON s.id = m.signer_id WHERE m.packet_id = $1`, [pk.id])).rows;
+      expect(new Set(marks.map((m) => signingDate(m.signed_at)))).toEqual(new Set([signingDate()]));   // client and agent dated the same day
+      expect(marks.some((m) => m.role === 'company')).toBe(true);
+    } finally { await db.end(); }
+  });
+
+  it('without an adopted signature the agent still countersigns (nothing is signed for them)', async () => {
+    const closer = await makeUser(ctx.holdingsId, 'manager');
+    const me = (await closer.agent.get('/api/auth/me').expect(200)).body.user;
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Manual', last_name: `Sign ${crypto.randomUUID().slice(0, 6)} (TEST)` }).expect(201)).body.lead;
+    await admin.patch(`/api/crm/leads/${lead.id}`).send({ owner_user_id: me.id }).expect(200);
+    expect((await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.agent).toMatchObject({ auto: false });
+    expect((await closer.agent.get('/api/auth/signature').expect(200)).body).toBeNull();
+  });
+});

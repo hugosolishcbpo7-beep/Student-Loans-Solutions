@@ -419,7 +419,8 @@ clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read
     if (agentSigns && !values.representative_name) ready.missing_required.push({ key: 'assigned_agent', label: lead.owner_user_id ? 'Assigned agent (the current one is not an active user — reassign the client)' : 'Assigned agent (signs on behalf of Student Loans Solutions)', required: true });
     return { template: { id: t.id, name: t.name, version: t.version, language: t.language },
       fields: def.merge_fields.map((f) => ({ key: f.key, label: f.label, required: f.required, sensitive: f.sensitive, value: vals[f.key] ?? '' })),
-      agent: agentSigns ? { name: values.representative_name || null, signs: def.signature_points.filter((s) => s.role === 'company').map((s) => `page ${s.signature_at.page}`) } : null,
+      agent: agentSigns ? { name: values.representative_name || null, signs: def.signature_points.filter((s) => s.role === 'company').map((s) => `page ${s.signature_at.page}`),
+        auto: (await db.query(`SELECT lead_agent_autosign($1) a`, [id])).rows[0].a === true } : null,
       draft_schedule: drafts, ...ready };
   }));
 }));
