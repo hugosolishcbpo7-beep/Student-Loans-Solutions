@@ -20,7 +20,7 @@ beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdin
 
 describe('Service agreement version', () => {
   it('the installed agreement is the owner\'s updated Student Loans Solutions PDF', async () => {
-    expect(current).toBe('9f1391386aa5bdbb7dd5c516f54a111534ecf142494a96b7bb0bde329a04f201');
+    expect(current).toBe('67fa9a5d47b92d15b902d9f164f995f8a32a89cfabc2b1eb4db7e48f713fee9d');
     const tpl = (await admin.get('/api/agreements/templates').expect(200)).body.find((t: any) => t.key === SLF_TEMPLATE_KEY);
     expect(tpl).toMatchObject({ status: 'approved', name: SLF_TEMPLATE_NAME, source_sha256: current, business_name: 'Student Loans Solutions' });
     expect(tpl.name).toBe('Student Loans Solutions — Service Agreement Packet');

@@ -198,6 +198,8 @@ const defIn = z.object({
     placements: z.array(pl.extend({ w: z.number().min(20).max(560).optional(), lines: z.union([z.literal(1), z.literal(2)]).optional() })).min(1).max(30) })).max(250),
   draft_schedule: z.array(z.object({ n: z.number().int().min(1).max(24), date_at: pl, amount_at: pl })).max(24),
   excluded_fields: z.array(z.object({ label: z.string().max(120), page: z.number().int().min(1), reason: z.string().max(300) })).max(40).default([]),
+  text_edits: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), page: z.number().int().min(1).max(500), x: z.number().min(0).max(2000), y: z.number().min(0).max(2000),
+    w: z.number().min(2).max(600), size: z.number().min(5).max(40), style: z.enum(['bold-italic', 'bold', 'italic', 'regular']), text: z.string().max(200) })).max(200).default([]),
 });
 
 /** Save a draft: name/language/type, disclosures, and the field map. Field keys must come from the CRM catalog; type and
@@ -231,9 +233,10 @@ agreementsRouter.put('/agreements/templates/:id', requirePerm('agreements.templa
       for (const sp of b.definition.signature_points) { if (ids.has(sp.id)) errors[sp.id] = 'duplicate signature id'; ids.add(sp.id); check(`${sp.id}.signature`, sp.signature_at); if (sp.date_at) check(`${sp.id}.date`, sp.date_at); }
       const ns = new Set<number>();
       for (const r of b.definition.draft_schedule) { if (ns.has(r.n)) errors[`draft_${r.n}`] = 'duplicate draft row'; ns.add(r.n); check(`draft_${r.n}.date`, r.date_at); check(`draft_${r.n}.amount`, r.amount_at); }
+      for (const e of b.definition.text_edits) check(`${e.id}.text`, e);
       if (Object.keys(errors).length) throw new AppError(400, 'validation_failed', 'Some fields cannot be placed', errors);
       const def: TemplateDef = { pages: sizes.length, signature_points: b.definition.signature_points.map((x) => ({ ...x, note: x.note ?? null })), not_signed: b.definition.not_signed,
-        merge_fields: merge, draft_schedule: [...b.definition.draft_schedule].sort((x, y) => x.n - y.n), excluded_fields: b.definition.excluded_fields };
+        merge_fields: merge, draft_schedule: [...b.definition.draft_schedule].sort((x, y) => x.n - y.n), excluded_fields: b.definition.excluded_fields, text_edits: b.definition.text_edits };
       sets.push(['definition', JSON.stringify(def)]);
     }
     if (!sets.length) throw badRequest('Nothing to save');

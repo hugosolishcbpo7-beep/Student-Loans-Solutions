@@ -521,7 +521,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 389.9,
+          "x": 381.7,
           "y": 436.3
         }
       ]
@@ -549,7 +549,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 407.6,
+          "x": 399.4,
           "y": 419.0
         }
       ]
@@ -563,7 +563,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 403.2,
+          "x": 395.0,
           "y": 402.2
         }
       ]
@@ -591,9 +591,9 @@
       "placements": [
         {
           "page": 3,
-          "x": 449.2,
+          "x": 412.1,
           "y": 344.0,
-          "w": 105.8,
+          "w": 142.9,
           "lines": 2
         }
       ]
@@ -607,7 +607,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 413.6,
+          "x": 405.4,
           "y": 357.5
         }
       ]
@@ -649,7 +649,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 235.0,
+          "x": 174.1,
           "y": 374.9
         }
       ]
@@ -663,7 +663,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 471.7,
+          "x": 402.9,
           "y": 374.9
         }
       ]
@@ -691,7 +691,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 485.8,
+          "x": 428.6,
           "y": 388.3
         }
       ]
@@ -733,8 +733,10 @@
       "placements": [
         {
           "page": 3,
-          "x": 428.5,
-          "y": 257.8
+          "x": 351.1,
+          "y": 257.8,
+          "w": 203.9,
+          "lines": 2
         }
       ]
     },
@@ -747,7 +749,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 437.9,
+          "x": 413.2,
           "y": 240.5
         }
       ]
@@ -789,8 +791,10 @@
       "placements": [
         {
           "page": 3,
-          "x": 428.5,
-          "y": 223.3
+          "x": 351.1,
+          "y": 223.3,
+          "w": 203.9,
+          "lines": 2
         }
       ]
     },
@@ -803,7 +807,7 @@
       "placements": [
         {
           "page": 3,
-          "x": 437.9,
+          "x": 416.0,
           "y": 206.0
         }
       ]
@@ -1184,12 +1188,12 @@
       "date_at": {
         "page": 14,
         "x": 177.5,
-        "y": 392.0
+        "y": 392
       },
       "amount_at": {
         "page": 14,
         "x": 415.1,
-        "y": 392.0
+        "y": 392
       }
     },
     {
@@ -1236,12 +1240,12 @@
       "date_at": {
         "page": 14,
         "x": 179.0,
-        "y": 335.0
+        "y": 335
       },
       "amount_at": {
         "page": 14,
         "x": 418.0,
-        "y": 335.0
+        "y": 335
       }
     },
     {
@@ -1263,6 +1267,28 @@
       "label": "CVV",
       "page": 12,
       "reason": "Never printed on the agreement or any PDF. Kept on the Credit Cards tab (encrypted) only until the first charge is approved, then erased (PCI DSS 3.3.1)."
+    }
+  ],
+  "text_edits": [
+    {
+      "id": "text_1",
+      "page": 3,
+      "x": 306.5,
+      "y": 258.17,
+      "w": 92.4,
+      "size": 10.97,
+      "style": "bold-italic",
+      "text": "Address:"
+    },
+    {
+      "id": "text_2",
+      "page": 3,
+      "x": 306.5,
+      "y": 223.67,
+      "w": 92.4,
+      "size": 10.97,
+      "style": "bold-italic",
+      "text": "Address:"
     }
   ]
 }

@@ -35,6 +35,18 @@ describe('Two-line field tags', () => {
     expect(short.find((i) => i.s === '1 Elm St, Bonita CA')?.y).toBeCloseTo(346.3, 0);
   });
 
+  it('"Edit printed text" covers the original words and prints the new wording (e.g. Permanent Address: → Address:)', async () => {
+    const src = await PDFDocument.create(); const pg = src.addPage([612, 792]);
+    const { StandardFonts } = await import('pdf-lib'); const f = await src.embedFont(StandardFonts.TimesRomanBoldItalic);
+    pg.drawText('Permanent Address:', { x: 306.5, y: 258.17, size: 10.97, font: f });
+    const def: TemplateDef = { pages: 1, merge_fields: [], signature_points: [], not_signed: [], draft_schedule: [], excluded_fields: [],
+      text_edits: [{ id: 'text_1', page: 1, x: 306.5, y: 258.17, w: 92.4, size: 10.97, style: 'bold-italic', text: 'Address:' }] };
+    const items = await textItems(await stampAgreement(await src.save(), def, {}, { maskSensitive: false }));
+    const added = items.find((i) => i.s === 'Address:'); expect(added).toBeTruthy(); expect(added!.x).toBeCloseTo(306.5, 0);
+    // the original words are still in the file underneath (covered in white), the new label is printed on top
+    expect(items.filter((i) => i.s === 'Address:' || i.s === 'Permanent Address:')).toHaveLength(2);
+  });
+
   it('prints only the signature (no "/s/ name" text beside it) and the date', async () => {
     const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
     const src = await PDFDocument.create(); src.addPage([612, 792]);

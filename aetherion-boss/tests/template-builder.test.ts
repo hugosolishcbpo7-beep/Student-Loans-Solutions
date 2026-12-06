@@ -29,6 +29,16 @@ describe('Customizing is for the super admin only', () => {
 });
 
 describe('Agreement template builder', () => {
+  it('the super admin changes the document’s own wording with "Edit printed text" (saved with the template, checked against the page)', async () => {
+    const t = (await admin.post('/api/agreements/templates').send({ name: `Wording ${crypto.randomUUID().slice(0, 6)} (TEST)`, pdf_base64: await pdf(1) }).expect(201)).body;
+    const base = { merge_fields: [], signature_points: [{ id: 'c1', role: 'client', required: true, title: 'Client', signature_at: { page: 1, x: 100, y: 100 }, date_at: null }], draft_schedule: [] };
+    const bad = await admin.put(`/api/agreements/templates/${t.id}`).send({ definition: { ...base, text_edits: [{ id: 'text_1', page: 3, x: 10, y: 10, w: 50, size: 11, style: 'bold-italic', text: 'Address:' }] } });
+    expect(bad.status).toBe(400); expect(bad.body.error.details['text_1.text']).toMatch(/page 3 does not exist/);
+    const ok = (await admin.put(`/api/agreements/templates/${t.id}`).send({ definition: { ...base, text_edits: [{ id: 'text_1', page: 1, x: 306.5, y: 258.2, w: 92.4, size: 10.97, style: 'bold-italic', text: 'Address:' }] } }).expect(200)).body;
+    expect(ok.definition.text_edits).toEqual([{ id: 'text_1', page: 1, x: 306.5, y: 258.2, w: 92.4, size: 10.97, style: 'bold-italic', text: 'Address:' }]);
+    await agent.put(`/api/agreements/templates/${t.id}`).send({ definition: { ...base, text_edits: [] } }).expect(403);   // only the super admin customizes
+  });
+
   it('uploads a Spanish agreement, places CRM fields and signatures, approves it and sends it from the Docs tab', async () => {
     const catalog = (await admin.get('/api/agreements/field-catalog').expect(200)).body;
     expect(catalog.find((f: any) => f.key === 'client_ssn')).toMatchObject({ sensitive: true });

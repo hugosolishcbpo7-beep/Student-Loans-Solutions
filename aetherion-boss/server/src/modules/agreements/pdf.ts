@@ -11,7 +11,11 @@ export interface TemplateDef {
   merge_fields: { key: string; label: string; type: string; sensitive: boolean; required: boolean; placements: FieldPlacement[] }[];
   draft_schedule: { n: number; date_at: Placement; amount_at: Placement }[];
   excluded_fields: { label: string; page: number; reason: string }[];
+  /** "Edit printed text" (template builder): covers a piece of the PDF's own wording with white and prints new text in its
+   *  place — e.g. "Permanent Address:" → "Address:". (x, y) is the left baseline; w is how wide an area is covered. */
+  text_edits?: TextEdit[];
 }
+export interface TextEdit { id: string; page: number; x: number; y: number; w: number; size: number; style: 'bold-italic' | 'bold' | 'italic' | 'regular'; text: string }
 export interface StampSig { name: string; image?: string | null; date: string; initials?: boolean }
 
 export const maskValue = (type: string, v: string) => {
@@ -40,6 +44,16 @@ export async function stampAgreement(source: Uint8Array, def: TemplateDef, value
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const pages = pdf.getPages();
   const ink = rgb(0.05, 0.12, 0.45);
+  // the template's own text edits first (they are part of the document, printed in black like the original wording)
+  if (def.text_edits?.length) {
+    const fonts = { 'bold-italic': await pdf.embedFont(StandardFonts.TimesRomanBoldItalic), bold: await pdf.embedFont(StandardFonts.TimesRomanBold),
+      italic: await pdf.embedFont(StandardFonts.TimesRomanItalic), regular: await pdf.embedFont(StandardFonts.TimesRoman) };
+    for (const e of def.text_edits) {
+      const page = pages[e.page - 1]; if (!page) continue;
+      page.drawRectangle({ x: e.x - 1, y: e.y - e.size * 0.3, width: e.w + 2, height: e.size * 1.18, color: rgb(1, 1, 1) });
+      if (e.text) page.drawText(winAnsi(e.text), { x: e.x, y: e.y, size: e.size, font: fonts[e.style] ?? fonts.regular, color: rgb(0, 0, 0) });
+    }
+  }
   const put = (p: Placement, text: string, size = 9.5, f: PDFFont = font, maxW = 200) => {
     const page = pages[p.page - 1]; if (!page || !text) return;
     page.drawText(fit(f, text, size, maxW), { x: p.x, y: p.y, size, font: f, color: ink });

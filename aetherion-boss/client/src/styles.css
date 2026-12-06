@@ -666,6 +666,8 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .tb-item.sig { border-color: #1f9d55; background: rgba(31, 157, 85, .16); color: #0f5b31; font-weight: 600; }
 .tb-item.sig.company { border-color: #8e44ad; background: rgba(142, 68, 173, .14); color: #5b2370; }
 .tb-item.draft { border-color: #b7791f; background: rgba(183, 121, 31, .15); color: #6b4510; }
+/* Edit printed text: shows the replacement wording on white, exactly where it will be printed (dashed = an edit, not a value) */
+.tb-item.text-edit { background: #fff; color: #000; border: 1px dashed #c0392b; padding: 0 1px; overflow: hidden; }
 .tb-item.sel { outline: 2px solid #d4a73a; outline-offset: 1px; z-index: 2; }
 .tb-item:focus-visible { outline: 2px solid #d4a73a; }
 .tb-pagestrip { display: flex; flex-wrap: wrap; gap: 4px; } .tb-pagestrip sup { color: #d4a73a; margin-left: 2px; }
