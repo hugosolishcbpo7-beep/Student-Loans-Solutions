@@ -5,7 +5,7 @@
  */
 import { useLayout, CustomFieldsPanel } from '../components/CustomFields';
 import { PaymentCards, Emails, ServiceInfo, AgreementFromCrm } from './ClientService';
-import { BudgetAnalysis, DebtsBoard, EnrollmentPlan } from './ClientPrograms';
+import { BudgetAnalysis, DebtsBoard, EnrollmentPlan, LoanPrograms, ClientSnapshot } from './ClientPrograms';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { api, download, money, when } from '../api';
@@ -39,10 +39,10 @@ export function CrmModuleNav({ active }: { active: string }) {
     : <button key={m.label} type="button" disabled title={`${m.label} is not built yet`}>{m.label}</button>)}</nav>;
 }
 
-type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'docs' | 'service' | 'events' | 'tasks' | 'alerts' | 'cards' | 'bank' | 'debts' | 'loans' | 'lenders' | 'servicing'
+type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'docs' | 'service' | 'loan_programs' | 'events' | 'tasks' | 'alerts' | 'cards' | 'bank' | 'debts' | 'loans' | 'lenders' | 'servicing'
   | 'validation' | 'budget' | 'program' | 'settlements' | 'applications';
 const TABS: [View, string][] = [['history', 'History'], ['calls', 'Calls'], ['emails', 'Emails'], ['notes', 'Notes'], ['emarketing', 'E-Marketing'], ['sms', 'SMS'], ['docs', 'Docs'], ['service', 'Agreement Info'],
-  ['events', 'Events'], ['tasks', 'Tasks'], ['alerts', 'Alerts'], ['cards', 'Credit Cards'], ['bank', 'Bank Accounts'], ['debts', 'Debts'], ['loans', 'Loans'], ['lenders', 'Lenders'], ['servicing', 'Servicing']];
+  ['events', 'Events'], ['tasks', 'Tasks'], ['loan_programs', 'Loan Programs'], ['cards', 'Credit Cards'], ['bank', 'Bank Accounts'], ['debts', 'Debts'], ['loans', 'Loans'], ['lenders', 'Lenders'], ['servicing', 'Servicing'], ['alerts', 'Alerts']];
 const EVENT_KINDS = ['profile', 'status_change', 'system', 'debt', 'budget', 'enrollment', 'settlement', 'alert', 'document'];
 
 export default function ClientFile() {
@@ -54,13 +54,16 @@ export default function ClientFile() {
   const [alerting, setAlerting] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   const leadLayout = useLayout('leads');
-  const run: Run = async (fn, ok) => { setErr(null); setMsg(''); try { await fn(); if (ok) setMsg(ok); f.reload(); favs.reload(); } catch (e) { setErr(e); } };
+  const [tick, setTick] = useState(0);
+  const run: Run = async (fn, ok) => { setErr(null); setMsg(''); try { await fn(); if (ok) setMsg(ok); f.reload(); favs.reload(); setTick((t) => t + 1); } catch (e) { setErr(e); } };
   useEffect(() => { setView('history'); setQ(''); }, [id]);
   if (f.error) return <div><ErrorNote error={f.error} /><Link to="/crm">← Back to Contacts</Link></div>;
   if (!f.data) return <p className="muted">Loading client dashboard…</p>;
   const { client: c } = f.data; const dv = c.file_type === 'debt_validation';
   const [brand, sub] = BRANDS[c.file_type] ?? ['Aetherion CRM', FILE_TYPES.find(([k]) => k === c.file_type)?.[1] ?? 'Client file'];
-  const tabs: [View, string][] = dv ? [...TABS.slice(0, 1), ['validation', 'Validation'], ...TABS.slice(1)] : TABS;
+  const showPrograms = c.file_type === 'student_loan' || f.data.debts.some((d: any) => d.kind === 'student_loan_federal');
+  const baseTabs = TABS.filter(([k]) => k !== 'loan_programs' || showPrograms);
+  const tabs: [View, string][] = dv ? [...baseTabs.slice(0, 1), ['validation', 'Validation'], ...baseTabs.slice(1)] : baseTabs;
   const exportFile = () => {
     const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...f.data }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${c.client_no}-${c.last_name || c.first_name}.json`; a.click(); URL.revokeObjectURL(a.href);
@@ -81,6 +84,7 @@ export default function ClientFile() {
     ['Edit Contact', () => { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); }, can('crm.write')],
     ['Clone', clone, can('crm.write')], ['Create Order', () => setView('applications'), can('cases.read'), 'applications'], ['Budget Analysis', () => setView('budget'), true, 'budget'],
     ['Creditors', () => setView('debts'), true, 'debts'], ['Enrollment', () => setView('program'), true, 'program'], ['Settlements', () => setView('settlements'), true, 'settlements'],
+    ...(showPrograms ? [['Retrieve Loans and Programs', () => run(async () => { await api(`/crm/clients/${id}/loan-programs/calculate`, { body: {} }); setView('loan_programs'); }, 'Loan programs calculated'), can('crm.write'), 'loan_programs'] as [string, () => void, boolean, View]] : []),
     ['Add Alert', () => setAlerting((a) => !a), can('crm.write')],
   ];
   return (
@@ -105,6 +109,7 @@ export default function ClientFile() {
             {LEAD_STATUSES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
         {dv && <p className="slf-dv small"><b>Validation:</b> {f.data.validation.requested} open{f.data.validation.overdue ? <> · <span className="bad-text">{f.data.validation.overdue} past due</span></> : ''} · {f.data.validation.not_validated} not validated · {f.data.validation.validated} validated</p>}
         <div ref={profileRef}><ProfileCard file={f.data} onSaved={() => run(async () => undefined, 'Profile saved')} onError={setErr} /></div>
+        {showPrograms && <ClientSnapshot leadId={id} refreshKey={tick} />}
         {leadLayout && <section className="slf-extra" aria-label="Additional information"><h3>Additional Information</h3>
           <CustomFieldsPanel layout={leadLayout} record={c} canEdit={can('crm.write')} save={(custom) => api(`/crm/leads/${id}`, { method: 'PATCH', body: { custom } }).then(() => f.reload())} /></section>}
       </aside>
@@ -127,7 +132,7 @@ export default function ClientFile() {
           {can('crm.write') && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/alerts/${a.id}/dismiss`, { body: {} }))}>Dismiss</button>}</div>)}</div>}
         <div className="slf-card">
           <div className="slf-tabs" role="tablist" aria-label="Client records">{tabs.map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}</div>
-          <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id}
+          <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id} tick={tick}
             goTo={(v) => { if (v === 'profile') { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); } else setView(v as View); }} />
         </div>
       </section>
@@ -135,14 +140,15 @@ export default function ClientFile() {
   );
 }
 
-function RecordView({ view, file, q, run, onError, leadId, goTo }: { view: View; file: any; q: string; run: Run; onError: (e: unknown) => void; leadId: string; goTo: (v: string) => void }) {
+function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view: View; file: any; q: string; run: Run; onError: (e: unknown) => void; leadId: string; goTo: (v: string) => void; tick: number }) {
   const { can } = useApp(); const nav = useNavigate(); const c = file.client;
   switch (view) {
     case 'history': return <Activity title="Full activity history for this client." items={file.history} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'calls': return <Activity title="Calls with this client." items={file.history} kinds={['call']} q={q} leadId={leadId} composer="call" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'emails': return <><Emails leadId={leadId} client={c} run={run} />
       <Activity title="Email activity on this file (sent emails and logged email notes)." items={file.history} kinds={['email']} q={q} leadId={leadId} composer="email" onChange={() => run(async () => undefined)} onError={onError} /></>;
-    case 'service': return <ServiceInfo leadId={leadId} run={run} />;
+    case 'service': return <ServiceInfo key={tick} leadId={leadId} run={run} />;
+    case 'loan_programs': return <LoanPrograms leadId={leadId} run={run} refreshKey={tick} />;
     case 'notes': return <Activity title="Notes and meetings." items={file.history} kinds={['note', 'meeting']} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'sms': return <><SmsComposer leadId={leadId} phone={c.phone} run={run} />
       <Activity title="Text messages for this client." items={file.history} kinds={['sms']} q={q} leadId={leadId} onChange={() => run(async () => undefined)} onError={onError} /></>;

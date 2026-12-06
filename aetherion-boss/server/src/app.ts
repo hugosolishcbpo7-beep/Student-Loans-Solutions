@@ -14,6 +14,7 @@ import { casesRouter } from './modules/cases.routes.js';
 import { clientFileRouter } from './modules/clientfile.routes.js';
 import { crmOpsRouter } from './modules/crmops.routes.js';
 import { clientServiceRouter } from './modules/clientservice.routes.js';
+import { loanProgramsRouter } from './modules/loanprograms.routes.js';
 import { intakePublicRouter, intakeAdminRouter } from './modules/intake.routes.js';
 import { portfolioRouter } from './modules/portfolio.routes.js';
 import { invoicesRouter } from './modules/invoices.routes.js';
@@ -69,6 +70,7 @@ export function buildApp() {
   authed.use(clientFileRouter);
   authed.use(crmOpsRouter);
   authed.use(clientServiceRouter);
+  authed.use(loanProgramsRouter);
   authed.use(intakeAdminRouter);
   authed.use(portfolioRouter);
   authed.use(invoicesRouter);

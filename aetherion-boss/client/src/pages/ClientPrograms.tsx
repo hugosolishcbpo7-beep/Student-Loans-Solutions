@@ -291,3 +291,64 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
     </>}
   </div>;
 }
+
+// ───────────── Student Loan Programs ─────────────
+const PROG_FIELDS: [string, string][] = [['months', 'Months in repayment'], ['initial_payment_minor', 'Initial monthly payment'], ['final_payment_minor', 'Final monthly payment'],
+  ['total_paid_minor', 'Total principal and interest'], ['interest_minor', 'Interest'], ['forgiven_minor', 'Amount forgiven']];
+function ProgramForm({ init, onSave, onCancel }: { init: any; onSave: (b: any) => void; onCancel: () => void }) {
+  const [f, setF] = useState<any>(init);
+  const body = () => ({ name: f.name.trim(), months: Number(f.months), ...Object.fromEntries(PROG_FIELDS.filter(([k]) => k !== 'months').map(([k]) => [k, toMinor(f[k]) || 0])), notes: f.notes?.trim() || null });
+  const ok = f.name.trim().length >= 2 && Number(f.months) >= 1 && Number(f.months) <= 600 && PROG_FIELDS.every(([k]) => k === 'months' || !Number.isNaN(toMinor(f[k])));
+  return <div className="note"><div className="form-grid">
+    <Field label="Repayment plan *"><input aria-label="Repayment plan name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Repayment Assistance Plan (RAP)" /></Field>
+    {PROG_FIELDS.map(([k, l]) => <Field key={k} label={k === 'months' ? `${l} *` : `${l} ($)`}><input aria-label={l} inputMode={k === 'months' ? 'numeric' : 'decimal'} value={f[k] ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
+    <Field label="Source / notes"><input aria-label="Notes" value={f.notes ?? ''} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="e.g. StudentAid.gov Loan Simulator, 2026-12-06" /></Field>
+  </div><div className="row"><button className="btn btn-gold" disabled={!ok} onClick={() => onSave(body())}>Save program</button><button className="btn btn-ghost" onClick={onCancel}>Cancel</button></div></div>;
+}
+
+export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run: Run; refreshKey?: number }) {
+  const { can } = useApp(); const ro = !can('crm.write');
+  const d = useLoad(() => api(`/crm/clients/${leadId}/loan-programs`), [leadId, refreshKey]);
+  const [calc, setCalc] = useState<any>(null); const [editing, setEditing] = useState<any>(null);
+  const programs: any[] = calc?.programs ?? d.data?.programs ?? [];
+  const assumptions = calc?.assumptions ?? programs.find((p) => p.source === 'calculated')?.assumptions;
+  const retrieve = () => run(async () => { setCalc(await api(`/crm/clients/${leadId}/loan-programs/calculate`, { body: {} })); }, 'Loan programs calculated');
+  const reload = () => { setCalc(null); d.reload(); };
+  const save = (b: any) => run(async () => {
+    if (editing.id) await api(`/crm/loan-programs/${editing.id}`, { method: 'PATCH', body: b }); else await api(`/crm/clients/${leadId}/loan-programs`, { body: b });
+    setEditing(null); reload();
+  }, 'Program saved');
+  return <div className="slf-pane loan-programs">
+    <div className="row between wrap"><h4 className="lp-title">Student Loan Programs</h4>
+      {!ro && <span className="row"><button className="btn sm btn-gold" onClick={retrieve}>Retrieve Loans and Programs</button>
+        <button className="btn sm" onClick={() => setEditing({ name: '', months: '', initial_payment_minor: '', final_payment_minor: '', total_paid_minor: '', interest_minor: '', forgiven_minor: '', notes: '' })}>Manually Add Program</button></span>}</div>
+    {editing && <ProgramForm key={editing.id ?? 'new'} init={editing} onSave={save} onCancel={() => setEditing(null)} />}
+    {programs.length === 0 ? <Empty>No programs yet. Add the client's federal loans (Loans tab, with balance and interest rate) and the income and family size (Agreement Info), then Retrieve Loans and Programs.</Empty> :
+      <div className="table-scroll"><table className="table compact"><thead><tr><th>Active</th><th>Repayment Plans</th><th className="num">Months in Repayment</th><th className="num">Initial Monthly Payments</th><th className="num">Final Monthly Payments</th>
+        <th className="num">Total Prin and Int</th><th className="num">Interest</th><th className="num">Amount Forgiven</th>{!ro && <th />}</tr></thead>
+        <tbody>{programs.map((p) => <tr key={p.id} className={p.is_active ? 'lp-active' : ''}>
+          <td><input type="radio" name={`active-${leadId}`} aria-label={`Make ${p.name} the active program`} checked={!!p.is_active} disabled={ro}
+            onChange={() => run(async () => { await api(`/crm/loan-programs/${p.id}/activate`, { body: {} }); reload(); }, `${p.name} is now the active program (agreement Section 2 updated)`)} /></td>
+          <td>{p.name}{p.source === 'manual' && <> <Badge tone="muted">manual</Badge></>}{p.notes && <><br /><small className="muted">{p.notes}</small></>}</td>
+          <td className="num">{p.months}</td><td className="num">{money(Number(p.initial_payment_minor))}</td><td className="num">{money(Number(p.final_payment_minor))}</td>
+          <td className="num">{money(Number(p.total_paid_minor))}</td><td className="num">{money(Number(p.interest_minor))}</td><td className="num">{money(Number(p.forgiven_minor))}</td>
+          {!ro && <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ id: p.id, name: p.name, months: String(p.months), notes: p.notes ?? '',
+            ...Object.fromEntries(PROG_FIELDS.filter(([k]) => k !== 'months').map(([k]) => [k, (Number(p[k]) / 100).toFixed(2)])) })}>Edit</button>
+            {!p.is_active && <button className="btn sm btn-ghost" aria-label={`Remove ${p.name}`} onClick={() => { if (window.confirm(`Remove ${p.name}?`)) run(async () => { await api(`/crm/loan-programs/${p.id}`, { method: 'DELETE' }); reload(); }, 'Program removed'); }}>×</button>}</td>}
+        </tr>)}</tbody></table></div>}
+    {calc?.skipped?.length > 0 && <p className="small muted">Not calculated: {calc.skipped.map((s: any) => `${s.plan} (${s.reason})`).join('; ')}.</p>}
+    {assumptions && <p className="small muted">Estimate based on {money(Number(assumptions.balance_minor))} in {assumptions.loans} federal loan(s), consolidated at {assumptions.consolidation_rate_pct}% (weighted {assumptions.weighted_rate_pct}%)
+      {assumptions.agi_minor != null ? `, income ${money(Number(assumptions.agi_minor))}, family of ${assumptions.family_size}${assumptions.state ? ` in ${assumptions.state}` : ''}, ${assumptions.poverty_year} poverty guideline ${money(Number(assumptions.poverty_guideline) * 100)}` : ''}; income held flat.</p>}
+    <p className="small muted">These are estimates. Official payment amounts and eligibility come from the StudentAid.gov Loan Simulator and the loan servicer; federal plans changed in 2025–2026 (for example the new Repayment Assistance Plan). Enter official figures with “Manually Add Program”. Editing an estimate turns it into a manual program. The active program fills the service agreement's Section 2.</p>
+  </div>;
+}
+
+/** Left-column Client Snapshot: repayment plan, total debt, enrollment plan and length. */
+export function ClientSnapshot({ leadId, refreshKey }: { leadId: string; refreshKey?: number }) {
+  const d = useLoad(() => api(`/crm/clients/${leadId}/loan-programs`).then((r: any) => r.snapshot), [leadId, refreshKey]);
+  const s = d.data; if (!s) return null;
+  return <section className="slf-extra client-snapshot" aria-label="Client snapshot"><h3>Client Snapshot</h3>
+    <dl className="cf-kv"><div><dt>Repayment plan</dt><dd>{s.repayment_plan ?? '—'}</dd></div><div><dt>Total federal debt</dt><dd>{money(s.federal_debt_minor)}{s.federal_loans ? ` (${s.federal_loans} loans)` : ''}</dd></div>
+      <div><dt>Plan name</dt><dd>{s.plan_name ?? '—'}</dd></div><div><dt>Length</dt><dd>{s.plan_length_months ? `${s.plan_length_months} Mo. (Monthly)` : '—'}</dd></div>
+      {s.monthly_payment_minor != null && <div><dt>Estimated payment</dt><dd>{money(s.monthly_payment_minor)}/mo · {s.months} months</dd></div>}</dl></section>;
+}

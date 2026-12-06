@@ -22,11 +22,11 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | Status | Count |
 |---|---|
 | VERIFIED | 18 |
-| IMPLEMENTED | 2 |
+| IMPLEMENTED | 4 |
 | PARTIAL | 25 |
 | NOT IMPLEMENTED | 5 |
 | BLOCKED | 2 |
-| **Total requirements tracked** | **52** |
+| **Total requirements tracked** | **54** |
 
 ## Matrix
 
@@ -63,6 +63,8 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | ID | Requirement | Implementation | Tables / migrations | Tests | Status | Evidence / remaining |
 |---|---|---|---|---|---|---|
 | BP-7.1 | CRM & customer accounts | `business.routes.ts`, `clientfile.routes.ts`, `crmops.routes.ts`, `intake.routes.ts`; `CRM.tsx`, `ClientFile.tsx` | 001, 007, 009–013 | `cases-crm`, `client-file`, `crm-modules`, `intake`, `business` | PARTIAL | Leads, client files, accounts, cases, activities, assignment, consent, audit verified. No opportunity entity. |
+| BP-7.1b | Client file: Monthly Budget Analysis, debts system fields, Enrollment Plan | `ClientPrograms.tsx` (`BudgetAnalysis`, `DebtsBoard`, `EnrollmentPlan`); `clientfile.routes.ts` (`PUT /crm/clients/:id/budget-form`, debt fields, enrollment `plan_key` / `custom_dates`, `PATCH /crm/enrollments/:id/dates`); System Designer → Enrollment Plans | 022 | `client-programs.test.ts` | IMPLEMENTED | Budget: fixed income/expense form, Expense %, DTI (current debt payments ÷ income), Cash Flow, Save / Clear / Export CSV. Debts: whose debt, third-party account, last payment, summons, POA / summons / court / discovery dates, Enrolled / Not Enrolled, totals, column chooser, CSV export. Enrollment: configurable base plans and custodial accounts, program snapshot, custom payment dates on creation and afterwards (only scheduled payments; order enforced). Live run: Appendix K. Passes locally (2026-12-06: 231 passed in the full run; the only failures are the 6 backup tests that need pg_dump; two files whose Windows worker process crashed were re-run separately and passed 24/24); CI pending. |
+| BP-7.1c | Student Loan Programs (repayment-plan comparison) | `finance/repayment.ts` (estimator), `loanprograms.routes.ts`, Loan Programs tab, Client Snapshot, "Retrieve Loans and Programs" | `client_loan_programs` (023) | `loan-programs.test.ts` | IMPLEMENTED | Estimates for Standard, Graduated, Extended Fixed/Graduated, PAYE, IBR, IBR for new borrowers and ICR from the federal loans on file and the household (assumptions shown with every result; HHS 2025 poverty guidelines); manual programs for official Loan Simulator figures and plans not modelled (e.g. RAP); the active program fills the service agreement's Section 2. These are estimates, not official amounts. Live run: Appendix K. Passes locally (2026-12-06: 231 passed in the full run; the only failures are the 6 backup tests that need pg_dump; two files whose Windows worker process crashed were re-run separately and passed 24/24); CI pending. |
 | BP-7.2 | Multi-company portfolio management | Portfolio page (entities, brands → entity, ownership, finance access, books, profitability, consolidated) | 016, 017 | `portfolio.test.ts`, `portfolio-access.test.ts` (4 tests), `isolation.test.ts` | PARTIAL | Built: see BP-2.1/2.2/5.1d/5.2, including delegated entity-scoped finance access. Not built: projects; delegated access for non-finance modules. |
 | BP-7.3 | BPO client & campaign management | `workforce.routes.ts` | 005 | `workforce-bpo.test.ts` | PARTIAL | See BP-3. |
 | BP-7.4a | Templates, versioned, hashed source | `agreements/service.ts` `importTemplate` | `agreement_templates` (004) | `agreements.test.ts` | VERIFIED | Source SHA-256 verified; 25-page PDF. |
@@ -247,4 +249,18 @@ Bench (local PostgreSQL, Hostinger SMTP), TEST data only, client "Layout Uitest 
 | Generate & send for signature | Packet created from agreement v3; signing email status "delivered"; Hostinger INBOX UID 17 "Please review and sign: Student Loans Solutions — Service Agreement Packet — Layout Uitest (TEST)" |
 | Staff preview PDF | Page 3 shows the full SSN (900-12-3456, test value) and ID; page 13 shows card type, cardholder, full card number, expiry and billing address at their labels; page 15 shows the three drafts |
 | Emails tab: message to the client | Status "Delivered"; Hostinger INBOX UID 18 "CRM email test (TEST) — please ignore" |
+
+## Appendix K — Budget, debts, enrollment and loan programs: live run (2026-12-06)
+
+Bench, TEST client "Layout Uitest (TEST)", through the UI:
+
+| Step | Result |
+|---|---|
+| Budget Analysis: Net Income 4,500, Social Security 300, Housing 1,800, Transportation 450, Utilities 250, Groceries 600, Medical 150, Miscellaneous 200 | Total Net Income $4,800.00, Total Expenses $3,450.00, Expense % 71.88 %, Cash Flow $1,350.00; saved |
+| Debts: two debts through System Fields (one co-applicant collection with summons and court dates) | Totals 2 accounts / $10,664.00 / current payments $329.00; Customize added the Court Date column |
+| System Designer → Enrollment Plans: "Debt Validation 6 months (TEST)", 6 payments, 20 %, custodial account NMI | Published v1 |
+| Enrollment Plan: plan selected (term, fee and custodial filled), custom dates for payments 3–4 | Suggested $2,132.80 was refused as above the $1,350 available; $1,300 fit; saved with the plan name and custom dates; payment 6 later moved to 2027-06-20 |
+| Loan Programs: two federal TEST loans ($20,000 at 6.53 %, $16,474 at 7.05 %), income $54,000, family of 3, CA; Retrieve Loans and Programs | 8 plans; consolidated rate 6.875 %; Standard 240 months at $280.05; Graduated 240 months $208.97 → $425.24; PAYE $116.88 with $58,575.75 forgiven after 240 months |
+| Graduated marked active | Client Snapshot shows Graduated; Agreement Info Section 2 = Graduated, 240 months, $208.97, $36,474.00, 2 loans |
+| Tab order | … Tasks, Loan Programs, Credit Cards, Bank Accounts, Debts, Loans, Lenders, Servicing, Alerts |
 
