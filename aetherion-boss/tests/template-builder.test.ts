@@ -11,8 +11,21 @@ const pdf = async (pages: number) => { const d = await PDFDocument.create(); for
 
 beforeAll(async () => {
   const ctx = await getCtx();
-  admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+  admin = (await makeUser(ctx.holdingsId, 'super_admin')).agent;
   agent = (await makeUser(ctx.holdingsId, 'manager')).agent;   // can send agreements, cannot build templates
+});
+
+describe('Customizing is for the super admin only', () => {
+  it('a tenant administrator can no longer edit templates, custom fields or System Designer, nor grant those rights', async () => {
+    const ctx = await getCtx();
+    const tadmin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+    const perms: string[] = (await tadmin.get('/api/auth/me').expect(200)).body.permissions;
+    for (const p of ['designer.write', 'designer.publish', 'agreements.template']) expect(perms).not.toContain(p);
+    expect(perms).toContain('agreements.send');   // still sends agreements and runs the business
+    await tadmin.post('/api/agreements/templates').send({ name: 'Not allowed (TEST)', pdf_base64: await pdf(1) }).expect(403);
+    await tadmin.post('/api/agreements/field-catalog/custom').send({ label: 'Not allowed (TEST)', type: 'text' }).expect(403);
+    expect((await tadmin.post('/api/tenant/roles').send({ key: 'sneaky_builder', name: 'Sneaky', permissions: ['agreements.template'] }).expect(400)).body.error.code).toBe('invalid_permissions');
+  });
 });
 
 describe('Agreement template builder', () => {

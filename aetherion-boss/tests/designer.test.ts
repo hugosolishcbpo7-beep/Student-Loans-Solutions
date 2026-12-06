@@ -20,7 +20,7 @@ const enrollment = {
 
 beforeAll(async () => {
   ctx = await getCtx();
-  admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+  admin = (await makeUser(ctx.holdingsId, 'super_admin')).agent;
 });
 
 describe('Formula engine (no eval)', () => {

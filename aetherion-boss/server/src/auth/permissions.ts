@@ -26,9 +26,13 @@ export const PERMISSIONS = {
 export type Permission = keyof typeof PERMISSIONS;
 
 const ALL = Object.keys(PERMISSIONS) as Permission[];
+/** Customizing the system — System Designer (fields, tabs, layouts, workflows) and agreement templates (fields placed,
+ *  what is required, approval) — belongs to the super admin only: the Platform Owner (owner decision 2026-12-06,
+ *  "fully customizable for the super admin that is me and only me"). No tenant role can hold or grant these. */
+export const OWNER_ONLY: Permission[] = ['designer.write', 'designer.publish', 'agreements.template'];
 export const SYSTEM_ROLES: { key: string; name: string; permissions: string[] }[] = [
   { key: 'platform_owner', name: 'Platform Owner (Phoenix)', permissions: ['*'] },
-  { key: 'tenant_admin', name: 'Tenant Administrator', permissions: ALL.filter((p) => !['platform.admin', 'backup.manage', 'portal.customer', 'bpo.client'].includes(p)) },
+  { key: 'tenant_admin', name: 'Tenant Administrator', permissions: ALL.filter((p) => !['platform.admin', 'backup.manage', 'portal.customer', 'bpo.client', ...OWNER_ONLY].includes(p)) },
   { key: 'manager', name: 'Manager', permissions: ['cases.read', 'cases.write', 'cases.decide', 'workforce.read', 'workforce.manage', 'bpo.read', 'bpo.work', 'academy.learn', 'portal.employee', 'portal.manage', 'agreements.read', 'agreements.send', 'crm.read', 'crm.write', 'crm.pii', 'marketing.write', 'tasks.read', 'tasks.write', 'records.read', 'records.write', 'designer.read', 'docs.read', 'docs.write', 'ai.use', 'finance.read', 'workflow.run', 'approvals.decide', 'ai.approve'] },
   { key: 'staff', name: 'Staff', permissions: ['cases.read', 'cases.write', 'bpo.work', 'academy.learn', 'portal.employee', 'agreements.read', 'crm.read', 'crm.write', 'tasks.read', 'tasks.write', 'records.read', 'records.write', 'docs.read', 'docs.write', 'ai.use'] },
   { key: 'customer', name: 'Customer (portal)', permissions: ['portal.customer'] },

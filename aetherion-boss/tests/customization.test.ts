@@ -25,7 +25,7 @@ const layout = {
 
 beforeAll(async () => {
   ctx = await getCtx();
-  admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+  admin = (await makeUser(ctx.holdingsId, 'super_admin')).agent;
   staff = (await makeUser(ctx.holdingsId, 'staff')).agent;
 });
 // Leave the shared test tenant without a lead/account layout or tabs so other test files are unaffected.

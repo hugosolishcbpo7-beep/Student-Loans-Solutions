@@ -145,6 +145,8 @@ describe('Automatic agent signature and signing dates', () => {
     expect((await u.agent.put('/api/auth/profile').send({ display_name: newName }).expect(200)).body).toMatchObject({ display_name: newName, signature_reset: true });
     expect((await u.agent.get('/api/auth/me').expect(200)).body.user.display_name).toBe(newName);
     expect((await u.agent.get('/api/auth/signature').expect(200)).body).toMatchObject({ signature_image: null, auto_sign: false });
+    // My Account: the edited name is saved first, then the signature is adopted under it in the same session
+    expect((await u.agent.put('/api/auth/signature').send({ signature_name: newName, signature_image: PNG, style: 'typed', auto_sign: true }).expect(200)).body).toMatchObject({ signature_name: newName, auto_sign: true, completed_waiting: 0 });
   });
 });
 

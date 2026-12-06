@@ -12,7 +12,7 @@ const PdfPages = lazy(() => import('../components/PdfPages'));
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { api, download, money, tenantHeaders, when } from '../api';
 import { useApp } from '../state';
-import { Badge, Empty, ErrorNote, Field, statusTone, useLoad } from '../components/ui';
+import { Badge, Empty, ErrorNote, Field, Ring3D, statusTone, useLoad } from '../components/ui';
 import { caseTone } from './Cases';
 import { AGREEMENT_LABEL, agreementTone } from '../agreementStatus';
 
@@ -416,7 +416,7 @@ function Settlements({ file, run }: { file: any; run: Run }) {
 
 /** E-sign documents on the client's Docs tab (like ClixSign Docs): status, who sent it, signers and signers left, date;
  *  view the signed PDF, download it, and view the document log (every event, hash-chained). */
-const ESIGN_STATUS: Record<string, [string, any]> = { draft: ['Draft', 'muted'], sent: ['Sent', 'gold'], viewed: ['Document Opened', 'blue'], partially_signed: ['Pending', 'warn'],
+const ESIGN_STATUS: Record<string, [string, any]> = { draft: ['Draft', 'muted'], sent: ['Sent', 'gold'], viewed: ['Document Opened', 'blue'], partially_signed: ['Client signed — awaiting agent signature', 'warn'],
   completed: ['Completed', 'ok'], declined: ['Declined', 'bad'], voided: ['Voided', 'bad'], expired: ['Expired', 'muted'] };
 /**
  * Document log with live signing progress: where the client is (opened → consented → signature adopted → fields placed →
@@ -468,7 +468,7 @@ function EsignLog({ id, first, onClose, onError }: { id: string; first: any; onC
   return <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Document log">
     <div className="row between"><b>Document log — {log.packet.title}</b><span className="row"><span className="live-dot" title="Updates live" aria-label="Live">● Live</span><button className="btn" onClick={onClose}>Close</button></span></div>
     <div className="esign-progress">
-      <div className="esign-ring3d" style={{ ['--p' as any]: pct }} role="img" aria-label={`${pct}% complete`}><div className="esign-ring-face"><b>{pct}%</b><small>{label(log.packet.status)}</small></div></div>
+      <Ring3D pct={pct} label={label(log.packet.status)} tone={log.packet.status === 'completed' ? 'ok' : ['declined', 'voided', 'expired'].includes(log.packet.status) ? 'bad' : 'gold'} />
       <ol className="esign-steps3d">{steps.map(([t, at], i) => <li key={t} className={at ? 'done' : i === cur ? 'now' : ''}><span className="esign-step-cube">{at ? '✓' : i + 1}</span><b>{t}</b><small>{at ? when(at) : i === cur ? 'in progress' : ''}</small></li>)}</ol>
     </div>
     <p className="esign-next" role="status">{next}</p>
@@ -507,7 +507,8 @@ function EsignDocs({ rows, onError }: { rows: any[]; onError: (e: unknown) => vo
   return <>
     <table className="table"><thead><tr><th>Document title</th><th>Status</th><th>Sent by</th><th className="num"># Signers</th><th className="num"># Signers left</th><th>Date</th><th /></tr></thead>
       <tbody>{rows.map((a) => { const st = a.status === 'sent' && a.opened ? ESIGN_STATUS.viewed : ESIGN_STATUS[a.status] ?? [label(a.status), 'muted'];
-        return <tr key={a.id}><td>{a.title}</td><td><Badge tone={st[1]}>{st[0]}</Badge></td><td>{a.sent_by ?? '—'}</td><td className="num">{a.signers}</td><td className="num">{a.signers_left}</td><td className="nowrap">{when(a.completed_at ?? a.sent_at ?? a.created_at)}</td>
+        const pct = a.status === 'completed' ? 100 : a.signers ? ((a.signers - a.signers_left) / a.signers) * 100 : 0;
+        return <tr key={a.id}><td><span className="row nowrap-row"><Ring3D size={38} pct={pct} tone={a.status === 'completed' ? 'ok' : ['declined', 'voided', 'expired'].includes(a.status) ? 'bad' : 'gold'} title={`${a.signers - a.signers_left} of ${a.signers} signed`} /><span>{a.title}</span></span></td><td><Badge tone={st[1]}>{st[0]}</Badge></td><td>{a.sent_by ?? '—'}</td><td className="num">{a.signers}</td><td className="num">{a.signers_left}</td><td className="nowrap">{when(a.completed_at ?? a.sent_at ?? a.created_at)}</td>
           <td className="esign-menu nowrap">
             {a.has_signed && <><button className="btn sm" onClick={() => reviewPdf(a)}>Review</button>{' '}<button className="btn sm" onClick={() => save(a)} aria-label={`Download ${a.title}`}>⭳ Download</button>{' '}</>}
             <button className="btn sm btn-ghost" aria-label={`Actions for ${a.title}`} aria-expanded={menu === a.id} onClick={() => setMenu(menu === a.id ? null : a.id)}>•••</button>

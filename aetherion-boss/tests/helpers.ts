@@ -33,6 +33,8 @@ export async function makeUser(tenantId: string, roleKey: string, opts: { email?
   await withPlatform(async (db) => {
     const u = (await db.query(`INSERT INTO users (tenant_id, email, phone, display_name, password_hash, mfa_required) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
       [tenantId, email, opts.phone ?? '+15555550100', roleKey, await hashPassword(PW), opts.mfa ?? false])).rows[0];
+    // 'super_admin': stands in for the Platform Owner working inside this tenant — the only one who may customize the system
+    if (roleKey === 'super_admin') await db.query(`INSERT INTO roles (tenant_id, key, name, permissions, is_system) VALUES ($1, 'super_admin', 'Super admin (test stand-in for the Platform Owner)', ARRAY['*'], false) ON CONFLICT DO NOTHING`, [tenantId]);
     const r = (await db.query(`SELECT id FROM roles WHERE tenant_id = $1 AND key = $2`, [tenantId, roleKey])).rows[0];
     await db.query(`INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ($1,$2,$3)`, [u.id, r.id, tenantId]);
   });

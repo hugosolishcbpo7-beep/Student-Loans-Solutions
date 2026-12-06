@@ -11,7 +11,7 @@ const start = `${addMonths(new Date().toISOString().slice(0, 10), 1).slice(0, 8)
 
 beforeAll(async () => {
   ctx = await getCtx();
-  admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent;
+  admin = (await makeUser(ctx.holdingsId, 'super_admin')).agent;
   leadId = (await admin.post('/api/crm/leads').send({ first_name: 'Budget', last_name: `Plan ${crypto.randomUUID().slice(0, 6)} (TEST)` }).expect(201)).body.lead.id;
 });
 afterAll(async () => {

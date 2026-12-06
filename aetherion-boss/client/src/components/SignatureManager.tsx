@@ -46,8 +46,8 @@ function Pad({ w, h, label, onInk }: { w: number; h: number; label: string; onIn
   </div>;
 }
 
-export default function SignatureManager({ defaultName, lockName, title = 'Signature Manager', confirmLabel = 'Adopt & Confirm Signature', onAdopt, onCancel, busy }: {
-  defaultName: string; lockName?: boolean; title?: string; confirmLabel?: string; busy?: boolean;
+export default function SignatureManager({ defaultName, lockName, nameHint, title = 'Signature Manager', confirmLabel = 'Adopt & Confirm Signature', onAdopt, onCancel, busy }: {
+  defaultName: string; lockName?: boolean; nameHint?: string; title?: string; confirmLabel?: string; busy?: boolean;
   onAdopt: (a: Adopted) => void; onCancel?: () => void;
 }) {
   const [tab, setTab] = useState<'typed' | 'drawn'>('typed');
@@ -76,7 +76,7 @@ export default function SignatureManager({ defaultName, lockName, title = 'Signa
         <label className="field"><span>Enter Name</span><input value={name} readOnly={lockName} onChange={(e) => { setName(e.target.value); setInitials(initialsOf(e.target.value)); }} autoComplete="name" aria-label="Full name" /></label>
         <label className="field"><span>Enter Initials</span><input value={initials} maxLength={6} onChange={(e) => setInitials(e.target.value.toUpperCase())} aria-label="Initials" /></label>
       </div>
-      {lockName && <small className="muted">Your name exactly as it appears on the agreement.</small>}
+      {lockName ? <small className="muted">Your name exactly as it appears on the agreement.</small> : nameHint && <small className="muted">{nameHint}</small>}
       {tab === 'typed' ? <div className="sigmgr-styles" role="radiogroup" aria-label="Signature style">
         {TYPE_STYLES.map(([label, fam, italic], i) => <button key={label} role="radio" aria-checked={styleIx === i} className={`sigmgr-style ${styleIx === i ? 'on' : ''}`} onClick={() => setStyleIx(i)} aria-label={`${label} style`}>
           {styleIx === i && <span className="sigmgr-selected">SELECTED</span>}

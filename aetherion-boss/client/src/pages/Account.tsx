@@ -83,8 +83,8 @@ function PasswordChange({ onDone }: { onDone: () => void }) {
 /** My signature: adopt a signature once; optionally authorize it to be applied automatically to the service agreements of
  *  clients assigned to me (applied when the client signs, dated that day). Also the closing of emails sent to my clients. */
 function MySignature() {
-  const { me } = useApp();
-  const sig = useLoad(() => api<any>('/auth/signature'));
+  const { me, refresh } = useApp();
+  const sig = useLoad(() => api<any>('/auth/signature'), [me?.user.id]);
   const [open, setOpen] = useState(false); const [auto, setAuto] = useState<boolean | null>(null);
   const [emailSig, setEmailSig] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
@@ -97,6 +97,7 @@ function MySignature() {
   const { hash } = useLocation(); const here = useRef<HTMLDivElement>(null);
   useEffect(() => { if (hash === '#my-signature' && sig.data !== undefined) setTimeout(() => here.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }, [hash, sig.data]);
   return <div id="my-signature" ref={here} className={hash === '#my-signature' ? 'spotlight' : undefined}><Panel title="My signature">
+    <p className="small">Signed in as <b>{me?.user.display_name}</b> <span className="muted">({me?.user.email})</span> — the signature below belongs to this account.</p>
     <NameEditor />
     {!(cur?.signature_image && cur?.auto_sign) && <div className="error-note" role="status"><strong>Action needed:</strong> adopt your signature with “Apply my signature automatically” on. Agreements you send carry it already, so the client only signs their part — until then they cannot be sent.</div>}
     <p className="muted small">Your signature as the agent who closes the deal. When automatic signing is on, it is applied to the service agreement of every client assigned to you the moment the client signs, dated that day — no countersigning needed.</p>
@@ -116,8 +117,18 @@ function MySignature() {
     <textarea aria-label="Email signature" rows={4} maxLength={600} value={emailText} onChange={(e) => setEmailSig(e.target.value)} placeholder={`${me?.user.display_name ?? 'Your name'}\nStudent Loans Solutions\n(619) 000-0000 · you@studentloanssolutions.com`} />
     <div className="row"><button className="btn sm" disabled={emailSig === null} onClick={saveEmail}>Save email signature</button></div>
     {msg && <small className="ok-text" role="status">{msg}</small>}<ErrorNote error={err ?? sig.error} />
-    {open && me && <SignatureManager defaultName={me.user.display_name} lockName title="Adopt my signature" busy={busy}
-      onAdopt={(a) => save({ signature_name: a.name, signature_image: a.image, initials_image: a.initialsImage, style: a.style, auto_sign: autoOn }, autoOn ? 'Signature adopted — it is applied automatically to your clients\u2019 agreements' : 'Signature adopted')} onCancel={() => setOpen(false)} />}
+    {open && me && <SignatureManager defaultName={me.user.display_name} title="Adopt my signature" busy={busy} nameHint={`Pre-filled with your name on this account (${me.user.email}). If you change it, your name changes everywhere: agreements, emails and assignments.`}
+      onAdopt={async (a) => {
+        // the signature must carry the account's name; a different name updates the account name first (confirmed)
+        if (a.name.trim().toLowerCase() !== me.user.display_name.trim().toLowerCase()) {
+          if (!window.confirm(`Change your name everywhere from "${me.user.display_name}" to "${a.name}"?
+
+Agreements, emails and assignments will show "${a.name}". Your login stays the same.`)) return;
+          setBusy(true); setErr(null);
+          try { await api('/auth/profile', { method: 'PUT', body: { display_name: a.name } }); await refresh(); } catch (e) { setErr(e); setBusy(false); return; }
+        }
+        await save({ signature_name: a.name, signature_image: a.image, initials_image: a.initialsImage, style: a.style, auto_sign: autoOn }, autoOn ? 'Signature adopted — it is applied automatically to your clients\u2019 agreements' : 'Signature adopted');
+      }} onCancel={() => setOpen(false)} />}
   </Panel></div>;
 }
 

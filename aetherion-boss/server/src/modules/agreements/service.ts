@@ -513,6 +513,29 @@ async function autoApplyAgentSignature(db: Db, tenantId: string, packetId: strin
   return true;
 }
 
+/** When an agent adopts their signature with automatic signing on, agreements the client already finished but that were
+ *  waiting for this agent's signature are completed right away (signed copy emailed to the client). Each agreement in its
+ *  own tenant transaction, under the packet lock. Returns the ids completed. */
+export async function applyAdoptedSignatureToWaiting(userId: string) {
+  const waiting = await withPlatform(async (db) => (await db.query(
+    `SELECT p.id, p.tenant_id FROM agreement_packets p
+       JOIN agreement_signers a ON a.packet_id = p.id AND a.role = 'company' AND a.user_id = $1 AND a.signed_at IS NULL
+      WHERE p.status = 'partially_signed'
+        AND NOT EXISTS (SELECT 1 FROM agreement_signers c WHERE c.packet_id = p.id AND c.role <> 'company' AND c.signed_at IS NULL)`, [userId])).rows);
+  const done: { id: string; tenantId: string }[] = [];
+  for (const w of waiting) {
+    await withTenant(w.tenant_id, async (db) => {
+      const { pk } = await packetContext(db, w.id, true);
+      if (pk.status !== 'partially_signed') return;   // re-checked under the lock
+      if (!(await autoApplyAgentSignature(db, w.tenant_id, w.id))) return;
+      const r = await finalizeIfComplete(db, w.id);
+      await syncLeadAgreement(db, w.id);
+      if (r.status === 'completed') done.push({ id: w.id, tenantId: w.tenant_id });
+    });
+  }
+  return done;
+}
+
 export async function countersign(db: Db, p: Principal, packetId: string, body: unknown) {
   const b = signIn.parse(body);
   const { pk, signers } = await packetContext(db, packetId, true);   // lock: serialized with client signing / void

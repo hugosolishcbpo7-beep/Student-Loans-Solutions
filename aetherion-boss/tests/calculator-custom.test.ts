@@ -24,7 +24,7 @@ const NSLDS = [
   'Loan Type Code:D1', 'Loan Type Description:DIRECT STAFFORD SUBSIDIZED', 'Loan Award ID:TESTAWARD0003', 'Loan Outstanding Principal Balance:$0', 'Loan Status Description:PAID IN FULL',
 ].join('\r\n');
 
-beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; });
+beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'super_admin')).agent; });
 afterAll(async () => {
   const c: pg.Client = await ownerClient();
   try { await c.query(`UPDATE config_documents SET status = 'archived' WHERE kind = 'layout' AND key IN ('service_info','debts','budget') AND status = 'published' AND tenant_id = $1`, [ctx.holdingsId]); } finally { await c.end(); }

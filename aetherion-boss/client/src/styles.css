@@ -186,12 +186,16 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .live-dot { color: var(--ok); font-size: 12px; font-weight: 700; letter-spacing: .08em; animation: live-pulse 1.6s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: .35; } }
 .esign-progress { display: flex; align-items: center; gap: 26px; padding: 14px 10px 6px; perspective: 900px; flex-wrap: wrap; }
-.esign-ring3d { --p: 0; width: 132px; height: 132px; border-radius: 50%; flex: 0 0 auto; position: relative; transform: rotateX(18deg) rotateY(-14deg); transform-style: preserve-3d;
-  background: conic-gradient(var(--ok) calc(var(--p) * 1%), rgba(40, 224, 255, .14) 0); box-shadow: 0 18px 30px rgba(0, 0, 0, .55), inset 0 0 0 2px rgba(212, 167, 58, .45), 0 0 26px rgba(57, 230, 161, calc(var(--p) * .005));
+.esign-ring3d { --p: 0; --ring: var(--ok); width: 132px; height: 132px; border-radius: 50%; flex: 0 0 auto; position: relative; transform: rotateX(18deg) rotateY(-14deg); transform-style: preserve-3d;
+  background: conic-gradient(var(--ring) calc(var(--p) * 1%), rgba(40, 224, 255, .14) 0); box-shadow: 0 18px 30px rgba(0, 0, 0, .55), inset 0 0 0 2px rgba(212, 167, 58, .45), 0 0 26px rgba(57, 230, 161, calc(var(--p) * .005));
   transition: background 1s ease, box-shadow 1s ease; animation: ring-float 5s ease-in-out infinite; }
 @keyframes ring-float { 50% { transform: rotateX(10deg) rotateY(12deg) translateZ(6px); } }
 .esign-ring-face { position: absolute; inset: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #18284f, #060c1e 70%); display: grid; place-content: center; text-align: center;
   transform: translateZ(18px); box-shadow: inset 0 4px 10px rgba(255, 255, 255, .08), inset 0 -8px 14px rgba(0, 0, 0, .6); }
+.esign-ring3d.ring-gold { --ring: var(--gold); } .esign-ring3d.ring-warn { --ring: var(--warn); } .esign-ring3d.ring-bad { --ring: var(--bad); } .esign-ring3d.ring-cyan { --ring: var(--cyan); }
+.esign-ring3d.mini { box-shadow: 0 5px 10px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(212, 167, 58, .45); animation-duration: 4s; }
+.esign-ring3d.mini .esign-ring-face { inset: 5px; transform: translateZ(8px); } .esign-ring3d.mini .esign-ring-face b { font-size: 9px; text-shadow: none; }
+.nowrap-row { flex-wrap: nowrap; align-items: center; gap: 10px; }
 .esign-ring-face b { font-size: 28px; color: var(--gold-hi); text-shadow: 0 2px 8px rgba(212, 167, 58, .5); } .esign-ring-face small { color: var(--muted); font-size: 11px; text-transform: capitalize; }
 .esign-steps3d { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; margin: 0; padding: 0; flex: 1; transform-style: preserve-3d; }
 .esign-steps3d li { display: grid; justify-items: center; gap: 4px; min-width: 92px; padding: 10px 8px; border-radius: 12px; text-align: center; font-size: 12px;
@@ -208,7 +212,24 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .esign-next { margin: 4px 0 0; padding: 10px 14px; border-radius: 10px; border-left: 4px solid var(--gold); background: rgba(212, 167, 58, .08); font-size: 14px; }
 tr.row-ok td { background: rgba(57, 230, 161, .06); } tr.row-warn td { background: rgba(255, 181, 71, .07); }
 .spotlight > .panel, .spotlight > section { box-shadow: 0 0 0 2px var(--gold), 0 0 30px rgba(212, 167, 58, .3); }
-@media (prefers-reduced-motion: reduce) { .esign-ring3d, .esign-steps3d li.now .esign-step-cube, .live-dot { animation: none; } }
+/* ── 3D across the system (owner request 2026-12-06: "make the 3d moving graphic … on the entire system") ──
+   Same language as the document log: depth (stacked shadows + bevel light), a gentle tilt that settles, and motion on
+   hover. Panels animate in with a 3D settle that ends with no transform (so fixed dialogs inside them stay correct). */
+.panel { animation: panel-3d-in .55s cubic-bezier(.2, .8, .2, 1) backwards; box-shadow: inset 0 1px 0 rgba(255, 226, 154, .09), 0 2px 0 rgba(0, 0, 0, .35), 0 18px 44px rgba(0, 0, 0, .42); }
+@keyframes panel-3d-in { from { opacity: 0; transform: perspective(1200px) rotateX(9deg) translateY(14px) scale(.985); } }
+.kpi { transform: perspective(700px) rotateX(7deg); transform-origin: 50% 100%; transition: transform .35s ease, box-shadow .35s ease, border-color .35s;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 6px 0 -2px rgba(0, 0, 0, .55), 0 14px 26px rgba(0, 0, 0, .38); }
+.kpi:hover { transform: perspective(700px) rotateX(0) translateY(-6px) translateZ(14px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 10px 0 -3px rgba(0, 0, 0, .55), 0 22px 38px rgba(0, 0, 0, .45), 0 0 26px rgba(212, 167, 58, .16); }
+.kpi b { text-shadow: 0 2px 10px rgba(40, 224, 255, .18); }
+.stat { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 4px 0 -1px rgba(0, 0, 0, .5), 0 10px 18px rgba(0, 0, 0, .3); transition: transform .3s ease; }
+.stat:hover { transform: translateY(-3px); }
+.badge { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 2px 0 rgba(0, 0, 0, .45); }
+.btn { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 3px 0 rgba(0, 0, 0, .45); transition: transform .12s ease, box-shadow .12s ease, background .2s; }
+.btn:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 1px 0 rgba(0, 0, 0, .45); }
+.slf-tabs button.on, .tabs button.on, [role="tab"][aria-selected="true"] { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 4px 0 -1px rgba(0, 0, 0, .5), 0 8px 16px rgba(212, 167, 58, .18); transform: translateY(-2px); }
+.bell-count { animation: bell-bob 2.4s ease-in-out infinite; box-shadow: 0 3px 0 rgba(0, 0, 0, .45), 0 0 12px rgba(255, 77, 109, .5); }
+@keyframes bell-bob { 50% { transform: translateY(-2px) rotateY(180deg); } }
+@media (prefers-reduced-motion: reduce) { .esign-ring3d, .esign-steps3d li.now .esign-step-cube, .live-dot, .panel, .bell-count { animation: none; } .kpi, .kpi:hover { transform: none; } }
 .esign-review { flex: 1; min-height: 0; overflow: auto; max-height: calc(100vh - 140px); background: #e9ecf3; padding: 10px; border-radius: 8px; }
 .sign-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 14px 0; }
 .sign-save .btn { text-decoration: none; }

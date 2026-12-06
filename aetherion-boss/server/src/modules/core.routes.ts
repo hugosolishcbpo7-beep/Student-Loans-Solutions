@@ -6,10 +6,12 @@ import { rateLimit } from '../auth/ratelimit.js';
 import { securityOverview, changePassword, enableMfa, issueRecoveryCodes, useRecoveryCode, requestPhoneEnrollment, verifyPhoneEnrollment } from '../auth/account.js';
 import { withPlatform, withTenant, withScope, pingDb } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
-import { PERMISSIONS, SYSTEM_ROLES } from '../auth/permissions.js';
+import { PERMISSIONS, SYSTEM_ROLES, OWNER_ONLY } from '../auth/permissions.js';
 import { config, publicBaseUrl } from '../config.js';
 import { bootstrapTenant } from '../db/bootstrap.js';
 import { bus } from '../events/bus.js';
+import { applyAdoptedSignatureToWaiting } from './agreements/service.js';
+import { kickDelivery } from '../ops/delivery.js';
 
 export const coreRouter = Router();
 const started = Date.now();
@@ -108,14 +110,21 @@ coreRouter.put('/auth/signature', authenticate(), ah(async (req, res) => {
     email_signature: z.string().trim().max(600).nullable().optional() }).strict().parse(req.body);
   const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
   if (norm(b.signature_name) !== norm(p.displayName)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${p.displayName}`);
-  res.json(await withPlatform(async (db) => {
+  const r = await withPlatform(async (db) => {
     const r = (await db.query(`INSERT INTO user_signatures (user_id, signature_name, signature_image, style, auto_sign, auto_sign_authorized_at, email_signature, initials_image) VALUES ($1,$2,$3,$4,$5, CASE WHEN $5 THEN now() END, $6, $7)
       ON CONFLICT (user_id) DO UPDATE SET signature_name = EXCLUDED.signature_name, signature_image = EXCLUDED.signature_image, style = EXCLUDED.style, auto_sign = EXCLUDED.auto_sign, initials_image = coalesce(EXCLUDED.initials_image, user_signatures.initials_image),
         adopted_at = now(), auto_sign_authorized_at = CASE WHEN EXCLUDED.auto_sign THEN now() END, email_signature = coalesce($6, user_signatures.email_signature)
       RETURNING signature_name, signature_image, initials_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature`, [p.userId, b.signature_name, b.signature_image, b.style, b.auto_sign, b.email_signature ?? null, b.initials_image ?? null])).rows[0];
     await audit(db, { tenantId: p.homeTenantId ?? null, actorType: 'user', actorId: p.userId, action: 'account.signature.adopted', targetType: 'user', targetId: p.userId, detail: { style: b.style, auto_sign: b.auto_sign } });
     return r;
-  }));
+  });
+  // agreements the client already finished that were waiting for this signature complete now (after the adoption committed)
+  const completed = r.auto_sign ? await applyAdoptedSignatureToWaiting(p.userId) : [];
+  if (completed.length) {
+    kickDelivery();
+    for (const t of new Set(completed.map((c) => c.tenantId))) bus.publish({ tenantId: t, type: 'data.changed', payload: { area: 'agreements', lead_id: null, route: 'agent signature applied', by: p.userId } });
+  }
+  res.json({ ...r, completed_waiting: completed.length });
 }));
 coreRouter.delete('/auth/signature', authenticate(), ah(async (req, res) => {
   const p = req.principal!;
@@ -234,8 +243,8 @@ authed.get('/tenant/roles', requireTenant, requirePerm('users.manage'), ah(async
 }));
 authed.post('/tenant/roles', requireTenant, requirePerm('users.manage'), ah(async (req, res) => {
   const b = z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/), name: z.string().min(1), permissions: z.array(z.string()) }).parse(req.body);
-  const bad = b.permissions.filter((x) => !(x in PERMISSIONS) || x === 'platform.admin');
-  if (bad.length) throw new AppError(400, 'invalid_permissions', 'Unknown or platform-only permissions cannot be granted by a tenant', bad);
+  const bad = b.permissions.filter((x) => !(x in PERMISSIONS) || x === 'platform.admin' || (OWNER_ONLY as string[]).includes(x));
+  if (bad.length) throw new AppError(400, 'invalid_permissions', 'Unknown or platform-only permissions cannot be granted by a tenant (customizing the system is for the super admin only)', bad);
   // A tenant administrator cannot grant permissions they do not hold themselves.
   const p = req.principal!;
   if (!p.permissions.has('*')) { const esc = b.permissions.filter((x) => !p.permissions.has(x)); if (esc.length) throw new AppError(403, 'privilege_escalation', 'Cannot grant permissions you do not hold', esc); }

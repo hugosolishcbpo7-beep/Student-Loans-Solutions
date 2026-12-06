@@ -4,7 +4,7 @@ import { withPlatform } from '../server/src/db/pool.js';
 
 let ctx: Awaited<ReturnType<typeof getCtx>>;
 let admin: Awaited<ReturnType<typeof makeUser>>['agent'];
-beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; });
+beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'super_admin')).agent; });
 
 describe('CRM & marketing', () => {
   it('creates a lead, persists it, logs activity and audit', async () => {
@@ -78,7 +78,7 @@ describe('Report engine (Dashboard & Report designers)', () => {
     expect((await agent.get('/api/reports/run?source=payments&group_by=state')).status).toBe(403);
   });
   it('is tenant-scoped', async () => {
-    const other = await makeUser(ctx.demoId, 'tenant_admin');
+    const other = await makeUser(ctx.demoId, 'super_admin');
     const r = await other.agent.get('/api/reports/run?source=leads&group_by=status');
     // The report must equal exactly the demo tenant's OWN leads (other suites may add some) and never include Holdings' leads.
     const own = (await other.agent.get('/api/crm/leads?limit=500').expect(200)).body;

@@ -58,6 +58,14 @@ export function Stat({ label, value, hint, tone }: { label: string; value: React
   return <div className={`stat ${tone ? `stat-${tone}` : ''}`}><div className="stat-label">{label}</div><div className="stat-value">{value}</div>{hint && <div className="stat-hint">{hint}</div>}</div>;
 }
 
+/** 3D progress ring (the document log's visual language, used across the system): a tilted, floating ring that fills
+ *  to `pct`, with the value on a raised face. `size` in px; `tone` picks the fill colour. */
+export function Ring3D({ pct, label, size = 132, tone = 'ok', title }: { pct: number; label?: string; size?: number; tone?: 'ok' | 'gold' | 'warn' | 'bad' | 'cyan'; title?: string }) {
+  const p = Math.max(0, Math.min(100, Math.round(pct)));
+  return <div className={`esign-ring3d ring-${tone} ${size < 80 ? 'mini' : ''}`} style={{ ['--p' as any]: p, width: size, height: size }} role="img" aria-label={title ?? `${p}%${label ? ` — ${label}` : ''}`} title={title}>
+    <div className="esign-ring-face"><b>{p}%</b>{label && size >= 80 && <small>{label}</small>}</div></div>;
+}
+
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   const e = error as ApiError;
