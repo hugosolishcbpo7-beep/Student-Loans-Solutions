@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api, ApiError, when } from '../api';
 import SignatureManager, { type Adopted } from '../components/SignatureManager';
+import { CustomTab } from '../components/ClientTabs';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
 import { useLayout, CustomFieldsForm, changedCustom } from '../components/CustomFields';
@@ -23,6 +24,7 @@ const fieldErrs = (e: any): Record<string, string> => {
 // ───────────── Credit Cards (payment method) ─────────────
 export function PaymentCards({ leadId, client, run, onError }: { leadId: string; client: any; run: Run; onError: (e: unknown) => void }) {
   const { can } = useApp(); const list = useLoad(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
+  const leadLayout = useLayout('leads'); const rec = useLoad(() => api<any>(`/crm/clients/${leadId}/file`).then((x) => x.client), [leadId]);
   const [f, setF] = useState<any>(null); const [shown, setShown] = useState<Record<string, string>>({}); const [shownCvv, setShownCvv] = useState<Record<string, string>>({}); const [errs, setErrs] = useState<Record<string, string>>({});
   const blank = () => ({ funding: '', issuer: '', name_on_card: `${client.first_name ?? ''} ${client.last_name ?? ''}`.trim(), card_number: '', exp_month: '', exp_year: '', cvv: '',
     billing_line1: client.address_line1 ?? '', billing_line2: client.address_line2 ?? '', billing_city: client.city ?? '', billing_state: client.state ?? '', billing_postal_code: client.postal_code ?? '', is_primary: !(list.data as any[] | null)?.some((c: any) => !c.removed_at) });   // the first card is the agreement card
@@ -89,6 +91,7 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
           <Field label="Name on card *"><input aria-label="Name on card" value={f.name_on_card} onChange={set('name_on_card')} /></Field>
           <Field label={editing ? 'Card number' : 'Card number *'} hint={numberBad ? 'This card number fails the checksum — check the digits.' : errs.card_number ?? (editing && !digits ? `Leave blank to keep ••••${f.last4}; type a new number to replace the card` : `${digits.length} digits`)}>
             <input aria-label="Card number" inputMode="numeric" autoComplete="off" maxLength={23} value={f.card_number} onChange={(e) => setF({ ...f, card_number: e.target.value.replace(/[^\d ]/g, '') })} /></Field>
+          {numberBad && <div className="error-note" role="alert"><strong>This is not a valid card number.</strong> Every real Visa, Mastercard, American Express and Discover number passes a check that this one fails — one digit is probably mistyped. Please re-check the number with the client. (For testing, use 4111 1111 1111 1111.)</div>}
           <Field label="Expiration date *"><span className="row">
             <select aria-label="Expiration month" value={f.exp_month} onChange={set('exp_month')}><option value="">Month</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{String(i + 1).padStart(2, '0')}</option>)}</select>
             <select aria-label="Expiration year" value={f.exp_year} onChange={set('exp_year')}><option value="">Year</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select></span></Field>
@@ -122,6 +125,9 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
           <button className="btn sm" onClick={() => { setErrs({}); setF({ editing: c.id, brand: c.brand, last4: c.last4, funding: c.funding, issuer: c.issuer ?? '', name_on_card: c.name_on_card, card_number: '', cvv: '',
             exp_month: String(c.exp_month), exp_year: String(c.exp_year), billing_line1: c.billing_line1 ?? '', billing_line2: c.billing_line2 ?? '', billing_city: c.billing_city ?? '', billing_state: c.billing_state ?? '', billing_postal_code: c.billing_postal_code ?? '', is_primary: c.is_primary }); }}>Edit</button>
           <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${BRAND[c.brand]} ••••${c.last4}? The stored number and CVV are erased.`)) run(async () => { await api(`/crm/payment-cards/${c.id}`, { method: 'DELETE' }); list.reload(); }, 'Card removed'); }}>Remove</button></span>}</td></tr>)}</tbody></table>}
+    {/* your own fields on this tab (super admin adds, renames, deletes them; agents fill them in) */}
+    {rec.data && (can('designer.publish') || leadLayout?.sections.some((s) => s.id === 'credit_cards' && s.fields.length)) && <CustomTab view="x-credit-cards" label="Credit Cards" layout={leadLayout} record={rec.data} canEdit={can('crm.write')} canDesign={can('designer.publish')}
+      save={(custom) => api(`/crm/leads/${leadId}`, { method: 'PATCH', body: { custom } }).then(() => rec.reload())} onChanged={() => rec.reload()} />}
   </div>;
 }
 

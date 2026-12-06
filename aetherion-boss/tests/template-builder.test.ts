@@ -25,6 +25,9 @@ describe('Customizing is for the super admin only', () => {
     await tadmin.post('/api/agreements/templates').send({ name: 'Not allowed (TEST)', pdf_base64: await pdf(1) }).expect(403);
     await tadmin.post('/api/agreements/field-catalog/custom').send({ label: 'Not allowed (TEST)', type: 'text' }).expect(403);
     expect((await tadmin.post('/api/tenant/roles').send({ key: 'sneaky_builder', name: 'Sneaky', permissions: ['agreements.template'] }).expect(400)).body.error.code).toBe('invalid_permissions');
+    // …nor create a user with a more powerful role (the owner's super-admin role holds '*')
+    await getCtx(); await makeUser(ctx.holdingsId, 'super_admin');   // ensures the stand-in super-admin role exists in this tenant
+    expect((await tadmin.post('/api/tenant/users').send({ email: `sneaky.${crypto.randomUUID().slice(0, 6)}@example.test`, display_name: 'Sneaky (TEST)', password: 'Sneaky-Password-12345!', role_key: 'super_admin' }).expect(403)).body.error.code).toBe('privilege_escalation');
   });
 });
 

@@ -212,11 +212,18 @@ function DatesDialog({ title, dates, locked, onSave, onClose }: { title: string;
 
 /** Change the payment schedule on the spot: a quick "next payment on … then every month on day …" (optionally one new
  *  amount), or edit each payment's date and amount, add payments and remove scheduled ones. Processed payments are locked. */
-function ScheduleEditor({ deps, onClose, onSave, onReschedule }: { deps: any[]; onClose: () => void;
+function ScheduleEditor({ deps, onClose, onSave, onReschedule, onReopen }: { deps: any[]; onClose: () => void; onReopen: (depId: string, reason: string) => Promise<boolean>;
   onSave: (b: { dates: { seq: number; due_date: string; amount_minor: number }[]; add: { due_date: string; amount_minor: number }[]; remove: number[] }) => void;
   onReschedule: (b: { first_date: string; recurring_day: number; amount_minor?: number }) => void }) {
   const live = deps.filter((x) => x.status !== 'cancelled');
-  const [rows, setRows] = useState(live.map((x) => ({ seq: x.seq, due: d10(x.due_date), amt: (Number(x.amount_minor) / 100).toFixed(2), status: x.status, remove: false })));
+  const [rows, setRows] = useState(live.map((x) => ({ id: x.id as string, seq: x.seq, due: d10(x.due_date), amt: (Number(x.amount_minor) / 100).toFixed(2), status: x.status, remove: false })));
+  const undo = async (i: number) => {
+    const r = rows[i]; const reason = window.prompt(`Undo payment #${r.seq} (${r.status})? It goes back to scheduled so you can change its date and amount or remove it.
+
+Reason (kept on the client's timeline):`)?.trim();
+    if (!reason || reason.length < 3) return;
+    if (await onReopen(r.id, reason)) setRows(rows.map((x, j) => (j === i ? { ...x, status: 'scheduled' } : x)));
+  };
   const [added, setAdded] = useState<{ due: string; amt: string }[]>([]);
   const nextSched = live.find((x) => x.status === 'scheduled');
   const [first, setFirst] = useState(nextSched ? d10(nextSched.due_date) : ''); const [day, setDay] = useState(nextSched ? String(Number(d10(nextSched.due_date).slice(8))) : '1'); const [allAmt, setAllAmt] = useState('');
@@ -224,11 +231,11 @@ function ScheduleEditor({ deps, onClose, onSave, onReschedule }: { deps: any[]; 
   const amtOk = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0;
   const kept = [...rows.filter((r) => !r.remove).map((r) => r.due), ...added.map((a) => a.due)];
   const problems = [
-    ...(rows.some((r) => !r.remove && r.status === 'scheduled' && (!r.due || r.due < today)) || added.some((a) => !a.due || a.due < today) ? ['every scheduled payment needs a date from today on'] : []),
+    ...(rows.some((r) => { const o = live.find((x) => x.seq === r.seq)!; return !r.remove && r.status === 'scheduled' && (!r.due || (r.due !== d10(o.due_date) && r.due < today)); }) || added.some((a) => !a.due || a.due < today) ? ['a changed or new payment needs a date from today on'] : []),
     ...(new Set(kept).size !== kept.length ? ['two payments are on the same day'] : []),
     ...(rows.some((r) => !r.remove && !amtOk(r.amt)) || added.some((a) => !amtOk(a.amt)) ? ['every payment needs an amount above $0'] : []),
   ];
-  const changed = rows.filter((r) => { const o = live.find((x) => x.seq === r.seq)!; return !r.remove && r.status === 'scheduled' && (r.due !== d10(o.due_date) || Math.round(Number(r.amt) * 100) !== Number(o.amount_minor)); });
+  const changed = rows.filter((r) => { const o = live.find((x) => x.seq === r.seq)!; return !r.remove && r.status === 'scheduled' && (r.due !== d10(o.due_date) || Math.round(Number(r.amt) * 100) !== Number(o.amount_minor) || o.status !== 'scheduled'); });
   const dirty = changed.length > 0 || added.length > 0 || rows.some((r) => r.remove);
   return <div className="modal-backdrop" role="presentation"><div className="modal schedule-editor" role="dialog" aria-label="Change payment dates and amounts">
     <div className="row between"><h3>Change payment dates &amp; amounts</h3><button className="btn btn-ghost" onClick={onClose} aria-label="Close">×</button></div>
@@ -246,7 +253,8 @@ function ScheduleEditor({ deps, onClose, onSave, onReschedule }: { deps: any[]; 
         <td><input type="date" aria-label={`Payment ${r.seq} date`} disabled={locked || r.remove} min={today} value={r.due} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, due: e.target.value } : x)))} /></td>
         <td><input aria-label={`Payment ${r.seq} amount`} inputMode="decimal" disabled={locked || r.remove} value={r.amt} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amt: e.target.value } : x)))} /></td>
         <td>{locked ? <Badge tone={r.status === 'cleared' ? 'ok' : r.status === 'returned' ? 'bad' : 'muted'}>{r.status}</Badge> : r.remove ? 'will be removed' : 'scheduled'}</td>
-        <td>{!locked && <button className="btn sm btn-ghost" onClick={() => setRows(rows.map((x, j) => (j === i ? { ...x, remove: !x.remove } : x)))}>{r.remove ? 'Keep' : 'Remove'}</button>}</td></tr>; })}
+        <td>{locked ? <button className="btn sm" title="Set this payment back to scheduled to change or remove it" onClick={() => undo(i)}>Undo {r.status}</button>
+          : <button className="btn sm btn-ghost" onClick={() => setRows(rows.map((x, j) => (j === i ? { ...x, remove: !x.remove } : x)))}>{r.remove ? 'Keep' : 'Remove'}</button>}</td></tr>; })}
       {added.map((a, i) => <tr key={`n${i}`}><td>new</td>
         <td><input type="date" aria-label={`New payment ${i + 1} date`} min={today} value={a.due} onChange={(e) => setAdded(added.map((x, j) => (j === i ? { ...x, due: e.target.value } : x)))} /></td>
         <td><input aria-label={`New payment ${i + 1} amount`} inputMode="decimal" value={a.amt} onChange={(e) => setAdded(added.map((x, j) => (j === i ? { ...x, amt: e.target.value } : x)))} /></td>
@@ -258,7 +266,7 @@ function ScheduleEditor({ deps, onClose, onSave, onReschedule }: { deps: any[]; 
       dates: changed.map((r) => ({ seq: r.seq, due_date: r.due, amount_minor: Math.round(Number(r.amt) * 100) })),
       add: added.map((a) => ({ due_date: a.due, amount_minor: Math.round(Number(a.amt) * 100) })), remove: rows.filter((r) => r.remove).map((r) => r.seq) })}>Save changes</button>
       <button className="btn btn-ghost" onClick={onClose}>Cancel</button></div>
-    <small className="muted">Processed payments (cleared, returned, skipped) are locked. Payments are kept in date order and renumbered. Every change is recorded on the client's timeline.</small>
+    <small className="muted">Processed payments (cleared, returned, skipped) are locked until you press Undo (a reason is required). Payments are kept in date order and renumbered. Every change is recorded on the client's timeline.</small>
   </div></div>;
 }
 
@@ -323,9 +331,16 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
       <h4>Payment Schedule</h4>
       <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Amount</th><th>Status</th>{can('finance.post') && e.status === 'active' && <th>Record</th>}</tr></thead>
         <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{d10(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>
-          <td><Badge tone={x.status === 'cleared' ? 'ok' : x.status === 'returned' ? 'bad' : 'muted'}>{x.status}</Badge></td>
+          <td><Badge tone={x.status === 'cleared' ? 'ok' : x.status === 'returned' ? 'bad' : 'muted'}>{x.status}</Badge>
+            {!ro && ['cleared', 'returned', 'skipped'].includes(x.status) && <button className="btn sm btn-ghost" title="Set back to scheduled to change its date or amount, or remove it" onClick={() => {
+              const why = window.prompt(`Undo payment #${x.seq} (${x.status})? It goes back to scheduled.
+
+Reason (kept on the client's timeline):`)?.trim();
+              if (why && why.length >= 3) run(() => api(`/crm/deposits/${x.id}/reopen`, { body: { reason: why } }), 'Payment set back to scheduled');
+            }}>Undo</button>}</td>
           {can('finance.post') && e.status === 'active' && <td>{x.status === 'scheduled' && <span className="row">{(['cleared', 'returned', 'skipped'] as const).map((s) => <button key={s} className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/deposits/${x.id}/status`, { body: { status: s } }), `Payment #${x.seq} ${s}`)}>{s}</button>)}</span>}</td>}</tr>)}</tbody></table>
       {schedOpen && <ScheduleEditor deps={deps} onClose={() => setSchedOpen(false)}
+        onReopen={async (depId, why) => { let ok = false; await run(async () => { await api(`/crm/deposits/${depId}/reopen`, { body: { reason: why } }); ok = true; }, 'Payment set back to scheduled'); return ok; }}
         onSave={(b) => run(async () => { await api(`/crm/enrollments/${e.id}/dates`, { method: 'PATCH', body: b }); setSchedOpen(false); }, 'Payment schedule updated')}
         onReschedule={(b) => run(async () => { await api(`/crm/enrollments/${e.id}/reschedule`, { body: b }); setSchedOpen(false); }, 'Payments rescheduled')} />}
       {datesOpen && <DatesDialog title={`Edit Custom Payment Dates: ${file.client.first_name} ${file.client.last_name}`} dates={deps.map((x) => d10(x.due_date))} locked={deps.map((x) => x.status !== 'scheduled')}

@@ -553,6 +553,23 @@ clientFileRouter.post('/crm/deposits/:depId/status', requirePerm('finance.post')
     return r;
   }));
 }));
+/** Undo a recorded payment (cleared / returned / skipped → scheduled), e.g. it was marked by mistake or the client wants
+ *  that payment moved. Recording a deposit posts nothing to the ledger, so undoing it is a status change only; the reason
+ *  is required and kept on the client's timeline and in the audit log. Then its date and amount can be edited or removed. */
+clientFileRouter.post('/crm/deposits/:depId/reopen', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const depId = uuid.parse(req.params.depId);
+  const b = z.object({ reason: z.string().trim().min(3).max(300) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const d = (await db.query(`SELECT d.*, e.lead_id, e.status enrollment_status FROM program_deposits d JOIN program_enrollments e ON e.id = d.enrollment_id WHERE d.id = $1 FOR UPDATE OF d`, [depId])).rows[0];
+    if (!d) throw notFound('Payment not found');
+    if (!['cleared', 'returned', 'skipped'].includes(d.status)) throw conflict(`Payment is ${d.status}; there is nothing to undo`);
+    if (!['draft', 'active', 'paused'].includes(d.enrollment_status)) throw conflict(`The enrollment is ${d.enrollment_status}`);
+    const r = (await db.query(`UPDATE program_deposits SET status = 'scheduled', status_at = now() WHERE id = $1 RETURNING *`, [depId])).rows[0];
+    await activity(db, p, d.lead_id, 'enrollment', `Payment #${d.seq} (${fmt(d.amount_minor)}, due ${isoDate(d.due_date)}) set back from ${d.status} to scheduled — ${b.reason}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.deposit.reopened', targetType: 'program_deposit', targetId: depId, detail: { from: d.status, reason: b.reason } });
+    return r;
+  }));
+}));
 
 // ═════════ Settlement offers ═════════
 clientFileRouter.post('/crm/debts/:debtId/offers', requirePerm('crm.write'), ah(async (req, res) => {

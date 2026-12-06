@@ -230,6 +230,9 @@ authed.post('/tenant/users', requireTenant, requirePerm('users.manage'), ah(asyn
   const out = await withTenant(req.principal!.tenantId!, async (db) => {
     const role = (await db.query(`SELECT * FROM roles WHERE key = $1 AND tenant_id = $2`, [b.role_key, req.principal!.tenantId])).rows[0];
     if (!role) throw badRequest('Unknown role for this tenant');
+    // nobody can create a user more powerful than themselves (e.g. the owner's super-admin role holds '*')
+    const pr = req.principal!;
+    if (!pr.permissions.has('*') && (role.permissions as string[]).some((x) => x === '*' || !pr.permissions.has(x))) throw new AppError(403, 'privilege_escalation', 'That role has permissions you do not hold');
     const u = (await db.query(`INSERT INTO users (tenant_id, email, phone, display_name, password_hash, mfa_required) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, email, display_name`,
       [req.principal!.tenantId, b.email, b.phone ?? null, b.display_name, hash, b.mfa_required])).rows[0];
     await db.query(`INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ($1,$2,$3)`, [u.id, role.id, req.principal!.tenantId]);

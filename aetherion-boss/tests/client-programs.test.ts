@@ -96,6 +96,15 @@ describe('Enrollment plans and custom payment dates', () => {
     expect(Number(second.slice(8))).toBe(new Date(Date.UTC(Number(second.slice(0, 4)), Number(second.slice(5, 7)), 0)).getUTCDate());   // day 31 → the month's last day
     expect(sched.every((x: any) => Number(x.amount_minor) === 300_00)).toBe(true);
     await admin.post(`/api/crm/enrollments/${e.id}/reschedule`).send({ first_date: start, recurring_day: 5 }).expect(400);   // not before the cleared payment
+    // Undo a cleared payment (reason required): it is scheduled again, so its date and amount can change — e.g. to today
+    const paid = s2.find((x: any) => x.status === 'cleared');
+    await admin.post(`/api/crm/deposits/${paid.id}/reopen`).send({}).expect(400);
+    expect((await admin.post(`/api/crm/deposits/${paid.id}/reopen`).send({ reason: 'marked cleared by mistake (TEST)' }).expect(200)).body.status).toBe('scheduled');
+    await admin.post(`/api/crm/deposits/${paid.id}/reopen`).send({ reason: 'again (TEST)' }).expect(409);
+    const today = new Date().toISOString().slice(0, 10);
+    s2 = (await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: paid.seq, due_date: today, amount_minor: 275_00 }] }).expect(200)).body;
+    expect(s2.find((x: any) => x.id === paid.id)).toMatchObject({ status: 'scheduled', amount_minor: expect.anything() });
+    expect(String(s2.find((x: any) => x.id === paid.id).due_date).slice(0, 10)).toBe(today);
 
     // "I have a different card": switch the payment method on the spot
     const card = (await admin.post(`/api/crm/clients/${leadId}/payment-cards`).send({ funding: 'debit', name_on_card: 'Plan Client (TEST)', card_number: '4111111111111111', exp_month: 12, exp_year: new Date().getFullYear() + 3,

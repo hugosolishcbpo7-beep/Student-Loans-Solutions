@@ -159,7 +159,7 @@ export default function ClientFile() {
 }
 
 function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view: View; file: any; q: string; run: Run; onError: (e: unknown) => void; leadId: string; goTo: (v: string) => void; tick: number }) {
-  const { can } = useApp(); const nav = useNavigate(); const c = file.client;
+  const { can } = useApp(); const nav = useNavigate(); const c = file.client; const leadLayout = useLayout('leads');
   switch (view) {
     case 'history': return <Activity title="Full activity history for this client." items={file.history} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'calls': return <Activity title="Calls with this client." items={file.history} kinds={['call']} q={q} leadId={leadId} composer="call" onChange={() => run(async () => undefined)} onError={onError} />;
@@ -185,7 +185,7 @@ function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view:
     case 'alerts': return <div className="slf-pane">{file.alerts.length === 0 ? <Empty>No open alerts. Use “Add Alert” to warn anyone who opens this file.</Empty>
       : <ul className="slf-rows">{file.alerts.map((a: any) => <li key={a.id}><Badge tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'blue'}>{a.severity}</Badge> {a.body} <time>{when(a.created_at)}</time></li>)}</ul>}</div>;
     case 'cards': return <PaymentCards leadId={leadId} client={c} run={run} onError={onError} />;
-    case 'bank': return <BankAccounts leadId={leadId} holder={`${c.first_name} ${c.last_name}`.trim()} run={run} onError={onError} />;
+    case 'bank': return <BankAccounts leadId={leadId} holder={`${c.first_name} ${c.last_name}`.trim()} run={run} onError={onError}  record={c} layout={leadLayout} reload={() => run(async () => undefined)}/>;
     case 'debts': return <DebtsBoard leadId={leadId} debts={file.debts} run={run} dv={c.file_type === 'debt_validation'} clientNo={c.client_no} />;
     case 'loans': return <div className="slf-pane"><p className="slf-hint">Federal and private student loans.</p>
       <DebtsBoard leadId={leadId} debts={file.debts} run={run} only={(d) => d.kind.startsWith('student_loan')} defaultKind="student_loan_federal" dv={false} clientNo={c.client_no} /></div>;
@@ -241,7 +241,7 @@ function UploadDoc({ leadId, run }: { leadId: string; run: Run }) {
 }
 
 const ROUTING_OK = (r: string) => /^\d{9}$/.test(r) && [...r].reduce((s, d, i) => s + Number(d) * [3, 7, 1][i % 3], 0) % 10 === 0;
-function BankAccounts({ leadId, holder, run, onError }: { leadId: string; holder: string; run: Run; onError: (e: unknown) => void }) {
+function BankAccounts({ leadId, holder, run, onError, record, layout, reload }: { leadId: string; holder: string; run: Run; onError: (e: unknown) => void; record: any; layout: any; reload: () => void }) {
   const { can } = useApp(); const list = useLoad(() => api(`/crm/clients/${leadId}/bank-accounts`), [leadId]);
   const [f, setF] = useState<any>(null); const [shown, setShown] = useState<Record<string, string>>({});
   const act: Run = async (fn, ok) => { await run(fn, ok); list.reload(); };
@@ -270,6 +270,8 @@ function BankAccounts({ leadId, holder, run, onError }: { leadId: string; holder
         <td>{can('crm.write') && <span className="row">{!a.is_primary && <button className="btn sm btn-ghost" onClick={() => act(() => api(`/crm/bank-accounts/${a.id}/primary`, { body: {} }), 'Primary account changed')}>Make primary</button>}
           <button className="btn sm" onClick={() => setF({ editing: a.id, last4: a.account_last4, holder_name: a.holder_name, bank_name: a.bank_name, account_type: a.account_type, routing: a.routing_number, account: '', is_primary: a.is_primary })}>Edit</button>
           <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${a.bank_name} ••••${a.account_last4}?${a.is_primary && list.data.length > 1 ? ' The most recently added remaining account becomes primary.' : ''}`)) act(() => api(`/crm/bank-accounts/${a.id}`, { method: 'DELETE' }), 'Bank account removed'); }}>Remove</button></span>}</td></tr>)}</tbody></table>}
+    {(can('designer.publish') || layout?.sections.some((x: any) => x.id === 'bank_accounts' && x.fields.length)) && <CustomTab view="x-bank-accounts" label="Bank Accounts" layout={layout} record={record} canEdit={can('crm.write')} canDesign={can('designer.publish')}
+      save={(custom) => api(`/crm/leads/${leadId}`, { method: 'PATCH', body: { custom } }).then(() => reload())} onChanged={reload} />}
   </div>;
 }
 

@@ -636,6 +636,9 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: grid; place-items: center; z-index: 50; padding: 16px; }
 .modal { background: var(--panel, #0b1430); border: 1px solid rgba(139, 154, 192, .3); border-radius: 10px; padding: 16px; width: min(560px, 100%); max-height: 85vh; display: flex; flex-direction: column; gap: 10px; }
 .dates-list { overflow-y: auto; max-height: 55vh; padding-right: 6px; }
+/* payment schedule editor: wide enough for date + amount + status + actions on every row */
+.modal.schedule-editor { width: min(920px, 100%); max-height: 92vh; overflow-y: auto; }
+.schedule-editor input[type="date"] { width: 160px; } .schedule-editor td input[inputmode="decimal"] { width: 120px; } .schedule-editor .dates-list { overflow-x: auto; }
 .lp-title { color: #f2994a; } .loan-programs tr.lp-active td { background: rgba(212, 167, 58, .08); }
 /* Student Loan Calculator (Loan Programs tab) */
 .slc { margin: 0 0 14px; }
