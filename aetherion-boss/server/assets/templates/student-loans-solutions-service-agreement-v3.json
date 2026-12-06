@@ -78,7 +78,7 @@
       "role": "client",
       "required": false,
       "title": "Spouse information unavailable statement",
-      "note": "Sign only if you cannot access your spouse’s information.",
+      "note": "Optional: sign only when your spouse’s student loans are part of the enrollment and you cannot access your spouse’s information.",
       "signature_at": {
         "page": 8,
         "x": 160.3,
@@ -144,8 +144,8 @@
     {
       "id": "card_authorization",
       "role": "client",
-      "required": false,
-      "title": "Credit Card Authorization",
+      "required": true,
+      "title": "Credit Card Authorization — client signature",
       "note": "Authorizes the payment card on file for the fees in Exhibit A and the Draft Schedule. The CVV is never printed on the agreement.",
       "signature_at": {
         "page": 13,
