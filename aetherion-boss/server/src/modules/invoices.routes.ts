@@ -21,6 +21,11 @@ import { requirePerm, requireTenant } from '../auth/service.js';
 import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { assertCanPost, createPayment, entityScope, invoiceOpenAmount, postEntry, reverseEntry, transitionPayment, INVOICE_PAID_STATES } from './finance/service.js';
+import { renderInvoicePdf } from './finance/invoicePdf.js';
+import { storeDocument, readDocument } from './documents/store.js';
+import { encrypt } from '../sentinel/crypto.js';
+import { config } from '../config.js';
+import { kickDelivery } from '../ops/delivery.js';
 
 export const invoicesRouter = Router();
 invoicesRouter.use('/finance/invoices', requireTenant);
@@ -80,6 +85,39 @@ async function writeLines(db: Db, tenantId: string, invoiceId: string, lines: z.
   await db.query(`UPDATE invoices SET subtotal_minor = $2, tax_minor = $3, total_minor = $4 WHERE id = $1`, [invoiceId, subtotal, tax, subtotal + tax]);
 }
 
+const TITLES = { receivable: { invoice: 'Invoice', credit_note: 'Credit note' }, payable: { invoice: 'Supplier bill', credit_note: 'Vendor credit' } } as const;
+const isoDay = async (db: Db, d: unknown) => (d ? (await db.query(`SELECT $1::date::text d`, [d])).rows[0].d as string : null);
+
+/** Render the document's PDF from the stored invoice (numbers/dates may be supplied for the issue in progress). */
+async function renderPdf(db: Db, inv: any, over: { number?: string | null; issueDate?: string | null; dueDate?: string | null } = {}, draft = false) {
+  const e = (await db.query(`SELECT legal_name, jurisdiction_country, jurisdiction_region FROM legal_entities WHERE id = $1`, [inv.legal_entity_id])).rows[0];
+  const brand = inv.business_id ? (await db.query(`SELECT name FROM businesses WHERE id = $1`, [inv.business_id])).rows[0]?.name ?? null : null;
+  const orig = inv.original_invoice_id ? (await db.query(`SELECT number FROM invoices WHERE id = $1`, [inv.original_invoice_id])).rows[0]?.number ?? null : null;
+  const lines = (await db.query(`SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY position`, [inv.id])).rows;
+  return renderInvoicePdf({
+    title: TITLES[inv.direction as 'receivable' | 'payable'][inv.kind as 'invoice' | 'credit_note'],
+    number: over.number !== undefined ? over.number : inv.number,
+    issue_date: over.issueDate !== undefined ? over.issueDate : await isoDay(db, inv.issue_date),
+    due_date: over.dueDate !== undefined ? over.dueDate : await isoDay(db, inv.due_date),
+    currency: inv.currency.trim(), entity: { legal_name: e.legal_name, jurisdiction: [e.jurisdiction_region, e.jurisdiction_country].filter(Boolean).join(', ') },
+    brand, counterparty: { name: inv.counterparty_name, email: inv.counterparty_email }, counterpartyLabel: inv.direction === 'receivable' ? 'Bill to' : 'Supplier',
+    original_number: orig, notes: inv.notes,
+    lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unit_price_minor: Number(l.unit_price_minor), tax_rate_bp: l.tax_rate_bp, line_subtotal_minor: Number(l.line_subtotal_minor), line_tax_minor: Number(l.line_tax_minor) })),
+    subtotal_minor: Number(inv.subtotal_minor), tax_minor: Number(inv.tax_minor), total_minor: Number(inv.total_minor), draft,
+  });
+}
+async function storePdf(db: Db, tenantId: string, inv: any, over: { number: string; issueDate: string; dueDate: string | null }) {
+  const buf = await renderPdf(db, inv, over);
+  return storeDocument(db, tenantId, { name: `${over.number}.pdf`, mime: 'application/pdf', buf, category: 'invoice', related_type: 'invoice', related_id: inv.id });
+}
+/** Issued documents from before PDFs existed get theirs once (the reference is then locked). */
+async function ensurePdf(db: Db, tenantId: string, inv: any) {
+  if (inv.document_id) return { id: inv.document_id as string, sha256: inv.document_sha256 as string };
+  const doc = await storePdf(db, tenantId, inv, { number: inv.number, issueDate: (await isoDay(db, inv.issue_date))!, dueDate: await isoDay(db, inv.due_date) });
+  await db.query(`UPDATE invoices SET document_id = $2, document_sha256 = $3 WHERE id = $1 AND document_id IS NULL`, [inv.id, doc.id, doc.sha256]);
+  return doc;
+}
+
 async function invoiceOr404(db: Db, id: string, lock = false) {
   const i = (await db.query(`SELECT * FROM invoices WHERE id = $1 ${lock ? 'FOR UPDATE' : ''}`, [id])).rows[0];
   if (!i) throw notFound('Invoice not found');
@@ -122,7 +160,8 @@ invoicesRouter.get('/finance/invoices/:id', requirePerm('finance.read'), ah(asyn
     const payments = (await db.query(`SELECT id, reference, direction, amount_minor, currency, state, created_at FROM payments WHERE invoice_id = $1 ORDER BY created_at`, [id])).rows;
     const credits = (await db.query(`SELECT id, number, status, total_minor, issue_date FROM invoices WHERE original_invoice_id = $1 ORDER BY created_at`, [id])).rows;
     const entries = (await db.query(`SELECT id, memo, idempotency_key, posted_at FROM journal_entries WHERE idempotency_key IN ($1, $2)`, [`invoice:${id}:issued`, `invoice:${id}:void`])).rows;
-    return { ...withBalance(inv), lines, payments, credit_notes: credits, journal_entries: entries };
+    const deliveries = (await db.query(`SELECT id, recipient, delivery_status, attempts, last_error, provider_message_id, delivered_at, created_at FROM outbox_messages WHERE invoice_id = $1 ORDER BY created_at DESC`, [id])).rows;
+    return { ...withBalance(inv), lines, payments, credit_notes: credits, journal_entries: entries, deliveries };
   }));
 }));
 
@@ -220,7 +259,10 @@ invoicesRouter.post('/finance/invoices/:id/issue', requirePerm('finance.post'), 
     const n = Number((await db.query(`SELECT next_number FROM invoice_counters WHERE legal_entity_id = $1 AND series = $2 FOR UPDATE`, [inv.legal_entity_id, series])).rows[0].next_number);
     await db.query(`UPDATE invoice_counters SET next_number = next_number + 1 WHERE legal_entity_id = $1 AND series = $2`, [inv.legal_entity_id, series]);
     const number = `${series}-${String(n).padStart(6, '0')}`;
-    await db.query(`UPDATE invoices SET status = 'issued', number = $2, issue_date = $3, due_date = $4, issued_by = $5, issued_at = now() WHERE id = $1`, [id, number, issueDate, dueDate, p.userId]);
+    // The PDF is produced and stored at issue; its reference is locked with the document (migration 019).
+    const doc = await storePdf(db, p.tenantId, inv, { number, issueDate, dueDate });
+    await db.query(`UPDATE invoices SET status = 'issued', number = $2, issue_date = $3, due_date = $4, issued_by = $5, issued_at = now(), document_id = $6, document_sha256 = $7 WHERE id = $1`,
+      [id, number, issueDate, dueDate, p.userId, doc.id, doc.sha256]);
     const credit = inv.kind === 'credit_note';
     const lines = inv.direction === 'receivable'
       ? (credit ? [{ account_code: '4000', debit_minor: sub }, { account_code: '2200', debit_minor: tax }, { account_code: '1100', credit_minor: total }]
@@ -256,6 +298,61 @@ invoicesRouter.post('/finance/invoices/:id/void', requirePerm('finance.approve')
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'finance.invoice.voided', targetType: 'invoice', targetId: id, detail: { number: inv.number, reason: b.reason } });
     return { ok: true, status: 'void' };
   }));
+}));
+
+// ───────────── PDF and email ─────────────
+/** Issued: the stored PDF (exactly what was/will be sent). Draft: a preview marked DRAFT, not stored. */
+invoicesRouter.get('/finance/invoices/:id/pdf', requirePerm('finance.read'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id); const p = P(req);
+  const out = await withTenant(p.tenantId, async (db) => {
+    const inv = await invoiceOr404(db, id);
+    await assertCanRead(db, p.userId, inv.legal_entity_id);
+    if (inv.status === 'draft') return { buf: await renderPdf(db, inv, {}, true), name: 'draft-preview.pdf' };
+    const doc = await ensurePdf(db, p.tenantId, inv);
+    const { buf } = await readDocument(db, doc.id);   // verifies the SHA-256 on read
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'finance.invoice.pdf_downloaded', targetType: 'invoice', targetId: id });
+    return { buf, name: `${inv.number}.pdf` };
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('application/pdf').attachment(out.name).send(out.buf);
+}));
+
+/** Email a customer invoice or credit note with its stored PDF attached (through the configured mail server). */
+invoicesRouter.post('/finance/invoices/:id/send', requirePerm('finance.post'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id); const p = P(req);
+  const b = z.object({ to: z.string().trim().email().max(254).optional(), message: z.string().trim().max(1000).optional() }).strict().parse(req.body ?? {});
+  const r = await withTenant(p.tenantId, async (db) => {
+    const inv = await invoiceOr404(db, id);
+    await assertCanRead(db, p.userId, inv.legal_entity_id);
+    if (inv.direction !== 'receivable') throw new AppError(409, 'not_sendable', 'Supplier bills are not emailed; only customer invoices and credit notes');
+    if (inv.status !== 'issued') throw new AppError(409, 'not_sendable', inv.status === 'draft' ? 'Issue the document before sending it' : 'A void document cannot be sent');
+    await assertCanPost(db, p.userId, inv.legal_entity_id);
+    const to = (b.to ?? inv.counterparty_email ?? '').toLowerCase();
+    if (!to) throw badRequest('Add the customer\'s email address (or enter one to send to)');
+    const doc = await ensurePdf(db, p.tenantId, inv);
+    const e = (await db.query(`SELECT legal_name FROM legal_entities WHERE id = $1`, [inv.legal_entity_id])).rows[0];
+    const brand = inv.business_id ? (await db.query(`SELECT name FROM businesses WHERE id = $1`, [inv.business_id])).rows[0]?.name : null;
+    const from = brand ?? e.legal_name;
+    const title = TITLES.receivable[inv.kind as 'invoice' | 'credit_note'];
+    const amount = `${(Number(inv.total_minor) / 100).toFixed(2)} ${inv.currency.trim()}`;
+    const due = await isoDay(db, inv.due_date);
+    const body = [
+      `Hello ${inv.counterparty_name},`, '',
+      inv.kind === 'credit_note' ? `Please find attached credit note ${inv.number} from ${from} for ${amount}.` : `Please find attached invoice ${inv.number} from ${from} for ${amount}${due ? `, due ${due}` : ''}.`,
+      ...(b.message ? ['', b.message] : []), '',
+      `If you have any questions about this ${title.toLowerCase()}, simply reply to this email.`, '',
+      `${from}${brand ? ` (${e.legal_name})` : ''}`,
+    ].join('\n');
+    const delivery = config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local';
+    const o = (await db.query(
+      `INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status, lead_id, sent_by, invoice_id, attachment_document_id)
+       VALUES ($1,'email',$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [p.tenantId, to, `${title} ${inv.number} from ${from}`, encrypt(body, `outbox:${to}`), delivery, inv.lead_id, p.userId, id, doc.id])).rows[0];
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'finance.invoice.sent', targetType: 'invoice', targetId: id, detail: { to, outbox_id: o.id, delivery, document_sha256: doc.sha256 } });
+    return { outbox_id: o.id as string, delivery, recipient: to, document_sha256: doc.sha256 };
+  });
+  kickDelivery();   // committed: attempt delivery now (the worker retries)
+  res.status(202).json(r);
 }));
 
 // ───────────── receipts / bill payments ─────────────

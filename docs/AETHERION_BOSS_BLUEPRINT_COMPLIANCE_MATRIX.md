@@ -222,3 +222,14 @@ On the Invoices & Bills page, in the book of "TEST Student Loan Services LLC" (T
 a $20.00 credit note was issued as CN-000001, leaving $375.18 open. The entity's book then showed AR $1,074.18, revenue
 $1,038.00 and sales tax payable $36.18 (including an earlier $499.00 TEST payment) — matching a hand calculation; the
 receipt correctly posts only when it settles. Tenant reconciliation: balanced, no missing postings. Aging: $375.18 current.
+
+## Appendix I — Invoice PDF and email: live delivery run (2026-12-05)
+
+Migration 019 applied to the existing test database. TEST invoice INV-000001 (issued before PDFs existed) received its
+PDF once, on first use (2,155 bytes, SHA-256 `26dfad98…fee3dbf`); repeated downloads returned the same file. From the
+invoice drawer, "Send with PDF" emailed it to the business's own mailbox `info@studentloanssolutions.com` through the
+configured Hostinger SMTP server; the delivery row turned "delivered" only after the server accepted the recipient. The
+message was then found in that mailbox's INBOX (UID 16, subject "Invoice INV-000001 from TEST Student Loan Services LLC")
+with the attachment `INV-000001.pdf`; the downloaded attachment's SHA-256 equals the stored `document_sha256` byte for
+byte. No client received this email; all data is TEST data. Local suite at this point: typecheck and lint clean; 203
+tests passed, 6 failed (`backup.test.ts`, `pg_dump` not installed on this machine — these pass in CI).

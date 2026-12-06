@@ -13,6 +13,8 @@ import { withPlatform, withTenant } from '../db/pool.js';
 import { decrypt } from '../sentinel/crypto.js';
 import { logger } from '../lib/logger.js';
 import { recordAgreementDelivery, expireStalePackets } from '../modules/agreements/service.js';
+import { readDocument } from '../modules/documents/store.js';
+import { audit } from '../sentinel/audit.js';
 
 export const MAX_ATTEMPTS = 5;
 let transport: Transporter | null = null;
@@ -63,12 +65,17 @@ async function deliverOnce(limit: number, onlyId?: string): Promise<RunResult> {
                          AND (last_attempt_at IS NULL OR last_attempt_at < now() - make_interval(mins => power(2, attempts - 1)::int))
                          AND ($2::uuid IS NULL OR id = $2::uuid)
                        ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-          RETURNING id, tenant_id, recipient, subject, body_enc, attempts, packet_id`, [MAX_ATTEMPTS, onlyId ?? null])).rows[0]);
+          RETURNING id, tenant_id, recipient, subject, body_enc, attempts, packet_id, invoice_id, attachment_document_id`, [MAX_ATTEMPTS, onlyId ?? null])).rows[0]);
       if (!row) break;
       let outcome: { ok: true; messageId: string; response: string } | { ok: false; error: string };
       try {
         const text = decrypt(row.body_enc, `outbox:${row.recipient}`);
-        const info = await t.sendMail({ from: config.MAIL_FROM, to: row.recipient, subject: row.subject ?? 'Message', text, html: toHtml(text) });
+        // Attachment: the stored, hash-verified document (readDocument refuses a file whose SHA-256 no longer matches).
+        const attachments = row.attachment_document_id ? await withTenant(row.tenant_id, async (db) => {
+          const { row: d, buf } = await readDocument(db, row.attachment_document_id);
+          return [{ filename: d.name, content: buf, contentType: d.mime }];
+        }) : undefined;
+        const info = await t.sendMail({ from: config.MAIL_FROM, to: row.recipient, subject: row.subject ?? 'Message', text, html: toHtml(text), attachments });
         const accepted = ((info.accepted ?? []) as unknown[]).map((a) => String(typeof a === 'string' ? a : (a as { address?: string })?.address ?? '').toLowerCase());
         outcome = accepted.includes(String(row.recipient).toLowerCase())
           ? { ok: true, messageId: String(info.messageId ?? ''), response: String(info.response ?? '').slice(0, 500) }
@@ -85,6 +92,10 @@ async function deliverOnce(limit: number, onlyId?: string): Promise<RunResult> {
       if (outcome.ok) out.delivered++; else if (final) out.failed++; else out.retrying++;
       if (row.packet_id && (outcome.ok || final)) {
         await withTenant(row.tenant_id, (db) => recordAgreementDelivery(db, row.packet_id, row.id, outcome.ok ? { delivered: true, messageId: (outcome as { messageId: string }).messageId } : { delivered: false, error: (outcome as { error: string }).error }));
+      }
+      if (row.invoice_id && (outcome.ok || final)) {
+        await withTenant(row.tenant_id, (db) => audit(db, { tenantId: row.tenant_id, actorType: 'system', actorId: 'mail-delivery', action: outcome.ok ? 'finance.invoice.email_delivered' : 'finance.invoice.email_failed',
+          targetType: 'invoice', targetId: row.invoice_id, detail: outcome.ok ? { outbox_id: row.id, provider_message_id: (outcome as { messageId: string }).messageId } : { outbox_id: row.id, error: (outcome as { error: string }).error.slice(0, 300) } }));
       }
       logger.info({ outbox_id: row.id, attempt: row.attempts, delivered: outcome.ok }, outcome.ok ? 'email delivered to mail server' : 'email delivery attempt failed');
     }

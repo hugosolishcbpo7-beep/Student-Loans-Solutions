@@ -3,7 +3,8 @@
  * credits, receipts and bill payments, and an aging report. Each document belongs to one legal entity's book.
  */
 import { useMemo, useState } from 'react';
-import { api, money, when } from '../api';
+import { api, download, money, when } from '../api';
+import { deliveryText } from '../agreementStatus';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, PageHeader, Panel, useLoad } from '../components/ui';
 
@@ -119,6 +120,12 @@ function Drawer({ id, onClose, onOpen }: { id: string; onClose: () => void; onOp
       <p><Badge tone={statusTone(i)}>{statusText(i)}</Badge> {i.counterparty_name}{i.counterparty_email && <small className="muted"> · {i.counterparty_email}</small>}</p>
       <p className="small muted">{i.entity_name} · {cur} · issued {day(i.issue_date)} · due {day(i.due_date)}{i.void_reason && ` · void: ${i.void_reason}`}</p>
       {msg && <p className="ok-text" role="status">{msg}</p>}<ErrorNote error={err} />
+      <div className="row wrap"><button className="btn sm" onClick={() => download(`/finance/invoices/${id}/pdf`, `${i.number ?? 'draft-preview'}.pdf`).catch(setErr)}>{i.status === 'draft' ? 'Preview PDF (draft)' : 'Download PDF'}</button>
+        {i.document_sha256 && <small className="muted">Stored PDF · SHA-256 {String(i.document_sha256).slice(0, 16)}…</small>}</div>
+      {i.status === 'issued' && i.direction === 'receivable' && can('finance.post') && <SendBox id={id} defaultTo={i.counterparty_email ?? ''} label={word} onSent={(t) => { setMsg(t); d.reload(); }} onError={setErr} />}
+      {i.deliveries?.length > 0 && <><h4>Email</h4><table className="table compact"><tbody>{i.deliveries.map((m: any) => <tr key={m.id}><td>{when(m.created_at)}</td>
+        <td><Badge tone={m.delivery_status === 'delivered' ? 'ok' : m.delivery_status === 'failed' ? 'bad' : 'warn'}>{m.delivery_status}</Badge></td><td><small>{deliveryText(m)}</small></td></tr>)}</tbody></table>
+        {i.deliveries.some((m: any) => m.delivery_status === 'queued_external') && <button className="btn sm" onClick={() => d.reload()}>Refresh</button>}</>}
       <table className="table compact"><thead><tr><th>Description</th><th className="num">Qty</th><th className="num">Unit</th><th className="num">Tax</th><th className="num">Amount</th></tr></thead>
         <tbody>{i.lines.map((l: any) => <tr key={l.id}><td>{l.description}</td><td className="num">{Number(l.quantity)}</td><td className="num">{money(l.unit_price_minor, cur)}</td>
           <td className="num">{l.tax_rate_bp ? `${l.tax_rate_bp / 100}% ${money(l.line_tax_minor, cur)}` : '—'}</td><td className="num">{money(l.line_subtotal_minor, cur)}</td></tr>)}</tbody></table>
@@ -150,6 +157,23 @@ function Drawer({ id, onClose, onOpen }: { id: string; onClose: () => void; onOp
       {i.journal_entries.length > 0 && <p className="small muted">Ledger: {i.journal_entries.map((e: any) => e.memo).join(' · ')}</p>}
     </div>
   );
+}
+
+function SendBox({ id, defaultTo, label, onSent, onError }: { id: string; defaultTo: string; label: string; onSent: (msg: string) => void; onError: (e: unknown) => void }) {
+  const [to, setTo] = useState(defaultTo); const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    try {
+      const r = await api<any>(`/finance/invoices/${id}/send`, { body: { ...(to ? { to } : {}), ...(message.trim() ? { message: message.trim() } : {}) } });
+      onSent(r.delivery === 'queued_external' ? `Emailing the ${label} to ${r.recipient} with the PDF attached — the delivery result appears below.` : 'Email delivery is not configured on this installation, so nothing was sent. Download the PDF and send it another way.');
+    } catch (e) { onError(e); } finally { setBusy(false); }
+  };
+  return <Panel title={`Email this ${label} to the customer`}>
+    <div className="row wrap"><input type="email" aria-label="Send to" placeholder="customer@example.com" value={to} onChange={(e) => setTo(e.target.value)} />
+      <input aria-label="Message" placeholder="Optional message" value={message} onChange={(e) => setMessage(e.target.value)} style={{ minWidth: 260 }} />
+      <button className="btn btn-gold" disabled={busy || !to} onClick={send}>{busy ? 'Sending…' : 'Send with PDF'}</button></div>
+    <small className="muted">The stored PDF is attached exactly as issued.</small>
+  </Panel>;
 }
 
 function Aging() {
