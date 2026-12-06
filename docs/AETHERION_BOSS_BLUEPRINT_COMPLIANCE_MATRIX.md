@@ -22,9 +22,9 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | Status | Count |
 |---|---|
 | VERIFIED | 10 |
-| IMPLEMENTED | 5 |
+| IMPLEMENTED | 7 |
 | PARTIAL | 25 |
-| NOT IMPLEMENTED | 8 |
+| NOT IMPLEMENTED | 6 |
 | BLOCKED | 3 |
 | **Total requirements tracked** | **51** |
 
@@ -34,8 +34,8 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 
 | ID | Requirement | Implementation | Tables / migrations | Tests | Status | Evidence / remaining |
 |---|---|---|---|---|---|---|
-| BP-2.1 | Portfolio of operating identities | `core.routes.ts` tenant structure, businesses | `tenants`, `businesses`, `departments`, `teams` (001) | `isolation.test.ts`, `business.test.ts` | PARTIAL | Businesses per tenant work. Legal entities as a separate concept do not exist (no `legal_entities` table). |
-| BP-2.2 | Distinct legal entity / brand / unit / campaign concepts | businesses, BPO campaigns | 001, 005 | `workforce-bpo.test.ts` | PARTIAL | Legal entity and brand are not modelled separately from business. |
+| BP-2.1 | Portfolio of operating identities | `portfolio.routes.ts`, Portfolio page; tenant structure, businesses | `legal_entities`, `entity_relationships` (016); `tenants`, `businesses`, `departments`, `teams` (001) | `portfolio.test.ts` (8 tests), `isolation.test.ts`, `business.test.ts` | IMPLEMENTED | Legal entities are configured explicitly (no entities are pre-created from business names). VERIFIED when CI passes. |
+| BP-2.2 | Distinct legal entity / brand / unit / campaign concepts | legal entities; businesses = brands with an explicit operating entity; departments = units; campaigns | 001, 005, 016 | `portfolio.test.ts` (8 tests), `workforce-bpo.test.ts` | IMPLEMENTED | Brand → entity assignment is explicit and audited and never moves past records; ownership/control/management with effective dates, no cycles, ≤ 100 % ownership. VERIFIED when CI passes. |
 | BP-2.3 | Portfolio and tenant boundaries | RLS on every business table; `withTenant` | all migrations (`FORCE ROW LEVEL SECURITY`) | `isolation.test.ts`; cross-tenant checks in client-file, crm-modules, intake, esign-acceptance | VERIFIED | Cross-tenant reads/writes return 404 across CRM, agreements, intake, billing. |
 | BP-3 | BPO Help Center & external-client delivery | `workforce.routes.ts` (BPO clients, campaigns, queues), BPO client portal | 005 | `workforce-bpo.test.ts` | PARTIAL | Billable services, client invoicing and campaign profitability not built. |
 | BP-4.1 | First-party architecture, no third-party backend | `aetherion-boss/` on PostgreSQL; one migration system; CI guard `scripts/check-no-pocketbase.sh` (Appendix A) | 001–014 | CI `aetherion-boss.yml`, website workflow | VERIFIED | Appendix A. |
@@ -49,9 +49,9 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-5.1b | Invoices, credit notes, receipts, AR/AP | — | — | — | NOT IMPLEMENTED | |
 | BP-5.1c | Fees and settlements (debt programs) | `crmops.routes.ts` billing, `clientfile.routes.ts` | `settlement_offers` (009, 011, 012) | `crm-modules.test.ts` | VERIFIED | Earned → eligible → recorded → verified (four-eyes) → collected → reconciled through payments + ledger. |
 | BP-5.1d | Tax classification, intercompany, cost attribution, auditor access, exports | auditor role | — | — | PARTIAL | Auditor read-only role only. |
-| BP-5.2 | Legal-entity / profitability / consolidated reporting | — | — | — | NOT IMPLEMENTED | Depends on BP-2.1. |
+| BP-5.2 | Legal-entity / profitability / consolidated reporting | entity books (`/portfolio/entities/:id/books`), consolidated view (`/portfolio/consolidated`) | 016 | `portfolio.test.ts` (8 tests) | PARTIAL | Built: each entity's own book and trial balance; derived consolidated view per currency (no conversion), intercompany listed and not eliminated. Not built: business/vertical/campaign profitability, consolidation/elimination rules (need accounting design). |
 | BP-5.3 | Currency integrity | single-currency guard in `createPayment` | `ledger_accounts.currency` | `hardening.test.ts` | PARTIAL | Mixing currencies refused (verified); multi-currency books and FX records not built. |
-| BP-5.4 | Separate fund flows per entity | — | — | — | NOT IMPLEMENTED | Needs legal entities + merchant accounts. |
+| BP-5.4 | Separate fund flows per entity | payments carry their legal entity (explicit or from the brand); postings go only to that entity's book; DB refuses cross-book journal lines | 016 | `portfolio.test.ts` (8 tests) | PARTIAL | Built: entity attribution, per-book currency, intercompany flag. Not built: merchant accounts per entity (no payment provider connected). |
 | BP-6.2 | Provider-independent Payment Core | internal payments + ledger | 001 | `finance-sentinel.test.ts` | PARTIAL | Registry, provider configuration, orchestration not built. |
 | BP-6.3/6.5/6.7 | Provider adapters, webhooks, recurring billing | — | — | — | BLOCKED | No provider approved (§6.10). |
 | BP-6.4 | Normalized transaction lifecycle | `TRANSITIONS` in `finance/service.ts` | `payments`, `payment_events` | `finance-sentinel`, `crm-modules` | PARTIAL | No provider references, legal entity or merchant fields. |
@@ -63,7 +63,7 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | ID | Requirement | Implementation | Tables / migrations | Tests | Status | Evidence / remaining |
 |---|---|---|---|---|---|---|
 | BP-7.1 | CRM & customer accounts | `business.routes.ts`, `clientfile.routes.ts`, `crmops.routes.ts`, `intake.routes.ts`; `CRM.tsx`, `ClientFile.tsx` | 001, 007, 009–013 | `cases-crm`, `client-file`, `crm-modules`, `intake`, `business` | PARTIAL | Leads, client files, accounts, cases, activities, assignment, consent, audit verified. No opportunity entity. |
-| BP-7.2 | Multi-company portfolio management | tenants/businesses | 001 | `isolation.test.ts` | PARTIAL | See BP-2.1. |
+| BP-7.2 | Multi-company portfolio management | Portfolio page (entities, brands → entity, ownership, books, consolidated) | 016 | `portfolio.test.ts` (8 tests), `isolation.test.ts` | PARTIAL | Built: see BP-2.1/2.2/5.2. Not built: delegated access across entities, projects, accountant/auditor entity-scoped access. |
 | BP-7.3 | BPO client & campaign management | `workforce.routes.ts` | 005 | `workforce-bpo.test.ts` | PARTIAL | See BP-3. |
 | BP-7.4a | Templates, versioned, hashed source | `agreements/service.ts` `importTemplate` | `agreement_templates` (004) | `agreements.test.ts` | VERIFIED | Source SHA-256 verified; 25-page PDF. |
 | BP-7.4b | Packets, frozen content, encrypted values | `createPacket` | `agreement_packets` | `agreements.test.ts` | VERIFIED | Snapshot hash; values encrypted and masked. |
@@ -191,3 +191,18 @@ All values entered by staff were marked TEST (test SSN 987-65-4321, test address
 | Preservation | Company countersignature → `completed`; signed PDF 612,442 bytes; SHA-256 `839f12f79882b0d7e34047837aa662006cfb34cb59e0a012624d5ff11f371b76` — the file downloaded by the administrator hashes to exactly this value. |
 | Audit | Event chain intact (17 events: created, link issued, email delivered, viewed, consent, 11 signature marks, completed); CRM timeline Draft → Pending Signature → Sent → Signed. |
 | Access control | Re-used link, forged link, tampered link: 401. Staff packet, signed PDF and CRM without a login: 401. |
+
+## Appendix F — Legal Entity and Portfolio Architecture: UI run (2026-12-05)
+
+Local test copy, production mode, migration 016 applied to an existing database (existing accounts, payments and
+agreements kept). All entities below are TEST data created through the Portfolio page.
+
+| Step | Result |
+|---|---|
+| Create two legal entities through the form | "TEST Parent Holdings LLC" (tax ID shown only as `•••• 0123`) and "TEST Student Loan Services LLC", each with its own USD book. |
+| Ownership | Parent owns 100 % of the subsidiary — recorded; subsidiary *controls* parent — refused: "This relationship would create an ownership/control cycle". |
+| Brand → entity | "Student Loans Solutions" assigned to the subsidiary; message confirms past records stay in their book. |
+| Payment from the Finance page | New "Book" selector (General book + both entities); TEST-PORTFOLIO-001 $499.00 recorded into the subsidiary's book, authorized, captured. |
+| Entity books | Subsidiary: revenue $499.00, trial balance balanced; parent: $0. |
+| Consolidated view | USD: 2 books, revenue $499.00; per-entity rows separate; basis text states nothing is merged or converted. |
+| Defect found and fixed | Relationship form defaulted to the UTC date (showed "future" in the evening); now uses the local date. |

@@ -252,7 +252,11 @@ platformRouter.post('/sunstudio/memory/write', requireTenant, requirePerm('ai.us
 platformRouter.get('/sunstudio/tools', (_req, res) => res.json(Object.entries(TOOLS).map(([k, t]) => ({ tool: k, description: t.description, permission: t.permission, mode: t.mode }))));
 
 // ═════════ FINANCE ═════════
-platformRouter.get('/finance/accounts', requireTenant, requirePerm('finance.read'), ah(async (req, res) => res.json(await withTenant(req.principal!.tenantId!, (db) => balances(db, req.principal!.tenantId!)))));
+/** ?entity=<legal entity id> for that entity's own book; omitted = the tenant's general book. */
+platformRouter.get('/finance/accounts', requireTenant, requirePerm('finance.read'), ah(async (req, res) => {
+  const entity = req.query.entity ? z.string().uuid().parse(req.query.entity) : null;
+  res.json(await withTenant(req.principal!.tenantId!, (db) => balances(db, req.principal!.tenantId!, entity)));
+}));
 platformRouter.get('/finance/entries', requireTenant, requirePerm('finance.read'), ah(async (req, res) => {
   res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
     `SELECT e.*, (SELECT json_agg(json_build_object('code', a.code, 'name', a.name, 'debit_minor', l.debit_minor, 'credit_minor', l.credit_minor)) FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id WHERE l.entry_id = e.id) lines,
@@ -276,7 +280,8 @@ platformRouter.get('/finance/payments', requireTenant, requirePerm('finance.read
 }));
 platformRouter.post('/finance/payments', requireTenant, requirePerm('finance.post'), ah(async (req, res) => {
   const b = z.object({ reference: z.string().min(1).max(120), direction: z.enum(['inbound', 'outbound']), amount_minor: z.number().int().positive().max(1e13),
-    currency: z.string().length(3), counterparty: z.string().min(1).max(200), idempotency_key: z.string().min(8).max(120) }).parse(req.body);
+    currency: z.string().length(3), counterparty: z.string().min(1).max(200), idempotency_key: z.string().min(8).max(120),
+    legal_entity_id: z.string().uuid().nullish(), business_id: z.string().uuid().nullish(), counterparty_entity_id: z.string().uuid().nullish() }).parse(req.body);
   const r = await withTenant(req.principal!.tenantId!, (db) => createPayment(db, req.principal!, b));
   res.status(r.replayed ? 200 : 201).json(r);
 }));

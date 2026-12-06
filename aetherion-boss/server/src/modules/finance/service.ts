@@ -16,16 +16,27 @@ export const DEFAULT_CHART = [
   ['5000', 'Operating Expenses', 'expense'], ['5100', 'Commissions Expense', 'expense'], ['5200', 'Refunds & Chargebacks', 'expense'],
 ] as const;
 
-export async function ensureChart(db: Db, tenantId: string) {
+/** Books: each legal entity has its own chart of accounts in its functional currency; entityId null = the tenant's
+ *  general book (records not yet attributed to an entity). The database refuses a journal line in another book. */
+export async function ensureChart(db: Db, tenantId: string, entityId: string | null = null) {
+  const currency = entityId
+    ? (await db.query(`SELECT functional_currency FROM legal_entities WHERE id = $1`, [entityId])).rows[0]?.functional_currency
+    : 'USD';
+  if (!currency) throw notFound('Legal entity not found');
   for (const [code, name, type] of DEFAULT_CHART) {
-    await db.query(`INSERT INTO ledger_accounts (tenant_id, code, name, type) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, code) DO NOTHING`, [tenantId, code, name, type]);
+    await db.query(
+      `INSERT INTO ledger_accounts (tenant_id, legal_entity_id, code, name, type, currency)
+       SELECT $1, $2, $3, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM ledger_accounts WHERE tenant_id = $1 AND legal_entity_id IS NOT DISTINCT FROM $2 AND code = $3)
+       ON CONFLICT DO NOTHING`,
+      [tenantId, entityId, code, name, type, currency]);
   }
 }
 
 export interface LineIn { account_code: string; debit_minor?: number; credit_minor?: number }
 
 export async function postEntry(db: Db, tenantId: string, actor: { type: 'user' | 'system' | 'agent'; id: string; userId?: string | null },
-  input: { memo: string; period?: string; lines: LineIn[]; idempotency_key?: string; reversal_of?: string; approval_id?: string }) {
+  input: { memo: string; period?: string; lines: LineIn[]; idempotency_key?: string; reversal_of?: string; approval_id?: string; entity_id?: string | null }) {
+  const entityId = input.entity_id ?? null;
   if (input.idempotency_key) {
     const ex = await db.query(`SELECT id FROM journal_entries WHERE tenant_id = $1 AND idempotency_key = $2`, [tenantId, input.idempotency_key]);
     if (ex.rowCount) return { id: ex.rows[0].id as string, replayed: true };
@@ -34,38 +45,40 @@ export async function postEntry(db: Db, tenantId: string, actor: { type: 'user' 
   const d = input.lines.reduce((s, l) => s + (l.debit_minor ?? 0), 0);
   const c = input.lines.reduce((s, l) => s + (l.credit_minor ?? 0), 0);
   if (d !== c || d <= 0) throw new AppError(422, 'unbalanced', `Debits (${d}) must equal credits (${c}) and be positive`);
-  await ensureChart(db, tenantId);
+  await ensureChart(db, tenantId, entityId);
   const period = input.period ?? new Date().toISOString().slice(0, 7);
   const e = await db.query(
-    `INSERT INTO journal_entries (tenant_id, memo, period, reversal_of, idempotency_key, approval_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-    [tenantId, input.memo, period, input.reversal_of ?? null, input.idempotency_key ?? null, input.approval_id ?? null, actor.userId ?? null]);
+    `INSERT INTO journal_entries (tenant_id, legal_entity_id, memo, period, reversal_of, idempotency_key, approval_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [tenantId, entityId, input.memo, period, input.reversal_of ?? null, input.idempotency_key ?? null, input.approval_id ?? null, actor.userId ?? null]);
   for (const l of input.lines) {
-    const acc = await db.query(`SELECT id FROM ledger_accounts WHERE tenant_id = $1 AND code = $2`, [tenantId, l.account_code]);
+    const acc = await db.query(`SELECT id FROM ledger_accounts WHERE tenant_id = $1 AND legal_entity_id IS NOT DISTINCT FROM $3 AND code = $2`, [tenantId, l.account_code, entityId]);
     if (!acc.rowCount) throw badRequest(`Unknown account ${l.account_code}`);
     await db.query(`INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit_minor, credit_minor) VALUES ($1,$2,$3,$4,$5)`,
       [tenantId, e.rows[0].id, acc.rows[0].id, l.debit_minor ?? 0, l.credit_minor ?? 0]);
   }
   await db.query('SET CONSTRAINTS journal_balanced IMMEDIATE'); // surface imbalance now, not at commit
-  await audit(db, { tenantId, actorType: actor.type, actorId: actor.id, action: 'finance.journal.posted', targetType: 'journal_entry', targetId: e.rows[0].id, detail: { memo: input.memo, total_minor: d } });
+  await audit(db, { tenantId, actorType: actor.type, actorId: actor.id, action: 'finance.journal.posted', targetType: 'journal_entry', targetId: e.rows[0].id, detail: { memo: input.memo, total_minor: d, legal_entity_id: entityId } });
   bus.publish({ tenantId, type: 'finance.posted', payload: { entry_id: e.rows[0].id, total_minor: d } });
   return { id: e.rows[0].id as string, replayed: false };
 }
 
 export async function reverseEntry(db: Db, p: Principal, entryId: string, approvalId?: string) {
   const lines = await db.query(
-    `SELECT a.code, jl.debit_minor, jl.credit_minor, je.memo FROM journal_lines jl JOIN ledger_accounts a ON a.id = jl.account_id
+    `SELECT a.code, jl.debit_minor, jl.credit_minor, je.memo, je.legal_entity_id FROM journal_lines jl JOIN ledger_accounts a ON a.id = jl.account_id
       JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.entry_id = $1`, [entryId]);
   if (!lines.rowCount) throw notFound('Journal entry not found');
   return postEntry(db, p.tenantId!, { type: 'user', id: p.userId, userId: p.userId }, {
-    memo: `Reversal of: ${lines.rows[0].memo}`, reversal_of: entryId, approval_id: approvalId, idempotency_key: `reversal:${entryId}`,
+    memo: `Reversal of: ${lines.rows[0].memo}`, reversal_of: entryId, approval_id: approvalId, idempotency_key: `reversal:${entryId}`, entity_id: lines.rows[0].legal_entity_id,
     lines: lines.rows.map((l) => ({ account_code: l.code, debit_minor: l.credit_minor, credit_minor: l.debit_minor })),
   });
 }
 
-export async function balances(db: Db, tenantId: string) {
+/** Account balances of ONE book: a legal entity's, or (entityId null) the tenant's general book. Books are never mixed. */
+export async function balances(db: Db, tenantId: string, entityId: string | null = null) {
   const r = await db.query(
     `SELECT a.code, a.name, a.type, a.currency, coalesce(sum(jl.debit_minor),0)::bigint debit_minor, coalesce(sum(jl.credit_minor),0)::bigint credit_minor
-       FROM ledger_accounts a LEFT JOIN journal_lines jl ON jl.account_id = a.id WHERE a.tenant_id = $1 GROUP BY a.id ORDER BY a.code`, [tenantId]);
+       FROM ledger_accounts a LEFT JOIN journal_lines jl ON jl.account_id = a.id
+      WHERE a.tenant_id = $1 AND a.legal_entity_id IS NOT DISTINCT FROM $2 GROUP BY a.id ORDER BY a.code`, [tenantId, entityId]);
   return r.rows.map((x) => ({ ...x, balance_minor: ['asset', 'expense'].includes(x.type) ? x.debit_minor - x.credit_minor : x.credit_minor - x.debit_minor }));
 }
 
@@ -85,18 +98,45 @@ export const APPROVAL_REQUIRED = new Set(['refunded', 'reversed', 'paid_out']);
 /** Accounts the payment state machine posts into (see transitionPayment). */
 const PAYMENT_ACCOUNTS = ['1000', '1100', '2100', '4000', '5000', '5200'];
 
-export async function createPayment(db: Db, p: Principal, input: { reference: string; direction: 'inbound' | 'outbound'; amount_minor: number; currency: string; counterparty: string; idempotency_key: string }) {
+export interface PaymentIn {
+  reference: string; direction: 'inbound' | 'outbound'; amount_minor: number; currency: string; counterparty: string; idempotency_key: string;
+  /** Book the payment belongs to: explicit, or derived from the business (brand) it was for. Both given → must agree. */
+  legal_entity_id?: string | null; business_id?: string | null;
+  /** Intercompany: the other legal entity of this tenant on the other side of the payment. */
+  counterparty_entity_id?: string | null;
+}
+
+export async function createPayment(db: Db, p: Principal, input: PaymentIn) {
   const ex = await db.query(`SELECT * FROM payments WHERE tenant_id = $1 AND idempotency_key = $2`, [p.tenantId, input.idempotency_key]);
   if (ex.rowCount) return { payment: ex.rows[0], replayed: true };
-  // Never mix currencies in one set of books: a payment must be in the currency of the accounts it will post into.
+  // Which legal entity's books: explicit, or the operating entity of the business. Never inferred from names.
+  let entityId = input.legal_entity_id ?? null;
+  if (input.business_id) {
+    const biz = (await db.query(`SELECT legal_entity_id FROM businesses WHERE id = $1`, [input.business_id])).rows[0];
+    if (!biz) throw badRequest('Business not found in this tenant');
+    if (entityId && biz.legal_entity_id && biz.legal_entity_id !== entityId) throw new AppError(409, 'entity_mismatch', 'This business is operated by a different legal entity than the one selected');
+    entityId = entityId ?? biz.legal_entity_id ?? null;
+  }
+  if (entityId) {
+    const ent = (await db.query(`SELECT status FROM legal_entities WHERE id = $1`, [entityId])).rows[0];
+    if (!ent) throw badRequest('Legal entity not found in this tenant');
+    if (ent.status !== 'active') throw new AppError(409, 'entity_inactive', 'This legal entity is inactive and cannot record new payments');
+  }
+  if (input.counterparty_entity_id) {
+    if (input.counterparty_entity_id === entityId) throw badRequest('An intercompany payment needs two different legal entities');
+    if (!(await db.query(`SELECT 1 FROM legal_entities WHERE id = $1`, [input.counterparty_entity_id])).rowCount) throw badRequest('Counterparty entity not found in this tenant');
+  }
+  // Never mix currencies in one set of books: a payment must be in the currency of the book it will post into.
   const cur = input.currency.toUpperCase();
-  const books = [...new Set((await db.query(`SELECT currency FROM ledger_accounts WHERE code = ANY($1::text[])`, [PAYMENT_ACCOUNTS])).rows.map((r) => String(r.currency).trim()))];
+  const bookCurrency = entityId ? (await db.query(`SELECT functional_currency FROM legal_entities WHERE id = $1`, [entityId])).rows[0].functional_currency.trim() : null;
+  const books = bookCurrency ? [bookCurrency]
+    : [...new Set((await db.query(`SELECT currency FROM ledger_accounts WHERE legal_entity_id IS NULL AND code = ANY($1::text[])`, [PAYMENT_ACCOUNTS])).rows.map((r) => String(r.currency).trim()))];
   if (books.length && books.some((c) => c !== cur))
-    throw new AppError(422, 'currency_not_supported', `This ledger keeps its books in ${books.join('/')}. A ${cur} payment cannot be posted into ${books.join('/')} accounts — record it in ${books[0]} or set up a ${cur} ledger first.`);
+    throw new AppError(422, 'currency_not_supported', `${bookCurrency ? 'This legal entity keeps its books' : 'This ledger keeps its books'} in ${books.join('/')}. A ${cur} payment cannot be posted into ${books.join('/')} accounts — record it in ${books[0]} or use an entity whose books are in ${cur}.`);
   const r = await db.query(
-    `INSERT INTO payments (tenant_id, reference, direction, amount_minor, currency, counterparty, state, idempotency_key, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,'initiated',$7,$8) RETURNING *`,
-    [p.tenantId, input.reference, input.direction, input.amount_minor, input.currency.toUpperCase(), input.counterparty, input.idempotency_key, p.userId]);
+    `INSERT INTO payments (tenant_id, reference, direction, amount_minor, currency, counterparty, state, idempotency_key, created_by, legal_entity_id, business_id, counterparty_entity_id)
+     VALUES ($1,$2,$3,$4,$5,$6,'initiated',$7,$8,$9,$10,$11) RETURNING *`,
+    [p.tenantId, input.reference, input.direction, input.amount_minor, cur, input.counterparty, input.idempotency_key, p.userId, entityId, input.business_id ?? null, input.counterparty_entity_id ?? null]);
   await db.query(`INSERT INTO payment_events (tenant_id, payment_id, from_state, to_state, actor_type, actor_id, note) VALUES ($1,$2,NULL,'initiated','user',$3,'recorded')`, [p.tenantId, r.rows[0].id, p.userId]);
   await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'finance.payment.initiated', targetType: 'payment', targetId: r.rows[0].id, detail: { amount_minor: input.amount_minor, currency: input.currency } });
   bus.publish({ tenantId: p.tenantId, type: 'payment.event', payload: { state: 'initiated', amount_minor: input.amount_minor } });
@@ -129,7 +169,7 @@ export async function transitionPayment(db: Db, actor: { tenantId: string; type:
     [actor.tenantId, paymentId, pay.state, to, actor.type, actor.id, opts.approvalId ?? null, opts.note ?? null]);
   // Ledger recognition of internal records (idempotent per payment+state)
   const amt = Number(pay.amount_minor); const actorRef = { type: actor.type, id: actor.id, userId: actor.type === 'user' ? actor.id : null } as const;
-  const post = (memo: string, dr: string, cr: string) => postEntry(db, actor.tenantId, actorRef, { memo: `${memo} — ${pay.reference}`, idempotency_key: `payment:${paymentId}:${to}`, approval_id: opts.approvalId,
+  const post = (memo: string, dr: string, cr: string) => postEntry(db, actor.tenantId, actorRef, { memo: `${memo} — ${pay.reference}`, idempotency_key: `payment:${paymentId}:${to}`, approval_id: opts.approvalId, entity_id: pay.legal_entity_id,
     lines: [{ account_code: dr, debit_minor: amt }, { account_code: cr, credit_minor: amt }] });
   if (pay.direction === 'inbound' && to === 'captured') await post('Payment captured', '1100', '4000');
   if (pay.direction === 'inbound' && to === 'settled') await post('Payment settled', '1000', '1100');
@@ -149,5 +189,10 @@ export async function reconciliation(db: Db, tenantId: string) {
   const keys = new Set((await db.query(`SELECT idempotency_key FROM journal_entries WHERE tenant_id = $1 AND idempotency_key LIKE 'payment:%'`, [tenantId])).rows.map((r) => r.idempotency_key));
   const missing = ev.rows.filter((e) => expected[e.direction].includes(e.to_state) && !keys.has(`payment:${e.payment_id}:${e.to_state}`));
   const tb = await db.query(`SELECT coalesce(sum(debit_minor),0)::bigint d, coalesce(sum(credit_minor),0)::bigint c FROM journal_lines WHERE tenant_id = $1`, [tenantId]);
-  return { trial_balance_balanced: tb.rows[0].d === tb.rows[0].c, total_debits_minor: tb.rows[0].d, total_credits_minor: tb.rows[0].c, payment_events_checked: ev.rowCount, missing_postings: missing };
+  // Each book must balance on its own (a balanced total could hide offsetting errors between entities).
+  const perBook = (await db.query(
+    `SELECT je.legal_entity_id, coalesce(sum(jl.debit_minor),0)::bigint d, coalesce(sum(jl.credit_minor),0)::bigint c
+       FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.tenant_id = $1 GROUP BY je.legal_entity_id`, [tenantId])).rows
+    .map((b) => ({ legal_entity_id: b.legal_entity_id, balanced: b.d === b.c, debits_minor: b.d, credits_minor: b.c }));
+  return { trial_balance_balanced: tb.rows[0].d === tb.rows[0].c && perBook.every((b) => b.balanced), total_debits_minor: tb.rows[0].d, total_credits_minor: tb.rows[0].c, books: perBook, payment_events_checked: ev.rowCount, missing_postings: missing };
 }

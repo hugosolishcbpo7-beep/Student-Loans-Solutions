@@ -16,6 +16,10 @@
 >   bound Service Agreement → email through the business's own mail server → public signing link → signature → preserved
 >   PDF → CRM agreement status → administrator retrieval) is built and was run end to end live; see the compliance
 >   matrix (BP-7.4g, 7.4j–l, Appendix E) for evidence and remaining gaps (reminders, SMS, legal source packet).
+> - **Legal Entity and Portfolio Architecture (2026-12-05):** legal entities (separate from brands and units), explicit
+>   brand → operating-entity assignment, ownership with effective dates, a separate book per entity (database-enforced),
+>   payments attributed to entity books, and a derived consolidated view (per currency, intercompany not eliminated).
+>   No entities are pre-created from business names. See the compliance matrix (BP-2.1, 2.2, 5.2, 5.4, 7.2, Appendix F).
 > - The owner confirmed (2026-12-05) that the retired system held no real customer records, so no data migration is
 >   required; the one-time import tooling has been removed. CI (`scripts/check-no-pocketbase.sh`) fails if it, its SDK,
 >   a second database or a second migration system ever returns. Nothing is deployed from this branch without owner approval.

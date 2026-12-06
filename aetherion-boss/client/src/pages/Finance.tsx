@@ -70,14 +70,21 @@ function EntryForm({ accounts, onDone }: { accounts: any[]; onDone: () => void }
 }
 
 function PaymentForm({ onDone }: { onDone: () => void }) {
-  const [f, setF] = useState({ reference: '', direction: 'inbound', amount: '', currency: 'USD', counterparty: '' }); const [err, setErr] = useState<unknown>(null);
-  const create = async () => { setErr(null); try { await api('/finance/payments', { body: { reference: f.reference, direction: f.direction, amount_minor: Math.round(Number(f.amount) * 100), currency: f.currency, counterparty: f.counterparty, idempotency_key: crypto.randomUUID() } }); setF({ ...f, reference: '', amount: '', counterparty: '' }); onDone(); } catch (e) { setErr(e); } };
+  const [f, setF] = useState({ reference: '', direction: 'inbound', amount: '', currency: 'USD', counterparty: '', legal_entity_id: '', counterparty_entity_id: '' }); const [err, setErr] = useState<unknown>(null);
+  const entities = useLoad<any[]>(() => api<any[]>('/portfolio/entity-options').catch(() => []));
+  const active = (entities.data ?? []).filter((e) => e.status === 'active');
+  const create = async () => { setErr(null); try { await api('/finance/payments', { body: { reference: f.reference, direction: f.direction, amount_minor: Math.round(Number(f.amount) * 100), currency: f.currency, counterparty: f.counterparty, idempotency_key: crypto.randomUUID(),
+    legal_entity_id: f.legal_entity_id || null, counterparty_entity_id: f.counterparty_entity_id || null } }); setF({ ...f, reference: '', amount: '', counterparty: '', counterparty_entity_id: '' }); onDone(); } catch (e) { setErr(e); } };
   return <div className="row wrap">
+    {active.length > 0 && <select aria-label="Book (legal entity)" value={f.legal_entity_id} onChange={(e) => { const ent = active.find((x) => x.id === e.target.value); setF({ ...f, legal_entity_id: e.target.value, currency: ent ? ent.functional_currency : f.currency, counterparty_entity_id: '' }); }}>
+      <option value="">General book</option>{active.map((e) => <option key={e.id} value={e.id}>{e.legal_name} ({e.functional_currency})</option>)}</select>}
     <input placeholder="Reference (e.g. INV-1001)" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
     <select aria-label="Direction" value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value })}><option>inbound</option><option>outbound</option></select>
     <input type="number" step="0.01" placeholder="Amount" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
     <input style={{ width: 70 }} value={f.currency} maxLength={3} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} aria-label="Currency" />
     <input placeholder="Counterparty" value={f.counterparty} onChange={(e) => setF({ ...f, counterparty: e.target.value })} />
+    {active.length > 1 && <select aria-label="Intercompany with" value={f.counterparty_entity_id} onChange={(e) => setF({ ...f, counterparty_entity_id: e.target.value })}>
+      <option value="">Not intercompany</option>{active.filter((e) => e.id !== f.legal_entity_id).map((e) => <option key={e.id} value={e.id}>Intercompany with {e.legal_name}</option>)}</select>}
     <button className="btn btn-gold" disabled={!f.reference || !f.amount || !f.counterparty} onClick={create}>Record payment</button>
     <ErrorNote error={err} />
   </div>;

@@ -154,7 +154,7 @@ crmOpsRouter.get('/crm/billing', requirePerm('finance.read'), ah(async (req, res
 
 /** Lock the settlement and its fee payment; shared by the fee-payment steps. */
 async function feeContext(db: Db, offerId: string) {
-  const o = (await db.query(`SELECT o.*, d.creditor_name, l.first_name, l.last_name, l.client_seq FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
+  const o = (await db.query(`SELECT o.*, d.creditor_name, l.first_name, l.last_name, l.client_seq, l.business_id lead_business_id FROM settlement_offers o JOIN client_debts d ON d.id = o.debt_id JOIN leads l ON l.id = o.lead_id
     WHERE o.id = $1 FOR UPDATE OF o`, [offerId])).rows[0];
   if (!o) throw notFound('Settlement not found');
   if (o.status !== 'accepted' || !(o.fee_minor > 0)) throw conflict('There is no fee on this settlement');
@@ -175,7 +175,8 @@ crmOpsRouter.post('/crm/offers/:offerId/fee-payment', requirePerm('finance.post'
     if (b.received_on < iso(o.first_payment_made_on)) throw badRequest('The fee cannot be received before the client\'s first settlement payment');
     const { createPayment } = await import('./finance/service.js');
     const r = await createPayment(db, p, { reference: `FEE ${clientNo(o.client_seq)} ${b.method.toUpperCase()} ${b.reference}`.slice(0, 120), direction: 'inbound', amount_minor: o.fee_minor,
-      currency: 'USD', counterparty: `${o.first_name} ${o.last_name}`.trim(), idempotency_key: `crm-fee:${offerId}` });
+      currency: 'USD', counterparty: `${o.first_name} ${o.last_name}`.trim(), idempotency_key: `crm-fee:${offerId}`,
+      business_id: o.lead_business_id ?? null });   // booked to the legal entity that operates the client's business (if assigned)
     await db.query(`UPDATE settlement_offers SET fee_payment_id = $2 WHERE id = $1`, [offerId, r.payment.id]);
     await activity(db, p, o.lead_id, 'settlement', `Fee payment of ${fmt(o.fee_minor)} recorded for the ${o.creditor_name} settlement (${b.method}, received ${b.received_on}) — awaiting verification`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.fee.payment_recorded', targetType: 'settlement_offer', targetId: offerId, detail: { payment_id: r.payment.id, method: b.method, received_on: b.received_on } });
