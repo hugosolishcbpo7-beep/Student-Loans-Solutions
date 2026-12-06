@@ -468,3 +468,9 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .cf-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 14px; margin: 0; }
 .cf-kv dt { color: var(--muted); font-size: 12px; } .cf-kv dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .slf-extra h3 { margin: 14px 0 4px; font-size: 16px; }
+
+/* Client file: payment cards, email, agreement information, service agreement panel */
+.cc-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.email-body { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 8px 10px; background: rgba(139, 154, 192, .08); border-radius: 6px; }
+.service-info .custom-section { margin-bottom: 10px; }
+.sa-panel { margin-bottom: 12px; } .sa-panel .btn-link { margin-right: 10px; }

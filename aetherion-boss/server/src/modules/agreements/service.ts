@@ -83,13 +83,15 @@ export function loadSlfTemplateAssets() {
   };
 }
 
-/** Installs the current Student Loans Solutions agreement as the newest approved version and retires every older version,
+/** Installs the current Student Loans Solutions agreement (PDF + field map + disclosures) as the newest approved version and
+ *  retires every older version,
  *  so only one agreement can be used for new packets. Idempotent. Existing packets keep their own frozen copy of the
  *  template they were created from (source document + SHA-256), so signed agreements stay verifiable. */
 export async function installSlfTemplate(db: Db, tenantId: string, businessId: string | null, userId: string | null) {
   const a = loadSlfTemplateAssets();
   const want = sha256(a.pdf);
-  let cur = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $3 AND key = $1 AND source_sha256 = $2 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [SLF_TEMPLATE_KEY, want, tenantId])).rows[0];
+  let cur = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $3 AND key = $1 AND source_sha256 = $2 AND definition = $4::jsonb AND disclosures = $5::jsonb AND status = 'approved' ORDER BY version DESC LIMIT 1`,
+    [SLF_TEMPLATE_KEY, want, tenantId, JSON.stringify(a.definition), JSON.stringify(a.disclosures)])).rows[0];
   const installed = !cur;
   if (!cur) cur = await importTemplate(db, tenantId, { key: SLF_TEMPLATE_KEY, name: SLF_TEMPLATE_NAME, business_id: businessId, pdf: a.pdf, definition: a.definition, disclosures: a.disclosures, userId, approve: true });
   const retired = (await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE tenant_id = $3 AND key = $1 AND id <> $2 AND status <> 'retired' RETURNING version`, [SLF_TEMPLATE_KEY, cur.id, tenantId])).rows.map((r) => r.version);
@@ -108,6 +110,9 @@ export const packetInput = z.object({
   company_signer_user_id: z.string().uuid().optional(),
 });
 
+/** Card-number checksum (Luhn), 13–19 digits. */
+export const luhn = (n: string) => /^\d{13,19}$/.test(n) && [...n].reverse().reduce((sum, ch, i) => { let d = Number(ch); if (i % 2) { d *= 2; if (d > 9) d -= 9; } return sum + d; }, 0) % 10 === 0;
+
 function validateValues(def: TemplateDef, values: Record<string, string>) {
   const errors: Record<string, string> = {};
   const known = new Map(def.merge_fields.map((f) => [f.key, f]));
@@ -122,6 +127,7 @@ function validateValues(def: TemplateDef, values: Record<string, string>) {
     if (f.type === 'number' && !/^\d+$/.test(v)) errors[f.key] = 'whole number';
     if (f.type === 'yesno' && !/^(yes|no)$/i.test(v)) errors[f.key] = 'Yes or No';
     if (f.type === 'phone' && !/^\+?[0-9 ()\-.]{7,20}$/.test(v)) errors[f.key] = 'invalid phone';
+    if (f.type === 'card' && !luhn(v.replace(/[\s-]/g, ''))) errors[f.key] = 'not a valid card number';
   }
   if (Object.keys(errors).length) throw new AppError(400, 'validation_failed', 'Agreement fields are incomplete or invalid', errors);
 }

@@ -285,8 +285,13 @@ Support monthly and annual subscriptions, authorized trials, upgrades, downgrade
 
 ### 6.8 Security, PCI boundary and credentials
 
-- Never store raw card numbers or CVV values in Aetherion BOSS.
-- Do not collect card details through ordinary application forms.
+- Never store CVV values in Aetherion BOSS (PCI DSS 3.3.1), in any form.
+- **Owner decision (2026-12-06), Student Loans Solutions:** the client's full payment-card number is collected on the client
+  file, stored encrypted (AES-256-GCM bound to the card record), shown masked, revealed only with `crm.pii` plus a recorded
+  reason (audited), and printed on the signed service agreement's card authorization page; the card is also to be vaulted
+  with the payment processor once one is connected. The owner accepted the resulting PCI DSS obligations (cardholder data is
+  stored, so SAQ D–level controls, scans and assessment apply). The CVV is entered only with the processor at charge time.
+- Outside that decision, do not collect card details through ordinary application forms.
 - Use provider-hosted checkout or provider-approved tokenized components.
 - Keep secret keys, webhook secrets, OAuth refresh tokens, and sensitive merchant credentials server-side and encrypted at rest with managed key rotation.
 - Never expose secrets in browser bundles, localStorage, logs, Git, tests, or client-visible API responses.
@@ -411,7 +416,7 @@ These are permanent constraints across the platform:
 10. **Backup and recovery.** Backups must be automated, encrypted, access-controlled, retained, and restore-tested.
 11. **No production deployment without explicit authorization.** Engineering approval to change a feature branch is not production deployment approval.
 12. **Local-first operations.** Local databases, encrypted local object storage, local job execution, and self-hosted communications services are the default. Optional external connectors are not required for core platform operation and require explicit approval.
-13. **No card data storage.** Aetherion BOSS must not store raw card numbers or CVV values; use provider-hosted or provider-approved tokenized collection.
+13. **Card data.** Aetherion BOSS never stores CVV values. Raw card numbers are stored only under the owner decision recorded in §6.8 (2026-12-06: encrypted, masked, audited reveal, printed on the signed service agreement); everywhere else use provider-hosted or provider-approved tokenized collection.
 14. **Privacy and workforce monitoring.** Employee monitoring, call recording, screenshots, and speech processing must be disclosed, policy-governed, access-controlled, and reviewed for applicable law.
 
 ## 10. Technology baseline and version verification

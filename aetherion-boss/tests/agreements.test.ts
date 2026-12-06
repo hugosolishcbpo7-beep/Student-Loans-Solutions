@@ -40,10 +40,11 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     const other = await makeUser(ctx.demoId, 'tenant_admin');
     expect((await other.agent.get('/api/agreements/templates')).body).toEqual([]);
   });
-  it('refuses prohibited fields (FSA password, card number) and validates required ones', async () => {
-    const bad = await admin.post('/api/agreements/packets').send(body({ values: { ...values, fsa_password: 'hunter2', card_number: '4111111111111111' } }));
+  it('refuses prohibited fields (FSA password, CVV) and validates required ones', async () => {
+    // Owner decision 2026-12-06: the card number is an agreement field (Luhn-checked); the CVV and FSA password never are.
+    const bad = await admin.post('/api/agreements/packets').send(body({ values: { ...values, fsa_password: 'hunter2', cvv: '123', card_number: '4111111111111112' } }));
     expect(bad.status).toBe(400);
-    expect(Object.keys(bad.body.error.details)).toEqual(expect.arrayContaining(['fsa_password', 'card_number']));
+    expect(bad.body.error.details).toMatchObject({ fsa_password: expect.any(String), cvv: expect.any(String), card_number: 'not a valid card number' });
     const missing = await admin.post('/api/agreements/packets').send(body({ values: { client_full_name: 'X' } }));
     expect(missing.body.error.details.client_id).toBe('required');
   });
@@ -147,7 +148,7 @@ describe('Agreement Center — template fidelity & full CRM flow', () => {
     expect(def.signature_points.filter((p: any) => p.role === 'client').length).toBe(12);
     expect(def.signature_points.filter((p: any) => p.role === 'company').length).toBe(1);
     expect(def.not_signed.map((n: any) => n.id)).toEqual(['notice_of_cancellation']);
-    expect(def.merge_fields.length).toBe(40); expect(def.draft_schedule.length).toBe(24);
+    expect(def.merge_fields.length).toBe(46); expect(def.draft_schedule.length).toBe(24);
     let text: string | null = null;
     try { text = execFileSync('pdftotext', ['-layout', 'server/assets/templates/student-loans-solutions-service-agreement-v2.pdf', '-'], { encoding: 'utf8' }); } catch { /* poppler not installed */ }
     if (text) {

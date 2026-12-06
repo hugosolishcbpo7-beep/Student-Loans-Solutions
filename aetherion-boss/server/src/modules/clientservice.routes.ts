@@ -1,0 +1,335 @@
+/**
+ * Client file → everything the Student Loans Solutions Service Agreement needs, and acting on it from the CRM:
+ *   • service information (loan summary, paperwork information, employer, references, fees and draft schedule)
+ *   • payment cards (debit/credit) the client authorizes for the company's fees
+ *   • emails to the client through the configured SMTP provider (delivery status from the provider, never simulated)
+ *   • the service agreement generated from the CRM, checked for missing information, and sent for e-signature.
+ *
+ * Sensitive values (SSN, ID number, card number) are encrypted at rest, masked in every API response, revealed only with
+ * crm.pii plus a reason (audited), and placed in full only inside the encrypted agreement packet and the signed PDF.
+ * The CVV is never accepted or stored.
+ */
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import crypto from 'node:crypto';
+import { ah, AppError, badRequest, notFound } from '../lib/errors.js';
+import { requirePerm, requireTenant } from '../auth/service.js';
+import { withTenant, type Db } from '../db/pool.js';
+import { audit } from '../sentinel/audit.js';
+import { encrypt, decrypt } from '../sentinel/crypto.js';
+import { config, publicBaseUrl } from '../config.js';
+import { kickDelivery } from '../ops/delivery.js';
+import { createPacket, sendPacket, luhn, SLF_TEMPLATE_KEY } from './agreements/service.js';
+import type { TemplateDef } from './agreements/pdf.js';
+import { clientNo } from './clientfile.routes.js';
+
+export const clientServiceRouter = Router();
+clientServiceRouter.use('/crm', requireTenant);
+const P = (req: Request) => req.principal!;
+const uuid = z.string().uuid();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid date');
+const phone = z.string().trim().regex(/^\+?[0-9 ()\-.]{7,20}$/, 'Invalid phone number');
+const opt = <T extends z.ZodTypeAny>(s: T) => s.nullable().optional();
+const money = (minor: number | string | null | undefined) => (minor === null || minor === undefined ? '' : (Number(minor) / 100).toFixed(2));
+const today = () => new Date().toISOString().slice(0, 10);
+const iso = (v: string | Date | null) => (v ? (typeof v === 'string' ? v.slice(0, 10) : v.toISOString().slice(0, 10)) : '');
+
+async function activity(db: Db, p: { tenantId: string | null; userId: string }, leadId: string, kind: string, body: string) {
+  await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type, actor_id) VALUES ($1,'lead',$2,$3,$4,'user',$5)`, [p.tenantId, leadId, kind, body.slice(0, 2000), p.userId]);
+}
+async function leadOr404(db: Db, id: string, lock = false) {
+  const l = (await db.query(`SELECT * FROM leads WHERE id = $1 ${lock ? 'FOR UPDATE' : ''}`, [id])).rows[0];
+  if (!l) throw notFound('Client not found');
+  return l;
+}
+
+// ═════════ Service information ═════════
+export const MARITAL = { single: 'Single', married: 'Married', married_separated: 'Married, separated', divorced: 'Divorced', widowed: 'Widowed' } as const;
+export const TAX_FILING = { single: 'Single', married_joint: 'Married filing jointly', married_separate: 'Married filing separately', head_of_household: 'Head of household', qualifying_surviving_spouse: 'Qualifying surviving spouse', not_filed: 'Did not file' } as const;
+export const INCOME_DOC = { paystubs: 'Pay stubs (30–31 consecutive days)', tax_return: 'Most recent tax return', no_income: 'No income', other: 'Other' } as const;
+const keys = <T extends object>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
+const text = (max: number) => z.string().trim().max(max);
+
+const serviceIn = z.object({
+  alternate_phone: opt(phone),
+  new_program: opt(text(120)), estimated_term: opt(text(60)), loan_status: opt(text(60)),
+  estimated_new_payment_minor: opt(z.number().int().min(0).max(1e10)), estimated_total_balance_minor: opt(z.number().int().min(0).max(1e12)),
+  number_of_loans: opt(z.number().int().min(0).max(200)),
+  id_number: opt(z.string().trim().regex(/^[A-Za-z0-9-]{4,25}$/, 'ID number: 4–25 letters, digits or dashes')),
+  id_state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Two-letter state')),
+  fsa_username: opt(text(80)),
+  employer_name: opt(text(120)), employer_address: opt(text(200)), employer_phone: opt(phone),
+  family_size: opt(z.number().int().min(1).max(30)),
+  marital_status: opt(z.enum(keys(MARITAL))), tax_filing_status: opt(z.enum(keys(TAX_FILING))), income_documentation: opt(z.enum(keys(INCOME_DOC))),
+  annual_income_minor: opt(z.number().int().min(0).max(1e12)), pslf_candidate: opt(z.boolean()),
+  ref1_name: opt(text(120)), ref1_phone: opt(phone), ref1_address: opt(text(200)), ref1_relationship: opt(text(60)),
+  ref2_name: opt(text(120)), ref2_phone: opt(phone), ref2_address: opt(text(200)), ref2_relationship: opt(text(60)),
+  fee_total_minor: opt(z.number().int().min(0).max(1e10)), monthly_assurance_fee_minor: z.number().int().min(0).max(1e8).optional(),
+  draft_schedule: z.array(z.object({ date: isoDate, amount_minor: z.number().int().positive().max(1e10) })).max(24).optional(),
+}).strict().superRefine((b, ctx) => {
+  if (b.fsa_username && /pass(word)?/i.test(b.fsa_username)) ctx.addIssue({ code: 'custom', path: ['fsa_username'], message: 'Enter only the FSA username. The FSA password is never collected.' });
+  // References must live at different addresses and not be PO boxes (agreement, Section 3).
+  for (const k of ['ref1_address', 'ref2_address'] as const) if (b[k] && /\bp\.?\s*o\.?\s*box\b/i.test(b[k]!)) ctx.addIssue({ code: 'custom', path: [k], message: 'PO Boxes are not acceptable for references' });
+  if (b.ref1_address && b.ref2_address && b.ref1_address.trim().toLowerCase() === b.ref2_address.trim().toLowerCase()) ctx.addIssue({ code: 'custom', path: ['ref2_address'], message: 'The two references must have different addresses' });
+});
+
+function serviceOut(r: any) {
+  if (!r) return null;
+  const { id_number_enc: _omit, tenant_id: _t, ...rest } = r;
+  return { ...rest, id_number_masked: r.id_last4 ? `••••${r.id_last4}` : null };
+}
+
+clientServiceRouter.get('/crm/clients/:id/service-info', requirePerm('crm.read'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await withTenant(P(req).tenantId!, async (db) => {
+    await leadOr404(db, id);
+    return serviceOut((await db.query(`SELECT * FROM client_service_info WHERE lead_id = $1`, [id])).rows[0]) ?? { lead_id: id, monthly_assurance_fee_minor: 3000, draft_schedule: [] };
+  }));
+}));
+
+clientServiceRouter.put('/crm/clients/:id/service-info', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = serviceIn.parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    await leadOr404(db, id, true);
+    await db.query(`INSERT INTO client_service_info (lead_id, tenant_id, updated_by) VALUES ($1,$2,$3) ON CONFLICT (lead_id) DO NOTHING`, [id, p.tenantId, p.userId]);
+    const sets: [string, unknown][] = [];
+    for (const [k, v] of Object.entries(b)) {
+      if (v === undefined) continue;
+      if (k === 'id_number') { sets.push(['id_number_enc', v === null ? null : encrypt(String(v).toUpperCase(), `idnum:${id}`)], ['id_last4', v === null ? null : String(v).slice(-4).toUpperCase()]); continue; }
+      if (k === 'draft_schedule') { sets.push([k, JSON.stringify(v)]); continue; }
+      sets.push([k, v === '' ? null : v]);
+    }
+    if (sets.length) await db.query(`UPDATE client_service_info SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_by = $${sets.length + 2}, updated_at = now() WHERE lead_id = $1`,
+      [id, ...sets.map(([, v]) => v), p.userId]);
+    const changed = Object.keys(b).filter((k) => (b as any)[k] !== undefined);
+    if (changed.length) {
+      await activity(db, p, id, 'profile', `Service agreement information updated: ${changed.map((k) => k.replace(/_minor$/, '').replace(/_/g, ' ')).join(', ')}`);
+      await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.service_info.updated', targetType: 'lead', targetId: id, detail: { fields: changed } });
+    }
+    return serviceOut((await db.query(`SELECT * FROM client_service_info WHERE lead_id = $1`, [id])).rows[0]);
+  }));
+}));
+
+clientServiceRouter.post('/crm/clients/:id/service-info/reveal-id', requirePerm('crm.pii'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id); const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
+  res.set('Cache-Control', 'no-store');
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const r = (await db.query(`SELECT id_number_enc FROM client_service_info WHERE lead_id = $1`, [id])).rows[0];
+    if (!r?.id_number_enc) throw notFound('No ID number on file');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.id_number.revealed', targetType: 'lead', targetId: id, detail: { reason: b.reason } });
+    return { id_number: decrypt(r.id_number_enc, `idnum:${id}`) };
+  }));
+}));
+
+// ═════════ Payment cards (debit / credit) ═════════
+const brandOf = (n: string) => (/^4/.test(n) ? 'visa' : /^(5[1-5]|2(2[2-9][1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/.test(n) ? 'mastercard' : /^3[47]/.test(n) ? 'amex' : /^(6011|65|64[4-9]|622)/.test(n) ? 'discover' : 'other');
+export const BRAND_LABEL: Record<string, string> = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover', other: 'Card' };
+const CARD_COLS = 'id, funding, brand, issuer, name_on_card, last4, exp_month, exp_year, billing_line1, billing_line2, billing_city, billing_state, billing_postal_code, processor, is_primary, created_at';
+
+const cardIn = z.object({
+  funding: z.enum(['debit', 'credit']),
+  issuer: opt(text(80)),
+  name_on_card: z.string().trim().min(2).max(120),
+  card_number: z.string().transform((v) => v.replace(/[\s-]/g, '')).refine((v) => luhn(v), 'Not a valid card number (check the digits)'),
+  exp_month: z.number().int().min(1).max(12), exp_year: z.number().int().min(2000).max(2100),
+  billing_line1: z.string().trim().min(2).max(120), billing_line2: opt(text(120)),
+  billing_city: z.string().trim().min(2).max(80), billing_state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Two-letter state'),
+  billing_postal_code: z.string().trim().regex(/^\d{5}(-\d{4})?$/, 'ZIP code like 92101'),
+  is_primary: z.boolean().default(false),
+}).strict();
+
+clientServiceRouter.get('/crm/clients/:id/payment-cards', requirePerm('crm.read'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await withTenant(P(req).tenantId!, async (db) => (await db.query(`SELECT ${CARD_COLS} FROM client_payment_cards WHERE lead_id = $1 AND removed_at IS NULL ORDER BY is_primary DESC, created_at`, [id])).rows));
+}));
+
+clientServiceRouter.post('/crm/clients/:id/payment-cards', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  if (req.body && typeof req.body === 'object' && Object.keys(req.body).some((k) => /cvv|cvc|security.?code/i.test(k))) throw badRequest('The CVV is never stored. Enter it only with the payment processor when charging the card.');
+  const b = cardIn.parse(req.body);
+  const now = new Date();
+  if (b.exp_year < now.getUTCFullYear() || (b.exp_year === now.getUTCFullYear() && b.exp_month < now.getUTCMonth() + 1)) throw badRequest('This card has expired');
+  res.status(201).json(await withTenant(p.tenantId!, async (db) => {
+    await leadOr404(db, id, true);
+    const first = !(await db.query(`SELECT 1 FROM client_payment_cards WHERE lead_id = $1 AND removed_at IS NULL`, [id])).rowCount;
+    const primary = b.is_primary || first;
+    if (primary) await db.query(`UPDATE client_payment_cards SET is_primary = false WHERE lead_id = $1 AND is_primary`, [id]);
+    const cid = crypto.randomUUID(); const brand = brandOf(b.card_number);
+    const c = (await db.query(`INSERT INTO client_payment_cards (id, tenant_id, lead_id, funding, brand, issuer, name_on_card, pan_enc, last4, exp_month, exp_year,
+        billing_line1, billing_line2, billing_city, billing_state, billing_postal_code, is_primary, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING ${CARD_COLS}`,
+      [cid, p.tenantId, id, b.funding, brand, b.issuer || null, b.name_on_card, encrypt(b.card_number, `card:${cid}`), b.card_number.slice(-4), b.exp_month, b.exp_year,
+        b.billing_line1, b.billing_line2 || null, b.billing_city, b.billing_state, b.billing_postal_code, primary, p.userId])).rows[0];
+    await activity(db, p, id, 'profile', `Payment card added: ${BRAND_LABEL[brand]} ${b.funding} …${c.last4}${primary ? ' (primary)' : ''}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.added', targetType: 'client_payment_card', targetId: cid, detail: { brand, funding: b.funding, last4: c.last4 } });
+    return c;
+  }));
+}));
+
+clientServiceRouter.post('/crm/payment-cards/:cid/reveal', requirePerm('crm.pii'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid); const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
+  res.set('Cache-Control', 'no-store');
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const c = (await db.query(`SELECT pan_enc, lead_id FROM client_payment_cards WHERE id = $1 AND removed_at IS NULL`, [cid])).rows[0];
+    if (!c) throw notFound('Card not found');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.revealed', targetType: 'client_payment_card', targetId: cid, detail: { reason: b.reason } });
+    await activity(db, p, c.lead_id, 'profile', 'Full card number revealed (reason recorded in the audit log)');
+    return { card_number: decrypt(c.pan_enc, `card:${cid}`) };
+  }));
+}));
+
+clientServiceRouter.post('/crm/payment-cards/:cid/primary', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const c = (await db.query(`SELECT lead_id FROM client_payment_cards WHERE id = $1 AND removed_at IS NULL`, [cid])).rows[0];
+    if (!c) throw notFound('Card not found');
+    await leadOr404(db, c.lead_id, true);
+    await db.query(`UPDATE client_payment_cards SET is_primary = false WHERE lead_id = $1 AND is_primary`, [c.lead_id]);
+    const r = (await db.query(`UPDATE client_payment_cards SET is_primary = true WHERE id = $1 RETURNING ${CARD_COLS}`, [cid])).rows[0];
+    await activity(db, p, c.lead_id, 'profile', `Primary payment card: …${r.last4}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.primary', targetType: 'client_payment_card', targetId: cid });
+    return r;
+  }));
+}));
+
+clientServiceRouter.delete('/crm/payment-cards/:cid', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    // The encrypted number is erased on removal; the row stays for the audit trail.
+    const c = (await db.query(`UPDATE client_payment_cards SET removed_at = now(), removed_by = $2, is_primary = false, pan_enc = 'removed' WHERE id = $1 AND removed_at IS NULL RETURNING lead_id, last4`, [cid, p.userId])).rows[0];
+    if (!c) throw notFound('Card not found');
+    await activity(db, p, c.lead_id, 'profile', `Payment card removed: …${c.last4}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.removed', targetType: 'client_payment_card', targetId: cid });
+    return { ok: true };
+  }));
+}));
+
+// ═════════ Email ═════════
+clientServiceRouter.get('/crm/clients/:id/emails', requirePerm('crm.read'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await withTenant(P(req).tenantId!, async (db) => {
+    const rows = (await db.query(
+      `SELECT o.id, o.recipient, o.subject, o.body_enc, o.delivery_status, o.attempts, o.last_error, o.delivered_at, o.created_at, o.packet_id, o.invoice_id,
+              o.attachment_document_id, u.display_name sent_by_name
+         FROM outbox_messages o LEFT JOIN users u ON u.id = o.sent_by
+        WHERE o.lead_id = $1 AND o.channel = 'email' ORDER BY o.created_at DESC LIMIT 200`, [id])).rows;
+    return rows.map(({ body_enc, ...r }) => {
+      let body: string | null = null;
+      // Signing-link emails are not shown: the link is a one-time credential for the client only.
+      if (!r.packet_id) { try { body = decrypt(body_enc, `outbox:${r.recipient}`); } catch { body = null; } }
+      return { ...r, body, kind: r.packet_id ? 'agreement' : r.invoice_id ? 'invoice' : 'message' };
+    });
+  }));
+}));
+
+clientServiceRouter.post('/crm/clients/:id/emails', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({ to: z.string().trim().email().max(200).optional(), subject: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(20_000) }).strict().parse(req.body);
+  const r = await withTenant(p.tenantId!, async (db) => {
+    const l = await leadOr404(db, id);
+    const to = (b.to ?? l.email ?? '').toLowerCase();
+    if (!to) throw badRequest('This client has no email address. Add one to the client file or enter one to send to.');
+    const delivery = config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local';
+    const o = (await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status, lead_id, sent_by) VALUES ($1,'email',$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
+      [p.tenantId, to, b.subject, encrypt(b.body, `outbox:${to}`), delivery, id, p.userId])).rows[0];
+    await activity(db, p, id, 'email', `Email to ${to}: ${b.subject}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.email.sent', targetType: 'lead', targetId: id, detail: { outbox_id: o.id, to, delivery } });
+    return { outbox_id: o.id as string, recipient: to, delivery };
+  });
+  kickDelivery();   // committed: attempt delivery now (the worker retries); status becomes 'delivered' only on the provider's acceptance
+  res.status(202).json(r);
+}));
+
+// ═════════ Service agreement from the CRM ═════════
+const fmtSsn = (s: string) => { const d = s.replace(/\D/g, ''); return d.length === 9 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : s; };
+
+async function currentTemplate(db: Db) {
+  const t = (await db.query(`SELECT * FROM agreement_templates WHERE key = $1 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [SLF_TEMPLATE_KEY])).rows[0];
+  if (!t) throw new AppError(409, 'no_template', 'The Student Loans Solutions Service Agreement is not installed in this workspace');
+  return t;
+}
+
+/** Every agreement field the CRM can supply. `full` decrypts SSN, ID number and card number (packet creation only). */
+async function agreementValues(db: Db, leadId: string, full: boolean) {
+  const l = await leadOr404(db, leadId);
+  const si = (await db.query(`SELECT * FROM client_service_info WHERE lead_id = $1`, [leadId])).rows[0] ?? {};
+  const card = (await db.query(`SELECT * FROM client_payment_cards WHERE lead_id = $1 AND removed_at IS NULL ORDER BY is_primary DESC, created_at LIMIT 1`, [leadId])).rows[0];
+  const owner = l.owner_user_id ? (await db.query(`SELECT display_name FROM users WHERE id = $1`, [l.owner_user_id])).rows[0]?.display_name : null;
+  const loans = (await db.query(`SELECT count(*)::int n, coalesce(sum(current_balance_minor),0)::bigint total FROM client_debts WHERE lead_id = $1 AND kind = 'student_loan_federal' AND status NOT IN ('withdrawn','paid_off')`, [leadId])).rows[0];
+  const caseNo = (await db.query(`SELECT case_number FROM cases WHERE lead_id = $1 ORDER BY created_at DESC LIMIT 1`, [leadId])).rows[0]?.case_number;
+  const name = `${l.first_name ?? ''} ${l.last_name ?? ''}`.trim().replace(/\s+/g, ' ');
+  const address = [[l.address_line1, l.address_line2].filter(Boolean).join(', '), [l.city, [l.state, l.postal_code].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ');
+  const idNumber = si.id_number_enc ? (full ? decrypt(si.id_number_enc, `idnum:${leadId}`) : `••••${si.id_last4}`) : '';
+  const ssn = l.ssn_enc ? (full ? fmtSsn(decrypt(l.ssn_enc, `ssn:${leadId}`)) : `***-**-${l.ssn_last4}`) : '';
+  const pan = card ? (full ? decrypt(card.pan_enc, `card:${card.id}`) : `•••• •••• •••• ${card.last4}`) : '';
+  const v: Record<string, string> = {
+    client_id: l.client_seq ? clientNo(l.client_seq) : '', client_full_name: name, agreement_date: today(), transaction_date: today(),
+    street_address: address, primary_phone: l.phone ?? '', alternate_phone: si.alternate_phone ?? '', client_email: l.email ?? '',
+    representative_name: owner ?? '',
+    new_program: si.new_program ?? '', estimated_term: si.estimated_term ?? '', estimated_new_payment: money(si.estimated_new_payment_minor),
+    estimated_total_balance: si.estimated_total_balance_minor != null ? money(si.estimated_total_balance_minor) : loans.n ? money(loans.total) : '',
+    loan_status: si.loan_status ?? '', number_of_loans: si.number_of_loans != null ? String(si.number_of_loans) : loans.n ? String(loans.n) : '',
+    client_ssn: ssn, client_dob: iso(l.dob), dl_id_state: idNumber ? [idNumber, si.id_state].filter(Boolean).join(' ') : '',
+    fsa_username: si.fsa_username ?? '', employer_name: si.employer_name ?? '', employer_address: si.employer_address ?? '', employer_phone: si.employer_phone ?? '',
+    family_size: si.family_size != null ? String(si.family_size) : '', marital_status: si.marital_status ? MARITAL[si.marital_status as keyof typeof MARITAL] : '',
+    tax_filing_status: si.tax_filing_status ? TAX_FILING[si.tax_filing_status as keyof typeof TAX_FILING] : '',
+    income_documentation: si.income_documentation ? INCOME_DOC[si.income_documentation as keyof typeof INCOME_DOC] : '',
+    annual_income: money(si.annual_income_minor), pslf_candidate: si.pslf_candidate == null ? '' : si.pslf_candidate ? 'Yes' : 'No',
+    reference1_name: si.ref1_name ?? '', reference1_phone: si.ref1_phone ?? '', reference1_address: si.ref1_address ?? '', reference1_relationship: si.ref1_relationship ?? '',
+    reference2_name: si.ref2_name ?? '', reference2_phone: si.ref2_phone ?? '', reference2_address: si.ref2_address ?? '', reference2_relationship: si.ref2_relationship ?? '',
+    employer_for_income: si.employer_name ?? '', fee_total: money(si.fee_total_minor), case_id: caseNo ?? (l.client_seq ? clientNo(l.client_seq) : ''),
+    monthly_assurance_fee: money(si.monthly_assurance_fee_minor ?? 3000),
+    card_type: card ? `${BRAND_LABEL[card.brand]} ${card.funding === 'debit' ? 'Debit' : 'Credit'}${card.issuer ? ` (${card.issuer})` : ''}` : '',
+    cardholder_name: card?.name_on_card ?? '', card_number: pan,
+    card_expiration: card ? `${String(card.exp_month).padStart(2, '0')}/${String(card.exp_year).slice(-2)}` : '',
+    card_billing_address: card ? [card.billing_line1, card.billing_line2, card.billing_city, `${card.billing_state} ${card.billing_postal_code}`].filter(Boolean).join(', ') : '',
+    card_authorizer_name: card?.name_on_card ?? '',
+  };
+  const drafts = ((si.draft_schedule ?? []) as { date: string; amount_minor: number }[]).map((d) => ({ date: d.date, amount: money(d.amount_minor) }));
+  return { lead: l, name, values: v, drafts, card };
+}
+
+/** Which agreement fields are still empty — so staff know exactly what to collect before sending. */
+function readiness(def: TemplateDef, values: Record<string, string>, drafts: unknown[]) {
+  const missing = def.merge_fields.filter((f) => !(values[f.key] ?? '').trim()).map((f) => ({ key: f.key, label: f.label, required: f.required }));
+  return {
+    missing_required: missing.filter((m) => m.required), missing_optional: missing.filter((m) => !m.required),
+    filled: def.merge_fields.length - missing.length, total: def.merge_fields.length, draft_rows: drafts.length,
+  };
+}
+
+clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await withTenant(P(req).tenantId!, async (db) => {
+    const t = await currentTemplate(db); const def = t.definition as TemplateDef;
+    const { values, drafts } = await agreementValues(db, id, false);
+    const vals = Object.fromEntries(Object.entries(values).filter(([k]) => def.merge_fields.some((f) => f.key === k)));
+    return { template: { id: t.id, name: t.name, version: t.version },
+      fields: def.merge_fields.map((f) => ({ key: f.key, label: f.label, required: f.required, sensitive: f.sensitive, value: vals[f.key] ?? '' })),
+      draft_schedule: drafts, ...readiness(def, vals, drafts) };
+  }));
+}));
+
+/** Generate the service agreement from the CRM and (optionally) email the signing link. All values come from the client
+ *  record; nothing typed in the browser can replace them, so the agreement always matches the CRM. */
+clientServiceRouter.post('/crm/clients/:id/agreement', requirePerm('agreements.send'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({ send: z.boolean().default(true) }).strict().parse(req.body ?? {});
+  const base = publicBaseUrl(req);
+  const r = await withTenant(p.tenantId!, async (db) => {
+    const t = await currentTemplate(db); const def = t.definition as TemplateDef;
+    const { lead, name, values, drafts } = await agreementValues(db, id, true);
+    const vals = Object.fromEntries(Object.entries(values).filter(([k, v]) => v && def.merge_fields.some((f) => f.key === k)));
+    const ready = readiness(def, vals, drafts);
+    if (ready.missing_required.length) throw new AppError(422, 'agreement_incomplete', 'Complete the client record before generating the agreement', { missing: ready.missing_required.map((m) => m.label) });
+    if (b.send && !lead.email) throw badRequest('Add the client\'s email address to send the agreement');
+    const pk = await createPacket(db, p, { template_id: t.id, lead_id: id, values: vals, draft_schedule: drafts, client: { name, email: lead.email ?? undefined, phone: lead.phone ?? undefined } });
+    const sent = b.send ? await sendPacket(db, p, pk.id, base) : null;
+    await activity(db, p, id, 'system', `Service agreement generated from the CRM (${ready.filled}/${ready.total} fields)${sent ? ` and sent to ${sent.recipient}` : ''}`);
+    return { packet_id: pk.id as string, status: sent ? 'sent' : 'draft', delivery: sent?.delivery ?? null, recipient: sent?.recipient ?? null,
+      filled: ready.filled, total: ready.total, missing_optional: ready.missing_optional.map((m) => m.label) };
+  });
+  if (r.delivery === 'queued_external') kickDelivery();
+  res.status(201).json(r);
+}));

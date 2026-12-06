@@ -4,6 +4,7 @@
  * tabs on the right. Every figure is live; actions that are not built yet are shown disabled with the reason.
  */
 import { useLayout, CustomFieldsPanel } from '../components/CustomFields';
+import { PaymentCards, Emails, ServiceInfo, AgreementFromCrm } from './ClientService';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { api, download, money, when } from '../api';
@@ -44,9 +45,9 @@ export function CrmModuleNav({ active }: { active: string }) {
     : <button key={m.label} type="button" disabled title={`${m.label} is not built yet`}>{m.label}</button>)}</nav>;
 }
 
-type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'docs' | 'events' | 'tasks' | 'alerts' | 'cards' | 'bank' | 'debts' | 'loans' | 'lenders' | 'servicing'
+type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'docs' | 'service' | 'events' | 'tasks' | 'alerts' | 'cards' | 'bank' | 'debts' | 'loans' | 'lenders' | 'servicing'
   | 'validation' | 'budget' | 'program' | 'settlements' | 'applications';
-const TABS: [View, string][] = [['history', 'History'], ['calls', 'Calls'], ['emails', 'Emails'], ['notes', 'Notes'], ['emarketing', 'E-Marketing'], ['sms', 'SMS'], ['docs', 'Docs'],
+const TABS: [View, string][] = [['history', 'History'], ['calls', 'Calls'], ['emails', 'Emails'], ['notes', 'Notes'], ['emarketing', 'E-Marketing'], ['sms', 'SMS'], ['docs', 'Docs'], ['service', 'Agreement Info'],
   ['events', 'Events'], ['tasks', 'Tasks'], ['alerts', 'Alerts'], ['cards', 'Credit Cards'], ['bank', 'Bank Accounts'], ['debts', 'Debts'], ['loans', 'Loans'], ['lenders', 'Lenders'], ['servicing', 'Servicing']];
 const EVENT_KINDS = ['profile', 'status_change', 'system', 'debt', 'budget', 'enrollment', 'settlement', 'alert', 'document'];
 
@@ -100,7 +101,7 @@ export default function ClientFile() {
             onClick={() => run(() => api(`/crm/clients/${id}/favorite`, { method: 'PUT', body: { favorite: !f.data.favorite } }))}>★</button></h1>
         {c.agreement_status && <p className="slf-agreement">Service Agreement: <Badge tone={agreementTone(c.agreement_status)}>{AGREEMENT_LABEL[c.agreement_status] ?? c.agreement_status}</Badge> <small className="muted">{when(c.agreement_status_at)}</small></p>}
         <div className="slf-buttons">
-          {can('agreements.send') && <button className="btn sm slf-btn-gold" onClick={() => nav(`/agreements?lead=${id}`)}>Prepare Service Agreement</button>}
+          {can('agreements.send') && <button className="btn sm slf-btn-gold" onClick={() => setView('docs')}>Prepare Service Agreement</button>}
           {can('cases.write') && <button className="btn sm slf-btn-gold" onClick={() => setView('applications')}>+ New Case</button>}
           <button className="btn sm" onClick={exportFile}>Export</button>
           {can('crm.write') && <button className="btn sm slf-btn-danger" onClick={remove}>Delete</button>}
@@ -132,19 +133,22 @@ export default function ClientFile() {
           {can('crm.write') && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/alerts/${a.id}/dismiss`, { body: {} }))}>Dismiss</button>}</div>)}</div>}
         <div className="slf-card">
           <div className="slf-tabs" role="tablist" aria-label="Client records">{tabs.map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}</div>
-          <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id} />
+          <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id}
+            goTo={(v) => { if (v === 'profile') { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); } else setView(v as View); }} />
         </div>
       </section>
     </div>
   );
 }
 
-function RecordView({ view, file, q, run, onError, leadId }: { view: View; file: any; q: string; run: Run; onError: (e: unknown) => void; leadId: string }) {
+function RecordView({ view, file, q, run, onError, leadId, goTo }: { view: View; file: any; q: string; run: Run; onError: (e: unknown) => void; leadId: string; goTo: (v: string) => void }) {
   const { can } = useApp(); const nav = useNavigate(); const c = file.client;
   switch (view) {
     case 'history': return <Activity title="Full activity history for this client." items={file.history} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'calls': return <Activity title="Calls with this client." items={file.history} kinds={['call']} q={q} leadId={leadId} composer="call" onChange={() => run(async () => undefined)} onError={onError} />;
-    case 'emails': return <Activity title="Emails with this client (logged)." items={file.history} kinds={['email']} q={q} leadId={leadId} composer="email" onChange={() => run(async () => undefined)} onError={onError} />;
+    case 'emails': return <><Emails leadId={leadId} client={c} run={run} />
+      <Activity title="Email activity on this file (sent emails and logged email notes)." items={file.history} kinds={['email']} q={q} leadId={leadId} composer="email" onChange={() => run(async () => undefined)} onError={onError} /></>;
+    case 'service': return <ServiceInfo leadId={leadId} run={run} />;
     case 'notes': return <Activity title="Notes and meetings." items={file.history} kinds={['note', 'meeting']} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'sms': return <><SmsComposer leadId={leadId} phone={c.phone} run={run} />
       <Activity title="Text messages for this client." items={file.history} kinds={['sms']} q={q} leadId={leadId} onChange={() => run(async () => undefined)} onError={onError} /></>;
@@ -153,6 +157,7 @@ function RecordView({ view, file, q, run, onError, leadId }: { view: View; file:
       <div className="slf-kv"><span>Source</span><b>{c.source ?? '—'}</b><span>Campaign</span><b>{c.campaign_name ?? '—'}</b><span>Marketing consent</span><b>{c.consent_marketing ? 'Given' : 'Not given — do not market'}</b></div>
       <Link className="slf-link" to="/marketing">Open E-Marketing →</Link></div>;
     case 'docs': return <div className="slf-pane"><p className="slf-hint">Documents and agreements on this client's file.</p>
+      <AgreementFromCrm key={file.agreements.length} leadId={leadId} run={run} goTo={goTo} />
       <h4>Agreements</h4>{file.agreements.length === 0 ? <Empty>No agreements. Prepare one in the Agreement Center.</Empty> : <table className="table"><tbody>{file.agreements.map((a: any) => <tr key={a.id}><td>{a.title}</td><td><Badge tone={a.status === 'completed' ? 'ok' : 'gold'}>{label(a.status)}</Badge></td><td>{when(a.created_at)}</td></tr>)}</tbody></table>}
       <h4>Documents</h4>{can('docs.write') && <UploadDoc leadId={leadId} run={run} />}{file.documents.length === 0 ? <Empty>No documents on this file.</Empty> : <table className="table"><tbody>{file.documents.map((d: any) => <tr key={d.id}><td>{d.name}<br /><small className="muted">{label(d.category)} · v{d.version}</small></td><td>{when(d.created_at)}</td>
         <td>{can('docs.read') && <button className="btn sm btn-ghost" onClick={() => download(`/documents/${d.id}/download`, d.name).catch(onError)}>Download</button>}</td></tr>)}</tbody></table>}
@@ -161,8 +166,7 @@ function RecordView({ view, file, q, run, onError, leadId }: { view: View; file:
       <tbody>{file.tasks.map((t: any) => <tr key={t.id}><td>{t.title}</td><td>{when(t.due_at)}</td><td><Badge tone={statusTone(t.status)}>{t.status}</Badge></td></tr>)}</tbody></table>}<Link className="slf-link" to="/tasks">Open Tasks →</Link></div>;
     case 'alerts': return <div className="slf-pane">{file.alerts.length === 0 ? <Empty>No open alerts. Use “Add Alert” to warn anyone who opens this file.</Empty>
       : <ul className="slf-rows">{file.alerts.map((a: any) => <li key={a.id}><Badge tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'blue'}>{a.severity}</Badge> {a.body} <time>{when(a.created_at)}</time></li>)}</ul>}</div>;
-    case 'cards': return <div className="slf-pane"><p className="slf-hint">Credit-card debts on this file. Card numbers, CVVs and card payment credentials are never stored in Aetherion.</p>
-      <Debts leadId={leadId} debts={file.debts} run={run} only={(d) => d.kind === 'credit_card'} defaultKind="credit_card" dv={c.file_type === 'debt_validation'} /></div>;
+    case 'cards': return <PaymentCards leadId={leadId} client={c} run={run} onError={onError} />;
     case 'bank': return <BankAccounts leadId={leadId} holder={`${c.first_name} ${c.last_name}`.trim()} run={run} onError={onError} />;
     case 'debts': return <Debts leadId={leadId} debts={file.debts} run={run} dv={c.file_type === 'debt_validation'} />;
     case 'loans': return <div className="slf-pane"><p className="slf-hint">Federal and private student loans.</p>

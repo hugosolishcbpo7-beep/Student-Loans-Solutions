@@ -1,0 +1,228 @@
+/** Client file tabs for the Student Loans Solutions workflow: payment cards (debit/credit), client email, the information
+ *  the service agreement needs, and generating + sending the agreement from the CRM. The server validates everything. */
+import { Fragment, useEffect, useState } from 'react';
+import { api, when } from '../api';
+import { useApp } from '../state';
+import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
+
+type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
+export const US_STATES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'PR', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'];
+const BRAND: Record<string, string> = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover', other: 'Card' };
+const luhn = (n: string) => /^\d{13,19}$/.test(n) && [...n].reverse().reduce((s, ch, i) => { let d = Number(ch); if (i % 2) { d *= 2; if (d > 9) d -= 9; } return s + d; }, 0) % 10 === 0;
+const brandOf = (n: string) => (/^4/.test(n) ? 'visa' : /^(5[1-5]|2[2-7])/.test(n) ? 'mastercard' : /^3[47]/.test(n) ? 'amex' : /^(6011|65|64[4-9]|622)/.test(n) ? 'discover' : n ? 'other' : '');
+const toMinor = (s: string) => { const n = Number(String(s ?? '').replace(/[$,\s]/g, '')); return String(s ?? '').trim() === '' ? null : Number.isFinite(n) ? Math.round(n * 100) : NaN; };
+const dollars = (m: any) => (m === null || m === undefined || m === '' ? '' : (Number(m) / 100).toFixed(2));
+const fieldErrs = (e: any): Record<string, string> => {
+  const d = e?.details;
+  if (Array.isArray(d)) return Object.fromEntries(d.map((i: any) => [String(i.path?.[0] ?? '_'), i.message]));
+  return d && typeof d === 'object' ? d : { _: e?.message ?? 'Save failed' };
+};
+
+// ───────────── Credit Cards (payment method) ─────────────
+export function PaymentCards({ leadId, client, run, onError }: { leadId: string; client: any; run: Run; onError: (e: unknown) => void }) {
+  const { can } = useApp(); const list = useLoad(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
+  const [f, setF] = useState<any>(null); const [shown, setShown] = useState<Record<string, string>>({}); const [errs, setErrs] = useState<Record<string, string>>({});
+  const blank = () => ({ funding: '', issuer: '', name_on_card: `${client.first_name ?? ''} ${client.last_name ?? ''}`.trim(), card_number: '', exp_month: '', exp_year: '',
+    billing_line1: client.address_line1 ?? '', billing_line2: client.address_line2 ?? '', billing_city: client.city ?? '', billing_state: client.state ?? '', billing_postal_code: client.postal_code ?? '', is_primary: false });
+  const digits = (f?.card_number ?? '').replace(/\D/g, ''); const detected = brandOf(digits);
+  const numberBad = digits.length >= 13 && !luhn(digits);
+  const years = Array.from({ length: 15 }, (_, i) => new Date().getFullYear() + i);
+  const reveal = async (id: string) => {
+    const reason = window.prompt('Reason for viewing the full card number (recorded in the audit log):'); if (!reason) return;
+    try { const r = await api(`/crm/payment-cards/${id}/reveal`, { body: { reason } }); setShown({ ...shown, [id]: r.card_number.replace(/(\d{4})(?=\d)/g, '$1 ') }); } catch (e) { onError(e); }
+  };
+  const save = () => run(async () => {
+    setErrs({});
+    try {
+      await api(`/crm/clients/${leadId}/payment-cards`, { body: { funding: f.funding, issuer: f.issuer || null, name_on_card: f.name_on_card.trim(), card_number: digits,
+        exp_month: Number(f.exp_month), exp_year: Number(f.exp_year), billing_line1: f.billing_line1.trim(), billing_line2: f.billing_line2.trim() || null,
+        billing_city: f.billing_city.trim(), billing_state: f.billing_state, billing_postal_code: f.billing_postal_code.trim(), is_primary: f.is_primary } });
+      setF(null); list.reload();
+    } catch (e) { setErrs(fieldErrs(e)); throw e; }
+  }, 'Card saved');
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const ready = f && f.funding && f.name_on_card.trim().length >= 2 && luhn(digits) && f.exp_month && f.exp_year && f.billing_line1.trim() && f.billing_city.trim() && f.billing_state && /^\d{5}(-\d{4})?$/.test(f.billing_postal_code.trim());
+  return <div className="slf-pane">
+    <p className="slf-hint">The payment method the client authorizes for Student Loans Solutions' fees. It fills the Credit Card Authorization page of the service agreement. The card number is encrypted; it is shown masked, and every full view is audited. The CVV is never stored — enter it only with the payment processor when charging.</p>
+    {can('crm.write') && !f && <div className="row"><button className="btn sm btn-gold" onClick={() => { setF(blank()); setErrs({}); }}>Add card</button></div>}
+    {f && <div className="note cc-form">
+      <h4>Credit / Debit Card Account</h4>
+      <div className="cc-cols">
+        <fieldset className="custom-section"><legend>Card Info</legend><div className="stack">
+          <Field label="Debit / Credit *"><select aria-label="Debit or credit" value={f.funding} onChange={set('funding')}><option value="">— select —</option><option value="debit">Debit</option><option value="credit">Credit</option></select></Field>
+          <Field label="Card type" hint="Detected from the card number."><input aria-label="Card type" value={detected ? BRAND[detected] : ''} readOnly placeholder="Enter the card number" /></Field>
+          <Field label="Card issuer"><input aria-label="Card issuer" value={f.issuer} onChange={set('issuer')} placeholder="e.g. Chase" /></Field>
+          <Field label="Name on card *"><input aria-label="Name on card" value={f.name_on_card} onChange={set('name_on_card')} /></Field>
+          <Field label="Card number *" hint={numberBad ? 'This card number fails the checksum — check the digits.' : errs.card_number ?? `${digits.length} digits`}>
+            <input aria-label="Card number" inputMode="numeric" autoComplete="off" maxLength={23} value={f.card_number} onChange={(e) => setF({ ...f, card_number: e.target.value.replace(/[^\d ]/g, '') })} /></Field>
+          <Field label="Expiration date *"><span className="row">
+            <select aria-label="Expiration month" value={f.exp_month} onChange={set('exp_month')}><option value="">Month</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{String(i + 1).padStart(2, '0')}</option>)}</select>
+            <select aria-label="Expiration year" value={f.exp_year} onChange={set('exp_year')}><option value="">Year</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select></span></Field>
+        </div></fieldset>
+        <fieldset className="custom-section"><legend>Billing Info</legend><div className="stack">
+          <Field label="Address *"><input aria-label="Billing address" value={f.billing_line1} onChange={set('billing_line1')} /></Field>
+          <Field label="Address 2"><input aria-label="Billing address 2" value={f.billing_line2} onChange={set('billing_line2')} /></Field>
+          <Field label="City *"><input aria-label="Billing city" value={f.billing_city} onChange={set('billing_city')} /></Field>
+          <Field label="State *"><select aria-label="Billing state" value={f.billing_state} onChange={set('billing_state')}><option value="">— select —</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="ZIP *"><input aria-label="Billing ZIP" inputMode="numeric" maxLength={10} value={f.billing_postal_code} onChange={set('billing_postal_code')} /></Field>
+          <label className="check"><input type="checkbox" checked={f.is_primary} onChange={set('is_primary')} /> Use this card for the agreement (primary)</label>
+        </div></fieldset>
+      </div>
+      {errs._ && <small className="err" role="alert">{errs._}</small>}
+      <div className="row"><button className="btn btn-gold" disabled={!ready} onClick={save}>Save card</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button></div>
+    </div>}
+    {list.data?.length === 0 ? <Empty>No payment card on file.</Empty> : <table className="table"><thead><tr><th>Card</th><th>Name on card</th><th>Number</th><th>Expires</th><th>Billing address</th><th /></tr></thead>
+      <tbody>{list.data?.map((c: any) => <tr key={c.id}><td><b>{BRAND[c.brand]} {c.funding}</b>{c.issuer && <><br /><small className="muted">{c.issuer}</small></>}{c.is_primary && <> <Badge tone="gold">primary</Badge></>}</td>
+        <td>{c.name_on_card}</td>
+        <td className="nowrap"><code>{shown[c.id] ?? `•••• •••• •••• ${c.last4}`}</code>{!shown[c.id] && can('crm.pii') && <button className="btn sm btn-ghost" onClick={() => reveal(c.id)}>Reveal</button>}</td>
+        <td>{String(c.exp_month).padStart(2, '0')}/{String(c.exp_year).slice(-2)}</td>
+        <td>{[c.billing_line1, c.billing_line2, c.billing_city, `${c.billing_state} ${c.billing_postal_code}`].filter(Boolean).join(', ')}</td>
+        <td>{can('crm.write') && <span className="row">{!c.is_primary && <button className="btn sm btn-ghost" onClick={() => run(async () => { await api(`/crm/payment-cards/${c.id}/primary`, { body: {} }); list.reload(); }, 'Primary card changed')}>Make primary</button>}
+          <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${BRAND[c.brand]} ••••${c.last4}? The stored number is erased.`)) run(async () => { await api(`/crm/payment-cards/${c.id}`, { method: 'DELETE' }); list.reload(); }, 'Card removed'); }}>Remove</button></span>}</td></tr>)}</tbody></table>}
+  </div>;
+}
+
+// ───────────── Emails ─────────────
+const DELIVERY: Record<string, [string, any]> = { delivered: ['Delivered', 'ok'], queued_external: ['Sending…', 'gold'], failed: ['Failed', 'bad'], held_local: ['Held (email sending is off)', 'muted'] };
+export function Emails({ leadId, client, run }: { leadId: string; client: any; run: Run }) {
+  const { can } = useApp(); const list = useLoad(() => api(`/crm/clients/${leadId}/emails`), [leadId]);
+  const [to, setTo] = useState(client.email ?? ''); const [subject, setSubject] = useState(''); const [body, setBody] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => setTo(client.email ?? ''), [client.email]);
+  useEffect(() => { if (!list.data?.some((m: any) => m.delivery_status === 'queued_external')) return; const t = setTimeout(list.reload, 4000); return () => clearTimeout(t); }, [list.data]);
+  const send = () => run(async () => { await api(`/crm/clients/${leadId}/emails`, { body: { to: to.trim() || undefined, subject: subject.trim(), body: body.trim() } }); setSubject(''); setBody(''); list.reload(); }, 'Email queued — the status updates when the mail server answers');
+  return <div className="slf-pane">
+    {can('crm.write') && <div className="note email-compose">
+      <div className="form-grid">
+        <Field label="To"><input aria-label="Email to" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="client@example.com" /></Field>
+        <Field label="Subject"><input aria-label="Email subject" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} /></Field>
+      </div>
+      <Field label="Message"><textarea aria-label="Email message" rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder={`Hello ${client.first_name ?? ''},`} /></Field>
+      <div className="row"><button className="btn btn-gold" disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.trim()) || !subject.trim() || !body.trim()} onClick={send}>Send email</button>
+        <small className="muted">Sent from your company mailbox. “Delivered” means the mail server accepted it.</small></div>
+    </div>}
+    {list.data?.length === 0 ? <Empty>No emails sent to this client yet.</Empty> : <table className="table"><thead><tr><th>Sent</th><th>To</th><th>Subject</th><th>Type</th><th>Status</th><th>By</th></tr></thead>
+      <tbody>{list.data?.map((m: any) => <Fragment key={m.id}><tr className={m.body ? 'clickable' : ''} onClick={() => m.body && setOpen(open === m.id ? null : m.id)}>
+        <td className="nowrap">{when(m.created_at)}</td><td>{m.recipient}</td><td>{m.subject}</td><td>{m.kind === 'agreement' ? 'Agreement link' : m.kind === 'invoice' ? 'Invoice' : 'Message'}</td>
+        <td><Badge tone={(DELIVERY[m.delivery_status] ?? [m.delivery_status, 'muted'])[1]}>{(DELIVERY[m.delivery_status] ?? [m.delivery_status])[0]}</Badge>{m.last_error && m.delivery_status !== 'delivered' && <><br /><small className="err">{m.last_error}</small></>}</td>
+        <td>{m.sent_by_name ?? '—'}</td></tr>
+        {open === m.id && <tr><td colSpan={6}><pre className="email-body">{m.body}</pre></td></tr>}</Fragment>)}</tbody></table>}
+  </div>;
+}
+
+// ───────────── Agreement information (what the service agreement needs) ─────────────
+const MARITAL: [string, string][] = [['single', 'Single'], ['married', 'Married'], ['married_separated', 'Married, separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']];
+const TAX: [string, string][] = [['single', 'Single'], ['married_joint', 'Married filing jointly'], ['married_separate', 'Married filing separately'], ['head_of_household', 'Head of household'], ['qualifying_surviving_spouse', 'Qualifying surviving spouse'], ['not_filed', 'Did not file']];
+const INCOME_DOC: [string, string][] = [['paystubs', 'Pay stubs (30–31 consecutive days)'], ['tax_return', 'Most recent tax return'], ['no_income', 'No income'], ['other', 'Other']];
+const MONEY_KEYS = ['estimated_new_payment_minor', 'estimated_total_balance_minor', 'annual_income_minor', 'fee_total_minor', 'monthly_assurance_fee_minor'];
+const INT_KEYS = ['number_of_loans', 'family_size'];
+const TEXT_KEYS = ['alternate_phone', 'new_program', 'estimated_term', 'loan_status', 'id_state', 'fsa_username', 'employer_name', 'employer_address', 'employer_phone',
+  'marital_status', 'tax_filing_status', 'income_documentation', 'ref1_name', 'ref1_phone', 'ref1_address', 'ref1_relationship', 'ref2_name', 'ref2_phone', 'ref2_address', 'ref2_relationship'];
+
+export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run; onSaved?: () => void }) {
+  const { can } = useApp(); const d = useLoad(() => api(`/crm/clients/${leadId}/service-info`), [leadId]);
+  const [f, setF] = useState<any>(null); const [errs, setErrs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!d.data) return;
+    const v: any = { id_number: '' };
+    for (const k of TEXT_KEYS) v[k] = d.data[k] ?? '';
+    for (const k of MONEY_KEYS) v[k] = dollars(d.data[k]);
+    for (const k of INT_KEYS) v[k] = d.data[k] ?? '';
+    v.pslf_candidate = d.data.pslf_candidate === null || d.data.pslf_candidate === undefined ? '' : d.data.pslf_candidate ? 'yes' : 'no';
+    v.draft_schedule = (d.data.draft_schedule ?? []).map((r: any) => ({ date: r.date, amount: dollars(r.amount_minor) }));
+    setF(v);
+  }, [d.data]);
+  if (!f) return <div className="slf-pane"><p className="muted">Loading…</p></div>;
+  const ro = !can('crm.write');
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const inp = (k: string, label: string, props: any = {}) => <Field label={label} hint={errs[k]}><input aria-label={label} disabled={ro} value={f[k] ?? ''} onChange={set(k)} {...props} /></Field>;
+  const sel = (k: string, label: string, opts: [string, string][]) => <Field label={label} hint={errs[k]}><select aria-label={label} disabled={ro} value={f[k] ?? ''} onChange={set(k)}><option value="">— select —</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Field>;
+  const genDrafts = () => {
+    const n = Number(window.prompt('Number of monthly drafts (1–24):', '3')); if (!Number.isInteger(n) || n < 1 || n > 24) return;
+    const start = window.prompt('First draft date (YYYY-MM-DD):', new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)); if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return;
+    const total = toMinor(f.fee_total_minor); if (!total || Number.isNaN(total)) { window.alert('Enter the total service fee first.'); return; }
+    const each = Math.floor(total / n); const [y, m, day] = start.split('-').map(Number);
+    setF({ ...f, draft_schedule: Array.from({ length: n }, (_, i) => { const dt = new Date(Date.UTC(y, m - 1 + i, Math.min(day, 28))); return { date: dt.toISOString().slice(0, 10), amount: dollars(i === n - 1 ? total - each * (n - 1) : each) }; }) });
+  };
+  const save = () => run(async () => {
+    setErrs({});
+    const b: any = {};
+    for (const k of TEXT_KEYS) b[k] = String(f[k] ?? '').trim() || null;
+    for (const k of MONEY_KEYS) {
+      const v = toMinor(f[k]);
+      if (Number.isNaN(v)) { setErrs({ [k]: 'Enter an amount like 1250.00' }); throw new Error('Check the amounts'); }
+      if (k !== 'monthly_assurance_fee_minor' || v !== null) b[k] = v;
+    }
+    for (const k of INT_KEYS) b[k] = f[k] === '' || f[k] === null ? null : Number(f[k]);
+    b.pslf_candidate = f.pslf_candidate === '' ? null : f.pslf_candidate === 'yes';
+    if (f.id_number.trim()) b.id_number = f.id_number.trim();
+    b.draft_schedule = f.draft_schedule.filter((r: any) => r.date && r.amount).map((r: any) => ({ date: r.date, amount_minor: toMinor(r.amount) }));
+    try { await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: b }); d.reload(); onSaved?.(); } catch (e) { setErrs(fieldErrs(e)); throw e; }
+  }, 'Agreement information saved');
+  return <div className="slf-pane service-info">
+    <p className="slf-hint">Everything the Student Loans Solutions Service Agreement needs. Name, address, phone, email, SSN and date of birth come from the profile on the left; the payment card from the Credit Cards tab. Generate the agreement from the Docs tab.</p>
+    <fieldset className="custom-section"><legend>Section 1 · Client information</legend><div className="form-grid">{inp('alternate_phone', 'Alternate phone', { type: 'tel' })}</div></fieldset>
+    <fieldset className="custom-section"><legend>Section 2 · Estimated summary of current federal student loans</legend><div className="form-grid">
+      {inp('new_program', 'New program', { placeholder: 'e.g. IDR, PSLF, Consolidation' })}{inp('estimated_term', 'Estimated term', { placeholder: 'e.g. 20 years' })}
+      {inp('estimated_new_payment_minor', 'Estimated new loan payment ($)', { inputMode: 'decimal' })}{inp('estimated_total_balance_minor', 'Estimated total federal loan balance ($)', { inputMode: 'decimal', placeholder: 'blank = sum of federal loans on file' })}
+      {inp('loan_status', 'Loan status', { placeholder: 'e.g. In repayment' })}{inp('number_of_loans', 'Number of loans', { type: 'number', min: 0, placeholder: 'blank = count on file' })}
+    </div></fieldset>
+    <fieldset className="custom-section"><legend>Section 3 · Required paperwork information</legend><div className="form-grid">
+      <Field label="Driver's license / ID number" hint={errs.id_number ?? (d.data.id_number_masked ? `On file: ${d.data.id_number_masked} — type to replace` : 'Stored encrypted')}><input aria-label="ID number" disabled={ro} autoComplete="off" value={f.id_number} onChange={set('id_number')} /></Field>
+      <Field label="ID state" hint={errs.id_state}><select aria-label="ID state" disabled={ro} value={f.id_state ?? ''} onChange={set('id_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+      {inp('fsa_username', 'FSA username', { autoComplete: 'off' })}
+      {inp('employer_name', 'Employer name')}{inp('employer_address', 'Employer street address')}{inp('employer_phone', 'Employer phone', { type: 'tel' })}
+      {inp('family_size', 'Family size', { type: 'number', min: 1, max: 30 })}{sel('marital_status', 'Marital status', MARITAL)}{sel('tax_filing_status', 'Tax filing status', TAX)}
+      {sel('income_documentation', 'Form of documented income', INCOME_DOC)}{inp('annual_income_minor', 'Current annual income ($)', { inputMode: 'decimal' })}
+      {sel('pslf_candidate', 'PSLF candidate', [['yes', 'Yes'], ['no', 'No']])}
+    </div><small className="muted">The FSA password is never collected.</small></fieldset>
+    <fieldset className="custom-section"><legend>References · two people at different addresses, no PO Boxes, not living with the client, inside the U.S.</legend><div className="form-grid">
+      {inp('ref1_name', 'Reference 1 full name')}{inp('ref1_phone', 'Reference 1 phone', { type: 'tel' })}{inp('ref1_address', 'Reference 1 permanent address')}{inp('ref1_relationship', 'Reference 1 relationship')}
+      {inp('ref2_name', 'Reference 2 full name')}{inp('ref2_phone', 'Reference 2 phone', { type: 'tel' })}{inp('ref2_address', 'Reference 2 permanent address')}{inp('ref2_relationship', 'Reference 2 relationship')}
+    </div></fieldset>
+    <fieldset className="custom-section"><legend>Exhibit A · fees and draft schedule</legend><div className="form-grid">
+      {inp('fee_total_minor', 'Total service fee ($)', { inputMode: 'decimal' })}{inp('monthly_assurance_fee_minor', 'Monthly assurance fee ($)', { inputMode: 'decimal' })}
+    </div>
+      <table className="table compact"><thead><tr><th>#</th><th>Draft date</th><th>Amount ($)</th><th /></tr></thead><tbody>
+        {f.draft_schedule.map((r: any, i: number) => <tr key={i}><td>{i + 1}</td>
+          <td><input aria-label={`Draft ${i + 1} date`} type="date" disabled={ro} value={r.date} onChange={(e) => { const s = [...f.draft_schedule]; s[i] = { ...r, date: e.target.value }; setF({ ...f, draft_schedule: s }); }} /></td>
+          <td><input aria-label={`Draft ${i + 1} amount`} inputMode="decimal" disabled={ro} value={r.amount} onChange={(e) => { const s = [...f.draft_schedule]; s[i] = { ...r, amount: e.target.value }; setF({ ...f, draft_schedule: s }); }} /></td>
+          <td>{!ro && <button className="btn sm btn-ghost" aria-label={`Remove draft ${i + 1}`} onClick={() => setF({ ...f, draft_schedule: f.draft_schedule.filter((_: any, j: number) => j !== i) })}>×</button>}</td></tr>)}
+      </tbody></table>
+      {!ro && <div className="row"><button className="btn sm" disabled={f.draft_schedule.length >= 24} onClick={() => setF({ ...f, draft_schedule: [...f.draft_schedule, { date: '', amount: '' }] })}>+ Add draft</button>
+        <button className="btn sm" onClick={genDrafts}>Split the fee into monthly drafts…</button>
+        <small className="muted">Drafts total ${f.draft_schedule.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0).toFixed(2)}{f.fee_total_minor ? ` of $${Number(f.fee_total_minor).toFixed(2)}` : ''}</small></div>}
+    </fieldset>
+    {errs._ && <small className="err" role="alert">{errs._}</small>}
+    {!ro && <div className="row sticky-actions"><button className="btn btn-gold" onClick={save}>Save agreement information</button></div>}
+  </div>;
+}
+
+// ───────────── Docs: generate the service agreement from the CRM ─────────────
+const PROFILE_KEYS = ['client_ssn', 'client_dob', 'street_address', 'primary_phone', 'client_email', 'client_full_name', 'client_id'];
+export function AgreementFromCrm({ leadId, run, goTo }: { leadId: string; run: Run; goTo: (view: string) => void }) {
+  const { can } = useApp(); const d = useLoad(() => api(`/crm/clients/${leadId}/agreement-data`), [leadId]);
+  const [showAll, setShowAll] = useState(false); const [err, setErr] = useState<unknown>(null); const [result, setResult] = useState<any>(null);
+  if (d.error) return <ErrorNote error={d.error} />;
+  if (!d.data) return <p className="muted">Checking the client record…</p>;
+  const a = d.data; const where = (key: string) => (key.startsWith('card_') ? 'cards' : PROFILE_KEYS.includes(key) ? 'profile' : 'service');
+  const generate = (send: boolean) => run(async () => {
+    setErr(null);
+    try { const r = await api(`/crm/clients/${leadId}/agreement`, { body: { send } }); setResult(r); d.reload(); } catch (e) { setErr(e); throw e; }
+  }, send ? 'Agreement generated and sent for signature' : 'Agreement generated as a draft');
+  return <div className="note sa-panel">
+    <div className="row between"><h4>Service Agreement — {a.template.name} v{a.template.version}</h4><Badge tone={a.missing_required.length ? 'warn' : 'ok'}>{a.filled}/{a.total} fields from the CRM</Badge></div>
+    {a.missing_required.length > 0 && <div className="error-note"><b>Required before sending:</b> {a.missing_required.map((m: any) => <button key={m.key} className="btn-link" onClick={() => goTo(where(m.key))}>{m.label}</button>)}</div>}
+    {a.missing_optional.length > 0 && <p className="small muted">Still empty (optional): {a.missing_optional.map((m: any) => m.label).join(' · ')}. <button className="btn-link" onClick={() => goTo('service')}>Complete agreement information</button></p>}
+    <button className="btn-link" onClick={() => setShowAll(!showAll)}>{showAll ? 'Hide' : 'Preview'} the values that will be placed in the agreement</button>
+    {showAll && <table className="table compact"><tbody>{a.fields.map((x: any) => <tr key={x.key}><td>{x.label}{x.required && ' *'}</td><td>{x.value || <span className="muted">—</span>}</td></tr>)}
+      <tr><td>Draft schedule</td><td>{a.draft_schedule.length ? a.draft_schedule.map((r: any) => `${r.date} $${r.amount}`).join(' · ') : <span className="muted">none</span>}</td></tr></tbody></table>}
+    <p className="small muted">Sensitive values are masked here. The signed agreement carries the full SSN, ID and card number; the client's review copy before signing shows only the last digits.</p>
+    <ErrorNote error={err} />
+    {result && <p className="ok-text" role="status">Agreement {result.status === 'sent' ? `sent to ${result.recipient} (${result.delivery === 'queued_external' ? 'sending — the status updates when the mail server accepts it' : 'held: email sending is off'})` : 'created as a draft — send it from the Agreement Center'}.</p>}
+    {can('agreements.send') ? <div className="row">
+      <button className="btn btn-gold" disabled={a.missing_required.length > 0} onClick={() => generate(true)}>Generate &amp; send for signature</button>
+      <button className="btn" disabled={a.missing_required.length > 0} onClick={() => generate(false)}>Generate draft only</button></div>
+      : <p className="small muted">Your role cannot send agreements.</p>}
+  </div>;
+}

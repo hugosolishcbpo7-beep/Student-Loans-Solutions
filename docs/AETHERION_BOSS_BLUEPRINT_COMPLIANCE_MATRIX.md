@@ -21,12 +21,12 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 
 | Status | Count |
 |---|---|
-| VERIFIED | 16 |
-| IMPLEMENTED | 2 |
+| VERIFIED | 15 |
+| IMPLEMENTED | 5 |
 | PARTIAL | 25 |
 | NOT IMPLEMENTED | 5 |
-| BLOCKED | 3 |
-| **Total requirements tracked** | **51** |
+| BLOCKED | 2 |
+| **Total requirements tracked** | **52** |
 
 ## Matrix
 
@@ -56,7 +56,7 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-6.3/6.5/6.7 | Provider adapters, webhooks, recurring billing | — | — | — | BLOCKED | No provider approved (§6.10). |
 | BP-6.4 | Normalized transaction lifecycle | `TRANSITIONS` in `finance/service.ts` | `payments`, `payment_events` | `finance-sentinel`, `crm-modules` | PARTIAL | No provider references, legal entity or merchant fields. |
 | BP-6.6 | Refunds, disputes, reconciliation | refund/dispute states with approval; ledger reconciliation | 001 | `finance-sentinel.test.ts` | PARTIAL | No provider reconciliation. |
-| BP-6.8 | No raw card numbers / CVV | agreement prohibited fields; debts last-4; bank accounts encrypted | 004, 009, 011 | `agreements`, `client-file`, `crm-modules` | VERIFIED | Card numbers refused; account numbers encrypted, masked, audited reveal. |
+| BP-6.8 | No CVV ever; card numbers only under the owner decision of 2026-12-06 (§6.8) | `clientservice.routes.ts` payment cards (Luhn, expiry, CVV refused, encrypted number bound to the card id, masked responses, `crm.pii` + reason reveal, erase on removal); bank accounts encrypted; debts last-4 | 004, 009, 011, 021 | `client-service.test.ts`, `agreements`, `client-file`, `crm-modules` | IMPLEMENTED | Requirement revised by the owner: the full card number is stored encrypted and printed on the signed agreement; the CVV is refused by the API and has no column. Passes locally (full local run 2026-12-06: 234 passed; the only 6 failures are the backup tests, which need pg_dump, not installed locally); CI pending. Processor vaulting (Stripe, Mercado Pago, Clip) not built: needs the owner's processor account. PCI DSS obligations accepted by the owner. |
 
 ### §7 Module catalog
 
@@ -75,11 +75,12 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-7.4j | Student Loans Solutions workflow end to end: website application → client record → agreement bound to that record → email → public signing link → signature → preserved PDF → CRM status → admin retrieval | `intake.routes.ts`, `createPacket` (server-side client-record binding), `sendPacket`, `ops/delivery.ts`, `signerSign`, `countersign`, packet detail/retrieval | 013, 015 | `esign-workflow` (6 tests); live run (Appendix E) | VERIFIED | Passes locally and in CI run 47604860918 (221/221). Website cannot collect SSN/DOB/fees by design; staff complete them in the prefilled agreement. |
 | BP-7.4k | CRM agreement status on the client record (Draft, Pending Signature, Sent, Signed, Declined, Expired, Voided) | `syncLeadAgreement` on every transition; CRM list column; client file badge and timeline | `leads.agreement_status` (015) | `esign-workflow` | VERIFIED | "Sent" only after the mail server accepted the message. Passes locally and in CI run 47604860918 (221/221). |
 | BP-7.4l | Client decline; automatic expiry | `signerDecline` (`POST /sign/:token/decline`), `expireStalePackets` (delivery worker) | `agreement_packets.declined_at` (015) | `esign-workflow` | VERIFIED | Links stop working; events and audit recorded. Passes locally and in CI run 47604860918 (221/221). |
-| BP-7.4i | Approved source legal packet (24-page DOCX vs 25-page PDF) | — | — | — | BLOCKED | Owner/legal must supply the approved source; no pages or coordinates are invented. |
+| BP-7.4i | Approved source legal packet | `installSlfTemplate` (installs the current version, retires older ones); `npm run agreements:install` | `agreement_templates` (004) | `agreement-template.test.ts`, `agreements.test.ts` | IMPLEMENTED | Owner supplied the agreement to use on 2026-12-06 (25-page PDF, SHA-256 `06a7c435…`); pages 2–25 match the earlier PDF in text and position, so the field map was reused. Older versions are retired; existing packets keep their own document. The PDF's own text still says "Student Loan Solutions" / "Student Loan Services" in places (see `aetherion-boss/docs/AGREEMENT_CENTER.md`); the platform does not edit the owner's legal text. CI pending. |
+| BP-7.4m | Service agreement generated from the CRM | `clientservice.routes.ts` (`agreement-data` readiness check, `POST /crm/clients/:id/agreement` generate + send); client file Agreement Info, Credit Cards and Docs tabs | `client_service_info`, `client_payment_cards` (021) | `client-service.test.ts` | IMPLEMENTED | All 46 agreement fields come from the client record (profile, agreement information, primary payment card, federal loans on file, latest case); required gaps block sending and are listed with links; sensitive values masked in the CRM, full in the encrypted packet and signed PDF. Live run: Appendix J. CI pending. |
 | BP-7.5 | Client Portal | `portal.routes.ts`, `clientfile.routes.ts`, `Portals.tsx` | 005, 009 | `academy-portals`, `client-file`, `esign-acceptance` | PARTIAL | Profile, documents, agreements + signed PDF, messages, program, offer approval verified. Invoices and payment history not built. |
 | BP-7.6 | Workforce Assurance | `workforce.routes.ts` | 005 | `workforce-bpo.test.ts` | PARTIAL | Activity tracking, disclosed screenshots, desktop agent not built. |
 | BP-7.7 | Team communication | — | — | — | NOT IMPLEMENTED | Only staff ↔ client portal messages. |
-| BP-7.8 | Email & webmail | encrypted outbox | `outbox_messages` | various | PARTIAL | No mailbox connection or sending. |
+| BP-7.8 | Email & webmail | encrypted outbox; `ops/delivery.ts` (SMTP); client file Emails tab (`POST/GET /crm/clients/:id/emails`) | `outbox_messages` (015) | `client-service.test.ts`, `esign-workflow`, `invoice-documents` | PARTIAL | Sending to clients from the CRM through the business's mail server works, with provider-confirmed status (live: Appendix J). Not built: reading the mailbox (inbound/webmail), templates, attachments from the Emails tab. |
 | BP-7.9 | SMS/MMS | `crmops.routes.ts` SMS (outbox; history without content) | 011, 012 | `crm-modules.test.ts` | PARTIAL | No provider; no opt-out/consent registry. |
 | BP-7.10 | Dialer & contact center | — | — | — | NOT IMPLEMENTED | |
 | BP-7.11 | Live call monitoring | — | — | — | NOT IMPLEMENTED | |
@@ -88,7 +89,7 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-7.14 | Workflow automation | `designer/workflows.ts` | 001 | `designer.test.ts` | PARTIAL | No scheduled triggers; retries run in-request. |
 | BP-7.15 | Analytics & reporting | executive dashboard, CRM reports | — | `executive`, `crm-modules` | PARTIAL | No data lineage or export controls. |
 | BP-7.16 | Licensing & subscriptions | — | — | — | NOT IMPLEMENTED | |
-| BP-7.17 / §8 | System Designer | `designer/service.ts`, `Designer.tsx` | 001 | `designer.test.ts` | PARTIAL | Draft/validate/publish/rollback, entities, forms, workflows verified; layout/pipeline/template designers incomplete. |
+| BP-7.17 / §8 | System Designer | `designer/service.ts`, `Designer.tsx`, `components/CustomFields.tsx`, `nav.ts` | 001, 020 | `designer.test.ts`, `customization.test.ts` | PARTIAL | Draft/validate/publish/rollback, entities, forms, workflows verified. Added: Modules & Fields (custom fields in sections on Leads and Accounts, server-validated, list columns) and Tabs (rename/regroup/reorder/hide per tenant or role); passes locally, CI pending. Still incomplete: pipeline/status designer for built-in modules, document-template designer, field-level permissions. |
 | BP-7.18 | Backup & recovery | `ops/backup.ts` | `backup_runs` (005) | `backup.test.ts` (CI; needs `pg_dump`) | PARTIAL | Encrypted DB backup, signed manifest and verified restore pass in CI. File-asset coverage and recovery objectives not verified here. |
 | BP-7.19 | Integrations & offline | intake API, Sun Studio gateway | 003, 013 | `intake`, `sunstudio` (stub) | PARTIAL | Intake verified; offline sync not built. |
 | BP-7.20 / §17 | Sentinel: identity, MFA, sessions, authorization, encryption, audit | `auth/*`, `sentinel/*`, `keyguard.ts` | 001, 002, 008, 011, 014 | `identity`, `account-security`, `password-reset`, `resilience`, `finance-sentinel`, `hardening` | VERIFIED | Argon2id only, server sessions, self-service password reset (hashed single-use token, sessions revoked), MFA + recovery codes, RLS, AES-256-GCM, hash-chained audit, key guard (server and CLI). |
@@ -233,3 +234,17 @@ message was then found in that mailbox's INBOX (UID 16, subject "Invoice INV-000
 with the attachment `INV-000001.pdf`; the downloaded attachment's SHA-256 equals the stored `document_sha256` byte for
 byte. No client received this email; all data is TEST data. Local suite at this point: typecheck and lint clean; 203
 tests passed, 6 failed (`backup.test.ts`, `pg_dump` not installed on this machine — these pass in CI).
+
+## Appendix J — Client file: agreement data, payment card, email and CRM-generated agreement: live run (2026-12-06)
+
+Bench (local PostgreSQL, Hostinger SMTP), TEST data only, client "Layout Uitest (TEST)" with the owner's own mailbox as its email:
+
+| Step | Result |
+|---|---|
+| Agreement Info tab filled through the UI (loan summary, ID, employer, household, references, fee $999.00 split into 3 drafts) | Saved; ID shown as `••••4567` |
+| Credit Cards tab: Debit, issuer, Visa test number 4111 1111 1111 1111, 12/29; billing address pre-filled from the client | Saved, shown `•••• •••• •••• 1111`; Reveal with a reason returned the full number |
+| Docs tab readiness | 46/46 fields from the CRM, no required gaps |
+| Generate & send for signature | Packet created from agreement v3; signing email status "delivered"; Hostinger INBOX UID 17 "Please review and sign: Student Loans Solutions — Service Agreement Packet — Layout Uitest (TEST)" |
+| Staff preview PDF | Page 3 shows the full SSN (900-12-3456, test value) and ID; page 13 shows card type, cardholder, full card number, expiry and billing address at their labels; page 15 shows the three drafts |
+| Emails tab: message to the client | Status "Delivered"; Hostinger INBOX UID 18 "CRM email test (TEST) — please ignore" |
+
