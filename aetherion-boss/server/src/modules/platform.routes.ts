@@ -59,11 +59,17 @@ platformRouter.post('/designer/archive', requireTenant, requirePerm('designer.pu
 }));
 /** Presentation config (branding, navigation, 3D scene, workspace) is needed by every signed-in user to render the app;
  *  everything else (entities, forms, workflows, permissions, reports…) still requires designer.read. */
-const PUBLIC_EFFECTIVE = new Set(['branding', 'navigation', 'scene', 'workspace']);
+// tabs and layout (custom-field definitions) are presentation every user needs to render their screens.
+const PUBLIC_EFFECTIVE = new Set(['branding', 'navigation', 'scene', 'workspace', 'tabs', 'layout']);
 platformRouter.get('/designer/effective/:kind/:key', (req, res, next) => (PUBLIC_EFFECTIVE.has(req.params.kind) ? next() : requirePerm('designer.read')(req, res, next)), ah(async (req, res) => {
   const ctx: Record<string, string[]> = { user: [req.principal!.userId] };
   for (const lvl of ['business', 'department', 'team', 'role'] as const) if (typeof req.query[lvl] === 'string') ctx[lvl] = [req.query[lvl] as string];
-  res.json(await withScope(scopeOf(req), (db) => resolveEffective(db, req.principal!.tenantId, req.params.kind as ConfigKind, req.params.key, ctx)));
+  res.json(await withScope(scopeOf(req), async (db) => {
+    // Role layers come from the caller's own role assignments (server-side), in addition to any requested role.
+    const own = (await db.query(`SELECT role_id::text id FROM user_roles WHERE user_id = $1`, [req.principal!.userId])).rows.map((r) => r.id);
+    ctx.role = [...new Set([...(ctx.role ?? []), ...own])];
+    return resolveEffective(db, req.principal!.tenantId, req.params.kind as ConfigKind, req.params.key, ctx);
+  }));
 }));
 
 // ═════════ REPORT ENGINE (backs Dashboard & Report designers; whitelisted, tenant-scoped, no free SQL) ═════════

@@ -6,6 +6,7 @@ import { Badge, Empty, ErrorNote, Field, PageHeader, Panel, statusTone, useLoad 
 import { NewCase, caseTone } from './Cases';
 import { AGREEMENT_LABEL, agreementTone } from '../agreementStatus';
 import { useNavigate, Link } from 'react-router-dom';
+import { useLayout, layoutFields, formatValue, CustomFieldsForm, CustomFieldsPanel, changedCustom, fieldErrors, type Layout } from '../components/CustomFields';
 
 const STATUSES = ['new', 'contacted', 'qualified', 'converted', 'lost'];
 
@@ -20,6 +21,8 @@ export default function CRM() {
   const [open, setOpen] = useState<string | null>(params.get('lead'));
   useEffect(() => { const l = params.get('lead'); if (l) setOpen(l); }, [params]);
   const [creating, setCreating] = useState(false);
+  const leadLayout = useLayout('leads');
+  const cols = layoutFields(leadLayout).filter((f) => leadLayout?.list_columns?.includes(f.key));
   return (
     <div>
       <PageHeader glyph="crm" title="CRM" subtitle="Leads, prospects and customers — native records, tenant-isolated"
@@ -32,15 +35,15 @@ export default function CRM() {
         <select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
         <select aria-label="Business filter" value={business} onChange={(e) => setBusiness(e.target.value)}><option value="">All businesses</option>{structure.data?.businesses.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
       </div>
-      {creating && <LeadForm businesses={structure.data?.businesses ?? []} campaigns={camps.data ?? []} onDone={() => { setCreating(false); leads.reload(); }} />}
+      {creating && <LeadForm layout={leadLayout} businesses={structure.data?.businesses ?? []} campaigns={camps.data ?? []} onDone={() => { setCreating(false); leads.reload(); }} />}
       <ErrorNote error={leads.error} />
       <Panel>
         {leads.data?.length === 0 ? <Empty>No leads yet. Create one, import a list, or capture leads through a published form.</Empty> : (
-          <table className="table"><thead><tr><th>Name</th><th>Account / company</th><th>Email</th><th>Owner</th><th>Business</th><th>Source</th><th>Stage</th><th>Status</th><th>Agreement</th><th>Created</th></tr></thead>
+          <table className="table"><thead><tr><th>Name</th><th>Account / company</th><th>Email</th><th>Owner</th><th>Business</th><th>Source</th><th>Stage</th><th>Status</th><th>Agreement</th>{cols.map((c) => <th key={c.key}>{c.label}</th>)}<th>Created</th></tr></thead>
             <tbody>{leads.data?.map((l: any) => <tr key={l.id} onClick={() => setOpen(l.id)} onDoubleClick={() => navTo(`/crm/clients/${l.id}`)} title="Click for quick view · double-click to open the client file" className="clickable">
               <td>{l.first_name} {l.last_name}</td><td>{l.account_name ?? l.company}</td><td>{l.email}</td><td>{l.owner_name ?? <span className="muted">—</span>}</td><td>{l.business_name}</td><td>{l.source}{l.campaign_name && <small className="muted"> · {l.campaign_name}</small>}</td>
               <td><Badge tone="gold">{l.stage}</Badge></td><td><Badge tone={statusTone(l.status)}>{l.status}</Badge></td>
-              <td>{l.agreement_status ? <Badge tone={agreementTone(l.agreement_status)}>{AGREEMENT_LABEL[l.agreement_status] ?? l.agreement_status}</Badge> : <span className="muted">—</span>}</td><td>{when(l.created_at)}</td></tr>)}</tbody></table>)}
+              <td>{l.agreement_status ? <Badge tone={agreementTone(l.agreement_status)}>{AGREEMENT_LABEL[l.agreement_status] ?? l.agreement_status}</Badge> : <span className="muted">—</span>}</td>{cols.map((c) => <td key={c.key}>{formatValue(c, l.custom?.[c.key])}</td>)}<td>{when(l.created_at)}</td></tr>)}</tbody></table>)}
       </Panel>
       </>}
       {open && <LeadDrawer id={open} onClose={() => { setOpen(null); leads.reload(); }} />}
@@ -48,15 +51,16 @@ export default function CRM() {
   );
 }
 
-function LeadForm({ businesses, campaigns, onDone }: { businesses: any[]; campaigns: any[]; onDone: () => void }) {
+function LeadForm({ layout, businesses, campaigns, onDone }: { layout: Layout | null; businesses: any[]; campaigns: any[]; onDone: () => void }) {
+  const [custom, setCustom] = useState<Record<string, any>>({}); const [fieldErr, setFieldErr] = useState<Record<string, string>>();
   const [f, setF] = useState<any>({ first_name: '', last_name: '', email: '', phone: '', company: '', source: 'manual', business_id: '', campaign_id: '', consent_marketing: false });
   const [err, setErr] = useState<unknown>(null); const [dup, setDup] = useState<any>(null);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async (allow = false) => {
-    setErr(null);
-    const body = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ''));
+    setErr(null); setFieldErr(undefined);
+    const body = { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '')), ...(layout ? { custom: changedCustom(layout, {}, custom) } : {}) };
     try { await api(`/crm/leads${allow ? '?allow_duplicate=true' : ''}`, { body }); onDone(); }
-    catch (e: any) { if (e.code === 'duplicate_lead') setDup(e.details); else setErr(e); }
+    catch (e: any) { if (e.code === 'duplicate_lead') setDup(e.details); else if (e.code === 'validation_failed' && e.details && !Array.isArray(e.details)) setFieldErr(fieldErrors(e)); else setErr(e); }
   };
   return (
     <Panel title="New lead">
@@ -71,6 +75,7 @@ function LeadForm({ businesses, campaigns, onDone }: { businesses: any[]; campai
         <Field label="Campaign"><select aria-label="Campaign" value={f.campaign_id} onChange={set('campaign_id')}><option value="">—</option>{campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
         <label className="check"><input type="checkbox" checked={f.consent_marketing} onChange={set('consent_marketing')} /> Marketing consent given</label>
       </div>
+      {layout && <CustomFieldsForm layout={layout} value={custom} onChange={setCustom} errors={fieldErr} />}
       {dup && <div className="error-note">Possible duplicate: {dup.first_name} {dup.last_name}. <button className="btn sm" onClick={() => save(true)}>Create anyway</button></div>}
       <ErrorNote error={err} />
       <div className="row"><button className="btn btn-gold" onClick={() => save()}>Save lead</button><button className="btn btn-ghost" onClick={onDone}>Cancel</button></div>
@@ -80,7 +85,7 @@ function LeadForm({ businesses, campaigns, onDone }: { businesses: any[]; campai
 
 function LeadDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const { can } = useApp();
-  const d = useLoad(() => api(`/crm/leads/${id}`), [id]);
+  const d = useLoad(() => api(`/crm/leads/${id}`), [id]); const leadLayout = useLayout('leads');
   const [note, setNote] = useState(''); const [err, setErr] = useState<unknown>(null);
   const patch = async (body: any) => { try { await api(`/crm/leads/${id}`, { method: 'PATCH', body }); d.reload(); } catch (e) { setErr(e); } };
   const addNote = async () => { if (!note) return; await api(`/crm/leads/${id}/activities`, { body: { kind: 'note', body: note } }).catch(setErr); setNote(''); d.reload(); };
@@ -95,6 +100,7 @@ function LeadDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           <select aria-label="Lead stage" value={l.stage} onChange={(e) => patch({ stage: e.target.value })}>{['lead', 'prospect', 'customer'].map((s) => <option key={s}>{s}</option>)}</select>
         </div>}
         {can('crm.write') && <LeadOwnership lead={l} onChange={d.reload} onError={setErr} />}
+        <CustomFieldsPanel layout={leadLayout} record={l} canEdit={can('crm.write')} save={(custom) => api(`/crm/leads/${id}`, { method: 'PATCH', body: { custom } }).then(d.reload)} />
         <LeadApplications leadId={l.id} />
         {can('portal.manage') && l.email && <PortalInvite leadId={l.id} />}
         <ErrorNote error={err} />
@@ -146,12 +152,14 @@ function Accounts() {
   const [q, setQ] = useState(''); const [status, setStatus] = useState<'active' | 'archived'>('active');
   const list = useLoad(() => api(`/crm/accounts?${new URLSearchParams({ status, ...(q ? { q } : {}) })}`), [q, status]);
   const [open, setOpen] = useState<string | null>(null); const [form, setForm] = useState<any>(null); const [err, setErr] = useState<unknown>(null);
+  const layout = useLayout('accounts'); const [custom, setCustom] = useState<Record<string, any>>({}); const [fieldErr, setFieldErr] = useState<Record<string, string>>();
   return <>
     <div className="toolbar"><input aria-label="Search accounts" placeholder="Search accounts" value={q} onChange={(e) => setQ(e.target.value)} />
       <select aria-label="Account status" value={status} onChange={(e) => setStatus(e.target.value as any)}><option value="active">Active</option><option value="archived">Archived</option></select>
-      {can('crm.write') && <button className="btn btn-gold" onClick={() => setForm({ name: '', industry: '', website: '', phone: '' })}>New account</button>}</div>
+      {can('crm.write') && <button className="btn btn-gold" onClick={() => { setForm({ name: '', industry: '', website: '', phone: '' }); setCustom({}); setFieldErr(undefined); }}>New account</button>}</div>
     {form && <Panel title="New account"><div className="row wrap">{(['name', 'industry', 'website', 'phone'] as const).map((k) => <label key={k} className="field"><span>{k[0].toUpperCase() + k.slice(1)}{k === 'name' && ' *'}</span><input value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>)}</div>
-      <ErrorNote error={err} /><div className="row"><button className="btn btn-gold" disabled={form.name.trim().length < 2} onClick={async () => { setErr(null); try { await api('/crm/accounts', { body: Object.fromEntries(Object.entries(form).filter(([, v]) => v !== '')) }); setForm(null); list.reload(); } catch (e) { setErr(e); } }}>Save account</button><button className="btn btn-ghost" onClick={() => setForm(null)}>Cancel</button></div></Panel>}
+      {layout && <CustomFieldsForm layout={layout} value={custom} onChange={setCustom} errors={fieldErr} />}
+      <ErrorNote error={err} /><div className="row"><button className="btn btn-gold" disabled={form.name.trim().length < 2} onClick={async () => { setErr(null); setFieldErr(undefined); try { await api('/crm/accounts', { body: { ...Object.fromEntries(Object.entries(form).filter(([, v]) => v !== '')), ...(layout ? { custom: changedCustom(layout, {}, custom) } : {}) } }); setForm(null); list.reload(); } catch (e: any) { if (e.code === 'validation_failed' && e.details && !Array.isArray(e.details)) setFieldErr(fieldErrors(e)); else setErr(e); } }}>Save account</button><button className="btn btn-ghost" onClick={() => setForm(null)}>Cancel</button></div></Panel>}
     <Panel>{list.data?.length === 0 ? <Empty>No {status} accounts.</Empty> :
       <table className="table"><thead><tr><th>Account</th><th>Industry</th><th>Owner</th><th>Contacts</th><th>Applications</th></tr></thead>
         <tbody>{list.data?.map((a: any) => <tr key={a.id} className="clickable" onClick={() => setOpen(a.id)}><td><b>{a.name}</b><br /><small className="muted">{a.website}</small></td><td>{a.industry}</td><td>{a.owner_name ?? '—'}</td><td>{a.contacts}</td><td>{a.cases}</td></tr>)}</tbody></table>}</Panel>
@@ -161,7 +169,7 @@ function Accounts() {
 
 function AccountDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const { can } = useApp(); const nav = useNavigate();
-  const d = useLoad(() => api(`/crm/accounts/${id}`), [id]); const people = useLoad(() => api('/crm/assignees').catch(() => []));
+  const d = useLoad(() => api(`/crm/accounts/${id}`), [id]); const layout = useLayout('accounts'); const people = useLoad(() => api('/crm/assignees').catch(() => []));
   const [edit, setEdit] = useState<any>(null); const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
   useEffect(() => { if (d.data) setEdit({ name: d.data.account.name, industry: d.data.account.industry ?? '', website: d.data.account.website ?? '', phone: d.data.account.phone ?? '', notes: d.data.account.notes ?? '', owner_user_id: d.data.account.owner_user_id ?? '' }); }, [d.data]);
   const save = async (body: any, ok: string) => { setErr(null); setMsg(''); try { await api(`/crm/accounts/${id}`, { method: 'PATCH', body }); setMsg(ok); d.reload(); } catch (e) { setErr(e); } };
@@ -175,6 +183,7 @@ function AccountDrawer({ id, onClose }: { id: string; onClose: () => void }) {
       <label className="field"><span>Notes</span><textarea rows={3} disabled={!can('crm.write')} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></label></div>
     {can('crm.write') && <div className="row"><button className="btn btn-gold" onClick={() => save({ ...edit, owner_user_id: edit.owner_user_id || null, industry: edit.industry || null, website: edit.website || null, phone: edit.phone || null, notes: edit.notes || null }, 'Account saved')}>Save</button>
       <button className="btn btn-ghost" onClick={() => save({ status: a.status === 'archived' ? 'active' : 'archived' }, a.status === 'archived' ? 'Account restored' : 'Account archived')}>{a.status === 'archived' ? 'Restore account' : 'Archive account'}</button></div>}
+    <CustomFieldsPanel layout={layout} record={a} canEdit={can('crm.write')} save={(custom) => api(`/crm/accounts/${id}`, { method: 'PATCH', body: { custom } }).then(d.reload)} />
     <h4>Contacts</h4>{d.data.contacts.length === 0 ? <p className="muted small">No contacts linked. Link a lead to this account from the lead.</p> : <ul>{d.data.contacts.map((c: any) => <li key={c.id}><button className="link" onClick={() => nav(`/crm?lead=${c.id}`)}>{c.first_name} {c.last_name}</button> <small className="muted">{c.email}</small></li>)}</ul>}
     <h4>Applications</h4>{d.data.cases.length === 0 ? <p className="muted small">None.</p> : <ul>{d.data.cases.map((c: any) => <li key={c.id}><button className="link" onClick={() => nav(`/cases?case=${c.id}`)}>{c.case_number}</button> {c.title} <Badge tone={caseTone(c.status)}>{c.status}</Badge></li>)}</ul>}
   </div>;

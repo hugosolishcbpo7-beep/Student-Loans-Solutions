@@ -10,6 +10,7 @@ import { audit } from '../sentinel/audit.js';
 import { bus } from '../events/bus.js';
 import { encrypt, decryptBuffer, sha256, currentKeyVersion } from '../sentinel/crypto.js';
 import { runTriggered } from './designer/workflows.js';
+import { validateCustom } from './designer/service.js';
 import { config } from '../config.js';
 
 export const businessRouter = Router();
@@ -53,6 +54,7 @@ businessRouter.post('/crm/leads', requirePerm('crm.write'), ah(async (req, res) 
       if (dup.rowCount) throw new AppError(409, 'duplicate_lead', 'A lead with this email already exists', dup.rows[0]);
     }
     await assertInTenant(db, { account_id: b.account_id, business_id: b.business_id, campaign_id: b.campaign_id });
+    b.custom = await validateCustom(db, p.tenantId!, 'leads', b.custom);
     const l = (await db.query(
       `INSERT INTO leads (tenant_id, business_id, campaign_id, first_name, last_name, email, phone, company, source, consent_marketing, custom, owner_user_id, account_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
@@ -78,17 +80,19 @@ businessRouter.get('/crm/leads/:id', requirePerm('crm.read'), ah(async (req, res
 
 businessRouter.patch('/crm/leads/:id', requirePerm('crm.write'), ah(async (req, res) => {
   const b = z.object({ status: z.enum(['new', 'contacted', 'qualified', 'converted', 'lost']).optional(), stage: z.enum(['lead', 'prospect', 'customer']).optional(),
-    owner_user_id: z.string().uuid().nullable().optional(), account_id: z.string().uuid().nullable().optional(), phone: z.string().max(30).optional(), company: z.string().max(120).optional(), consent_marketing: z.boolean().optional() }).parse(req.body);
+    owner_user_id: z.string().uuid().nullable().optional(), account_id: z.string().uuid().nullable().optional(), phone: z.string().max(30).optional(), company: z.string().max(120).optional(), consent_marketing: z.boolean().optional(),
+    custom: z.record(z.string(), z.unknown()).optional() }).parse(req.body);
   const p = req.principal!;
   res.json(await withTenant(p.tenantId!, async (db) => {
     const prev = (await db.query(`SELECT * FROM leads WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!prev) throw notFound('Lead not found');
     await assertInTenant(db, { account_id: b.account_id, owner_user_id: b.owner_user_id });
-    const sets = Object.entries(b).filter(([, v]) => v !== undefined);
+    if (b.custom) b.custom = await validateCustom(db, p.tenantId!, 'leads', b.custom, prev.custom);
+    const sets = Object.entries(b).filter(([, v]) => v !== undefined).map(([k, v]) => [k, k === 'custom' ? JSON.stringify(v) : v] as const);
     if (!sets.length) return prev;
     const l = (await db.query(`UPDATE leads SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, [req.params.id, ...sets.map(([, v]) => v)])).rows[0];
     if (b.status && b.status !== prev.status) await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_id) VALUES ($1,'lead',$2,'status_change',$3,$4)`, [p.tenantId, l.id, `${prev.status} → ${b.status}`, p.userId]);
-    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.lead.updated', targetType: 'lead', targetId: l.id, detail: b });
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.lead.updated', targetType: 'lead', targetId: l.id, detail: b.custom ? { ...b, custom: Object.keys(req.body.custom ?? {}) } : b });
     return l;
   }));
 }));
@@ -207,7 +211,8 @@ businessRouter.post('/crm/leads/:id/archive', requirePerm('crm.write'), ah(async
 
 // ───── Accounts (companies) ─────
 const accountIn = z.object({ name: z.string().min(2).max(160), business_id: z.string().uuid().nullable().optional(), industry: z.string().max(80).nullable().optional(), website: z.string().max(200).nullable().optional(),
-  phone: z.string().max(30).nullable().optional(), notes: z.string().max(5000).nullable().optional(), owner_user_id: z.string().uuid().nullable().optional() });
+  phone: z.string().max(30).nullable().optional(), notes: z.string().max(5000).nullable().optional(), owner_user_id: z.string().uuid().nullable().optional(),
+  custom: z.record(z.string(), z.unknown()).optional() });
 businessRouter.get('/crm/accounts', requirePerm('crm.read'), ah(async (req, res) => {
   const q = z.object({ q: z.string().max(100).optional(), status: z.enum(['active', 'archived']).default('active') }).parse(req.query);
   res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
@@ -221,8 +226,9 @@ businessRouter.post('/crm/accounts', requirePerm('crm.write'), ah(async (req, re
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
     if ((await db.query(`SELECT 1 FROM accounts WHERE lower(name) = lower($1)`, [b.name])).rowCount) throw new AppError(409, 'duplicate_account', 'An account with this name already exists');
     await assertInTenant(db, { owner_user_id: b.owner_user_id, business_id: b.business_id });
-    const a = (await db.query(`INSERT INTO accounts (tenant_id, name, business_id, industry, website, phone, notes, owner_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [p.tenantId, b.name, b.business_id ?? null, b.industry ?? null, b.website ?? null, b.phone ?? null, b.notes ?? null, b.owner_user_id ?? null])).rows[0];
+    const custom = await validateCustom(db, p.tenantId!, 'accounts', b.custom ?? {});
+    const a = (await db.query(`INSERT INTO accounts (tenant_id, name, business_id, industry, website, phone, notes, owner_user_id, custom) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [p.tenantId, b.name, b.business_id ?? null, b.industry ?? null, b.website ?? null, b.phone ?? null, b.notes ?? null, b.owner_user_id ?? null, JSON.stringify(custom)])).rows[0];
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.account.created', targetType: 'account', targetId: a.id });
     return a;
   }));
@@ -239,7 +245,12 @@ businessRouter.get('/crm/accounts/:id', requirePerm('crm.read'), ah(async (req, 
 businessRouter.patch('/crm/accounts/:id', requirePerm('crm.write'), ah(async (req, res) => {
   const b = accountIn.partial().extend({ status: z.enum(['active', 'archived']).optional() }).parse(req.body); const p = req.principal!;
   res.json(await withTenant(p.tenantId!, async (db) => {
-    const sets = Object.entries(b).filter(([, v]) => v !== undefined);
+    if (b.custom) {
+      const prev = (await db.query(`SELECT custom FROM accounts WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+      if (!prev) throw notFound('Account not found');
+      b.custom = await validateCustom(db, p.tenantId!, 'accounts', b.custom, prev.custom);
+    }
+    const sets = Object.entries(b).filter(([, v]) => v !== undefined).map(([k, v]) => [k, k === 'custom' ? JSON.stringify(v) : v] as const);
     if (!sets.length) throw badRequest('Nothing to update');
     await assertInTenant(db, { owner_user_id: b.owner_user_id, business_id: b.business_id });
     if (b.name && (await db.query(`SELECT 1 FROM accounts WHERE lower(name) = lower($1) AND id <> $2`, [b.name, req.params.id])).rowCount) throw new AppError(409, 'duplicate_account', 'An account with this name already exists');

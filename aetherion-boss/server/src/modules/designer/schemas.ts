@@ -106,9 +106,55 @@ export const reportDoc = z.object({
   entity: key.optional(), group_by: z.string().min(1), metric: z.enum(['count', 'sum']), sum_field: z.string().optional(),
 });
 
+// ───── Customization of built-in modules ─────
+/** Built-in modules whose records accept custom fields (key of the layout document = module). */
+export const LAYOUT_MODULES = ['leads', 'accounts'] as const;
+export type LayoutModule = (typeof LAYOUT_MODULES)[number];
+export const LAYOUT_FIELD_TYPES = ['text', 'long_text', 'number', 'currency', 'percentage', 'date', 'time', 'datetime', 'boolean',
+  'dropdown', 'multi_select', 'email', 'phone', 'url', 'formula'] as const;
+export const layoutField = z.object({
+  key, label: z.string().min(1).max(80), type: z.enum(LAYOUT_FIELD_TYPES),
+  required: z.boolean().default(false), help: z.string().max(200).optional(),
+  options: z.array(z.string().min(1).max(80)).max(100).optional(),
+  default: z.unknown().optional(),
+  min: z.number().optional(), max: z.number().optional(), max_length: z.number().int().positive().max(10_000).optional(),
+  formula: z.string().max(300).optional(),
+}).superRefine((f, ctx) => {
+  if ((f.type === 'dropdown' || f.type === 'multi_select') && !f.options?.length) ctx.addIssue({ code: 'custom', message: `${f.key}: options required` });
+  if (f.type === 'formula' && !f.formula) ctx.addIssue({ code: 'custom', message: `${f.key}: formula required` });
+});
+export const layoutDoc = z.object({
+  sections: z.array(z.object({
+    id: key, title: z.string().min(1).max(80), columns: z.union([z.literal(1), z.literal(2)]).default(2),
+    fields: z.array(layoutField).max(100),
+  })).min(1).max(20),
+  list_columns: z.array(key).max(8).default([]),
+}).superRefine((d, ctx) => {
+  const keys = d.sections.flatMap((s) => s.fields.map((f) => f.key));
+  if (new Set(keys).size !== keys.length) ctx.addIssue({ code: 'custom', message: 'duplicate field keys' });
+  const ids = d.sections.map((s) => s.id);
+  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: 'duplicate section ids' });
+  for (const c of d.list_columns) if (!keys.includes(c)) ctx.addIssue({ code: 'custom', message: `list column '${c}' is not a field` });
+});
+
+const navPath = z.string().regex(/^\/[a-z0-9\-/:]*$/).max(120);
+/** Sidebar tabs. Items are matched to built-in tabs by path; unknown paths add links (e.g. to /records/:entity). */
+export const tabsDoc = z.object({
+  items: z.array(z.object({
+    path: navPath, label: z.string().min(1).max(40).optional(), hidden: z.boolean().optional(),
+    group: z.string().min(1).max(30).optional(), order: z.number().int().min(0).max(999).optional(),
+  })).max(80),
+}).superRefine((d, ctx) => {
+  const paths = d.items.map((i) => i.path);
+  if (new Set(paths).size !== paths.length) ctx.addIssue({ code: 'custom', message: 'duplicate tab paths' });
+  // The designer itself can never be hidden, so an administrator cannot lock themselves out of undoing a change.
+  if (d.items.some((i) => i.path === '/designer' && i.hidden)) ctx.addIssue({ code: 'custom', message: 'the System Designer tab cannot be hidden' });
+});
+
 export const DOC_SCHEMAS = {
   entity: entityDoc, form: formDoc, workflow: workflowDoc, branding: brandingDoc, navigation: navigationDoc,
   scene: sceneDoc, workspace: workspaceDoc, module: moduleDoc, dashboard: dashboardDoc, report: reportDoc,
+  layout: layoutDoc, tabs: tabsDoc,
 } as const;
 export type ConfigKind = keyof typeof DOC_SCHEMAS;
 export const CONFIG_KINDS = Object.keys(DOC_SCHEMAS) as ConfigKind[];

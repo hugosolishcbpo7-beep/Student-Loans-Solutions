@@ -2,7 +2,7 @@ import type { Db } from '../../db/pool.js';
 import { AppError, badRequest, notFound } from '../../lib/errors.js';
 import { audit } from '../../sentinel/audit.js';
 import { bus } from '../../events/bus.js';
-import { DOC_SCHEMAS, SCOPE_ORDER, type ConfigKind, type ScopeLevel, entityDoc } from './schemas.js';
+import { DOC_SCHEMAS, SCOPE_ORDER, LAYOUT_MODULES, type ConfigKind, type ScopeLevel, type LayoutModule, entityDoc, layoutDoc } from './schemas.js';
 import { evaluateFormula, formulaRefs } from './formula.js';
 import type { Principal } from '../../auth/service.js';
 import type { z } from 'zod';
@@ -45,6 +45,21 @@ export async function dependencyCheck(db: Db, tenantId: string | null, kind: Con
     for (const f of doc.forms) await need('form', f);
     for (const w of doc.workflows) await need('workflow', w);
   }
+  if (kind === 'layout') {
+    if (!(LAYOUT_MODULES as readonly string[]).includes(key)) problems.push(`'${key}' is not a customizable module (${LAYOUT_MODULES.join(', ')})`);
+    const fields = doc.sections.flatMap((s: any) => s.fields);
+    const keys = new Set(fields.map((f: any) => f.key));
+    for (const f of fields) if (f.type === 'formula') for (const ref of formulaRefs(f.formula)) if (!keys.has(ref)) problems.push(`formula ${f.key} references unknown field '${ref}'`);
+    const prev = tenantId ? (await db.query(`SELECT document FROM config_documents WHERE kind = 'layout' AND key = $1 AND status = 'published' AND tenant_id = $2 ORDER BY version DESC LIMIT 1`, [key, tenantId])).rows[0]?.document : null;
+    if (prev && (LAYOUT_MODULES as readonly string[]).includes(key)) {
+      const prevFields = prev.sections.flatMap((s: any) => s.fields);
+      for (const f of fields) { const o = prevFields.find((x: any) => x.key === f.key); if (o && o.type !== f.type) problems.push(`field '${f.key}' type change ${o.type} → ${f.type} is not allowed once published (add a new field instead)`); }
+      for (const k of prevFields.map((f: any) => f.key).filter((k: string) => !keys.has(k))) {
+        const c = await db.query(`SELECT count(*)::int n FROM ${MODULE_TABLE[key as LayoutModule]} WHERE tenant_id = $1 AND custom ? $2`, [tenantId, k]);
+        if (c.rows[0].n > 0) warnings.push(`field '${k}' removed from the layout; ${c.rows[0].n} record(s) keep their stored value (retained, hidden)`);
+      }
+    }
+  }
   if (kind === 'entity') {
     const keys = new Set(doc.fields.map((f: any) => f.key));
     for (const f of doc.fields) {
@@ -70,6 +85,9 @@ export async function createDraft(db: Db, p: Principal, input: { kind: ConfigKin
   const tenantId = input.scope_level === 'platform' ? null : p.tenantId;
   if (input.scope_level === 'platform' && !p.platform) throw new AppError(403, 'forbidden', 'Platform configuration requires platform scope');
   if (input.scope_level !== 'platform' && !tenantId) throw badRequest('Tenant context required');
+  // Custom fields validate stored data, so they must be the same for everyone in the tenant.
+  if (input.kind === 'layout' && input.scope_level !== 'tenant') throw badRequest('Module layouts (custom fields) are tenant-wide; use scope "tenant"');
+  if (['role', 'user', 'business', 'department', 'team'].includes(input.scope_level) && !input.scope_id) throw badRequest(`Scope "${input.scope_level}" needs a scope_id`);
   const doc = validateDoc(input.kind, input.document);
   const scopeId = input.scope_level === 'tenant' ? tenantId : input.scope_id ?? null;
   const v = await db.query(
@@ -133,16 +151,23 @@ export async function resolveEffective(db: Db, tenantId: string | null, kind: Co
   const layers = r.rows
     .filter((row) => row.scope_level === 'platform' || row.scope_level === 'tenant' || (ctx[row.scope_level as ScopeLevel] ?? []).includes(row.scope_id))
     .sort((x, y) => SCOPE_ORDER.indexOf(x.scope_level) - SCOPE_ORDER.indexOf(y.scope_level));
-  return { effective: layers.reduce((acc, l) => deepMerge(acc, l.document), {}), layers: layers.map((l) => ({ scope: l.scope_level, version: l.version })) };
+  // Tabs merge per path, so a role layer that only hides one tab keeps the tenant's renames and order for the others.
+  const merge = kind === 'tabs'
+    ? (acc: any, d: any) => { const m = new Map<string, any>((acc.items ?? []).map((i: any) => [i.path, i])); for (const i of d.items ?? []) m.set(i.path, { ...m.get(i.path), ...i }); return { items: [...m.values()] }; }
+    : deepMerge;
+  return { effective: layers.reduce((acc, l) => merge(acc, l.document), {}), layers: layers.map((l) => ({ scope: l.scope_level, version: l.version })) };
 }
 
 // ───────────── Custom records ─────────────
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export async function validateRecord(db: Db, tenantId: string, entityKey: string, ent: EntityDoc, data: Record<string, unknown>, excludeId?: string) {
+type CheckField = { key: string; type: string; required?: boolean; default?: unknown; min?: number; max?: number; max_length?: number; options?: string[]; formula?: string };
+
+/** Type, range, option and required checks plus formula evaluation; shared by custom records and built-in module custom fields. */
+export function checkFields(fields: CheckField[], data: Record<string, unknown>) {
   const errors: Record<string, string> = {};
   const out: Record<string, unknown> = {};
-  for (const f of ent.fields) {
+  for (const f of fields) {
     if (f.type === 'formula') continue;
     let v = data[f.key];
     if ((v === undefined || v === '' || v === null) && f.default !== undefined) v = f.default;
@@ -172,7 +197,12 @@ export async function validateRecord(db: Db, tenantId: string, entityKey: string
     }
     out[f.key] = v;
   }
-  for (const f of ent.fields.filter((x) => x.type === 'formula')) out[f.key] = evaluateFormula(f.formula!, out);
+  for (const f of fields.filter((x) => x.type === 'formula')) out[f.key] = evaluateFormula(f.formula!, out);
+  return { out, errors };
+}
+
+export async function validateRecord(db: Db, tenantId: string, entityKey: string, ent: EntityDoc, data: Record<string, unknown>, excludeId?: string) {
+  const { out, errors } = checkFields(ent.fields, data);
   for (const f of ent.fields.filter((x) => x.unique && out[x.key] !== undefined)) {
     const d = await db.query(`SELECT 1 FROM custom_records WHERE tenant_id = $1 AND entity_key = $2 AND data->>$3 = $4 AND archived_at IS NULL AND id IS DISTINCT FROM $5 LIMIT 1`,
       [tenantId, entityKey, f.key, String(out[f.key]), excludeId ?? null]);
@@ -180,4 +210,33 @@ export async function validateRecord(db: Db, tenantId: string, entityKey: string
   }
   if (Object.keys(errors).length) throw new AppError(400, 'validation_failed', 'Record validation failed', errors);
   return out;
+}
+
+// ───────────── Custom fields on built-in modules ─────────────
+const MODULE_TABLE: Record<LayoutModule, string> = { leads: 'leads', accounts: 'accounts' };
+export type LayoutDoc = z.infer<typeof layoutDoc>;
+export const layoutFields = (d: LayoutDoc) => d.sections.flatMap((s) => s.fields);
+
+/** The tenant's published layout for a built-in module (custom fields), or null when none is published. */
+export async function getLayout(db: Db, tenantId: string, module: LayoutModule): Promise<LayoutDoc | null> {
+  const r = await db.query(`SELECT document FROM config_documents WHERE kind = 'layout' AND key = $1 AND status = 'published' AND tenant_id = $2 AND scope_level = 'tenant'
+                             ORDER BY version DESC LIMIT 1`, [module, tenantId]);
+  return r.rows[0]?.document ?? null;
+}
+
+/** Validates custom-field input for a built-in module record against the published layout and returns the value to store.
+ *  - keys not in the layout are refused (no silent junk);
+ *  - the whole result is re-checked (so required fields stay required on edit);
+ *  - values the record holds for fields no longer in the layout are kept untouched (removing a field never deletes data). */
+export async function validateCustom(db: Db, tenantId: string, module: LayoutModule, incoming: Record<string, unknown>, prev: Record<string, unknown> = {}) {
+  const layout = await getLayout(db, tenantId, module);
+  const fields = layout ? layoutFields(layout) : [];
+  const known = new Set(fields.map((f) => f.key));
+  const unknown = Object.keys(incoming).filter((k) => !known.has(k));
+  if (unknown.length) throw new AppError(400, 'validation_failed', 'Unknown custom field', Object.fromEntries(unknown.map((k) => [k, 'not a field in the published layout'])));
+  const current = Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => known.has(k)));
+  const { out, errors } = checkFields(fields, { ...current, ...incoming });
+  if (Object.keys(errors).length) throw new AppError(400, 'validation_failed', 'Custom field validation failed', errors);
+  const retained = Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => !known.has(k)));
+  return { ...retained, ...out };
 }

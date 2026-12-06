@@ -5,14 +5,18 @@ import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, PageHeader, Panel, statusTone, useLoad } from '../components/ui';
 import { FormRenderer, Widget, type EntityDef } from '../components/FormRenderer';
 import { Globe } from '../components/Globe';
+import { CustomFieldsForm } from '../components/CustomFields';
+import { NAV, applyTabs } from '../nav';
 
 const KINDS = [
-  ['entity', 'Data Model'], ['form', 'Forms'], ['workflow', 'Workflows'], ['module', 'Modules'], ['workspace', 'Workspaces'],
+  ['layout', 'Modules & Fields'], ['tabs', 'Tabs'], ['entity', 'Data Model'], ['form', 'Forms'], ['workflow', 'Workflows'], ['module', 'Modules'], ['workspace', 'Workspaces'],
   ['dashboard', 'Dashboards'], ['report', 'Reports'], ['navigation', 'Navigation'], ['branding', 'Branding'], ['scene', '3D Scenes'],
 ] as const;
 type Kind = (typeof KINDS)[number][0];
 
 const TEMPLATES: Record<Kind, any> = {
+  layout: { sections: [{ id: 'additional', title: 'Additional information', columns: 2, fields: [] }], list_columns: [] },
+  tabs: { items: [] },
   entity: { label: 'New entity', plural: 'New entities', title_field: 'name', statuses: ['open', 'closed'], fields: [{ key: 'name', label: 'Name', type: 'text', required: true, searchable: true }] },
   form: { entity: '', title: 'New form', customer_facing: false, save_and_resume: false, steps: [{ title: 'Details', fields: [] }] },
   workflow: { name: 'New workflow', enabled: true, max_retries: 1, trigger: { event: 'record.created' }, steps: [{ id: 'notify_team', type: 'notify', message: 'A record was created' }] },
@@ -27,16 +31,17 @@ const TEMPLATES: Record<Kind, any> = {
 
 export default function Designer() {
   const { can, tenantId, reloadBranding } = useApp();
-  const [kind, setKind] = useState<Kind>('entity');
+  const [kind, setKind] = useState<Kind>('layout');
+  const roles = useLoad(() => (can('users.manage') && tenantId ? api('/tenant/roles') : Promise.resolve([])), [tenantId]);
   const list = useLoad(() => api(`/designer/configs?kind=${kind}`), [kind, tenantId]);
   const meta = useLoad(() => api('/designer/meta'));
-  const [sel, setSel] = useState<{ key: string; doc: any; scope_level: string; id?: string; status?: string } | null>(null);
+  const [sel, setSel] = useState<{ key: string; doc: any; scope_level: string; scope_id?: string | null; id?: string; status?: string } | null>(null);
   const [err, setErr] = useState<unknown>(null); const [check, setCheck] = useState<any>(null); const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => { setSel(null); setCheck(null); setErr(null); }, [kind]);
 
-  const startNew = () => { setSel({ key: '', doc: structuredClone(TEMPLATES[kind]), scope_level: 'tenant' }); setCheck(null); setMsg(null); };
-  const open = (c: any) => { setSel({ key: c.key, doc: structuredClone(c.document), scope_level: c.scope_level === 'platform' ? 'tenant' : c.scope_level, id: c.id, status: c.status }); setCheck(null); setMsg(c.scope_level === 'platform' ? 'Platform default — saving creates a tenant-level override (inheritance).' : null); };
-  const body = () => ({ kind, key: sel!.key, scope_level: sel!.scope_level, document: sel!.doc });
+  const startNew = () => { setSel({ key: kind === 'layout' ? 'leads' : kind === 'tabs' ? 'main' : '', doc: structuredClone(TEMPLATES[kind]), scope_level: 'tenant' }); setCheck(null); setMsg(null); };
+  const open = (c: any) => { setSel({ key: c.key, doc: structuredClone(c.document), scope_level: c.scope_level === 'platform' ? 'tenant' : c.scope_level, scope_id: c.scope_id, id: c.id, status: c.status }); setCheck(null); setMsg(c.scope_level === 'platform' ? 'Platform default — saving creates a tenant-level override (inheritance).' : null); };
+  const body = () => ({ kind, key: sel!.key, scope_level: sel!.scope_level, ...(sel!.scope_level !== 'tenant' && sel!.scope_id ? { scope_id: sel!.scope_id } : {}), document: sel!.doc });
   const validate = async () => { setErr(null); try { setCheck(await api('/designer/validate', { body: body() })); } catch (e) { setErr(e); setCheck(null); } };
   const saveDraft = async () => { setErr(null); try { const d = await api('/designer/configs', { body: body() }); setSel({ ...sel!, id: d.id, status: 'draft' }); setMsg(`Draft v${d.version} saved.`); list.reload(); return d; } catch (e) { setErr(e); } };
   const publish = async (ack = false) => {
@@ -46,6 +51,8 @@ export default function Designer() {
       const r = await api(`/designer/configs/${d.id}/publish`, { body: { acknowledge_warnings: ack } });
       setSel({ ...sel!, id: r.config.id, status: 'published' }); setMsg(`Published v${r.config.version}.`); list.reload();
       if (kind === 'branding') reloadBranding();
+      if (kind === 'tabs') window.dispatchEvent(new Event('aeth:tabs'));
+      if (kind === 'layout') window.dispatchEvent(new Event('aeth:layout'));
     } catch (e: any) { if (e.code === 'acknowledgement_required') { if (confirm(`Publishing has consequences:\n\n${e.details.warnings.join('\n')}\n\nNo data will be deleted. Continue?`)) return publish(true); } else setErr(e); }
   };
 
@@ -59,15 +66,22 @@ export default function Designer() {
           <div className="row between"><b>{KINDS.find((k) => k[0] === kind)![1]}</b>{can('designer.write') && tenantId && <button className="btn sm btn-gold" onClick={startNew}>New</button>}</div>
           {list.data?.length === 0 && <Empty>Nothing yet.</Empty>}
           {list.data?.map((c: any) => <button key={c.id} className={`list-item ${sel?.key === c.key ? 'active' : ''}`} onClick={() => open(c)}>
-            <span>{c.document?.label ?? c.document?.name ?? c.document?.title ?? c.document?.product_name ?? c.key}</span>
+            <span>{kind === 'layout' ? (c.key === 'leads' ? 'Leads & contacts' : c.key === 'accounts' ? 'Accounts' : c.key) : kind === 'tabs' ? (c.scope_level === 'role' ? `Role: ${(roles.data ?? []).find((r: any) => r.id === c.scope_id)?.name ?? 'role'}` : 'Everyone') : c.document?.label ?? c.document?.name ?? c.document?.title ?? c.document?.product_name ?? c.key}</span>
             <small>{c.key} · v{c.version}{c.latest_version > c.version ? ` (draft v${c.latest_version})` : ''} · {c.scope_level}</small>
             <Badge tone={statusTone(c.status)}>{c.status}</Badge></button>)}
         </aside>
         <section className="designer-main">
           {!sel ? <Empty>Select an item or create a new one.</Empty> : <>
             <div className="row wrap">
-              <Field label="Key (permanent identifier)"><input value={sel.key} disabled={!!sel.id && sel.status !== undefined && list.data?.some((c: any) => c.key === sel.key)} onChange={(e) => setSel({ ...sel, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} placeholder="e.g. enrollment" /></Field>
-              <Field label="Scope"><select aria-label="Scope level" value={sel.scope_level} onChange={(e) => setSel({ ...sel, scope_level: e.target.value })}>{(meta.data?.scopes ?? []).filter((s: string) => s !== 'platform').map((s: string) => <option key={s}>{s}</option>)}</select></Field>
+              {kind === 'layout' ? <Field label="Module"><select aria-label="Module" value={sel.key} disabled={!!sel.id} onChange={(e) => setSel({ ...sel, key: e.target.value })}><option value="leads">Leads & contacts (client file)</option><option value="accounts">Accounts</option></select></Field>
+                : kind === 'tabs' ? null
+                : <Field label="Key (permanent identifier)"><input value={sel.key} disabled={!!sel.id && sel.status !== undefined && list.data?.some((c: any) => c.key === sel.key)} onChange={(e) => setSel({ ...sel, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} placeholder="e.g. enrollment" /></Field>}
+              {kind === 'layout' ? <p className="muted small">Custom fields apply to everyone in this tenant and are enforced by the server on every save.</p>
+                : kind === 'tabs' ? <>
+                  <Field label="Applies to"><select aria-label="Applies to" value={sel.scope_level === 'role' ? sel.scope_id ?? '' : ''} disabled={!!sel.id} onChange={(e) => setSel({ ...sel, scope_level: e.target.value ? 'role' : 'tenant', scope_id: e.target.value || null })}>
+                    <option value="">Everyone in this tenant</option>{(roles.data ?? []).map((r: any) => <option key={r.id} value={r.id}>Role: {r.name}</option>)}</select></Field>
+                  <p className="muted small">A role's settings are applied on top of the tenant's. Hiding a tab changes the menu only; permissions still decide what each person can open.</p></>
+                : <Field label="Scope"><select aria-label="Scope level" value={sel.scope_level} onChange={(e) => setSel({ ...sel, scope_level: e.target.value })}>{(meta.data?.scopes ?? []).filter((s: string) => s !== 'platform').map((s: string) => <option key={s}>{s}</option>)}</select></Field>}
             </div>
             <Builder kind={kind} doc={sel.doc} setDoc={(doc) => setSel({ ...sel, doc })} fieldTypes={meta.data?.field_types ?? []} />
             <ErrorNote error={err} />
@@ -97,6 +111,8 @@ function Builder({ kind, doc, setDoc, fieldTypes }: { kind: Kind; doc: any; setD
   const entities = useLoad(() => api('/designer/configs?kind=entity'), []);
   const pubEntities = (entities.data ?? []).filter((e: any) => e.status === 'published');
   switch (kind) {
+    case 'layout': return <LayoutBuilder doc={doc} up={up} />;
+    case 'tabs': return <TabsBuilder doc={doc} up={up} />;
     case 'entity': return <EntityBuilder doc={doc} up={up} fieldTypes={fieldTypes} entities={pubEntities} />;
     case 'form': {
       const ent = pubEntities.find((e: any) => e.key === doc.entity)?.document as EntityDef | undefined;
@@ -281,6 +297,8 @@ function Preview({ kind, doc }: { kind: Kind; doc: any }) {
   const ent = useMemo(() => (ents.data ?? []).find((e: any) => e.key === doc.entity && e.status === 'published')?.document, [ents.data, doc.entity]);
   if (kind === 'form') return <Panel title="Live preview">{ent ? <FormRenderer entityKey={doc.entity} entity={ent} form={doc} preview /> : <Empty>Choose a published entity.</Empty>}</Panel>;
   if (kind === 'entity') return <Panel title="Live preview"><FormRenderer entityKey="preview" entity={doc} preview /></Panel>;
+  if (kind === 'layout') return <Panel title="Live preview"><LayoutPreview doc={doc} /></Panel>;
+  if (kind === 'tabs') return <Panel title="Sidebar preview">{applyTabs(doc.items).map((g) => <div key={g.group} className="nav-group"><div className="nav-group-title">{g.group}</div>{g.items.map((i) => <div key={i.to} className="nav-item">{i.label}</div>)}</div>)}</Panel>;
   if (kind === 'scene') return <Panel title="Live 3D preview"><div style={{ height: 320 }}><Globe nodes={[]} config={doc} /></div></Panel>;
   if (kind === 'branding') return <Panel title="Preview"><div className="brand-preview" style={{ background: doc.colors?.background, borderColor: doc.colors?.gold }}>
     <h2 style={{ color: doc.colors?.gold, fontFamily: doc.font_display === 'system' ? 'system-ui' : doc.font_display }}>{doc.product_name}</h2><p style={{ color: doc.colors?.cyan }}>{doc.tagline}</p>
@@ -311,4 +329,93 @@ function Diff({ a, b, onClose }: { a: any; b: any; onClose: () => void }) {
   const keys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].filter((k) => fa[k] !== fb[k]);
   return <div className="diff"><div className="row between"><b>v{a.version} → v{b.version}: {keys.length} change(s)</b><button className="btn btn-ghost sm" onClick={onClose}>×</button></div>
     {keys.map((k) => <div key={k} className="diff-row"><code>{k}</code><span className="del">{fa[k] ?? '∅'}</span><span className="add">{fb[k] ?? '∅'}</span></div>)}</div>;
+}
+
+const LAYOUT_TYPES = ['text', 'long_text', 'number', 'currency', 'percentage', 'date', 'time', 'datetime', 'boolean', 'dropdown', 'multi_select', 'email', 'phone', 'url', 'formula'];
+const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+
+function LayoutPreview({ doc }: { doc: any }) {
+  const [v, setV] = useState<Record<string, any>>({});
+  return doc.sections?.some((s: any) => s.fields.length) ? <CustomFieldsForm layout={doc} value={v} onChange={setV} /> : <Empty>Add fields to see the form.</Empty>;
+}
+
+/** Modules & Fields: sections of custom fields for a built-in module, like a CRM layout editor. */
+function LayoutBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
+  const sections: any[] = doc.sections;
+  const setSections = (next: any[]) => { const keys = new Set(next.flatMap((s) => s.fields.map((f: any) => f.key))); up({ sections: next, list_columns: (doc.list_columns ?? []).filter((k: string) => keys.has(k)) }); };
+  const setSec = (si: number, p: any) => { const n = structuredClone(sections); n[si] = { ...n[si], ...p }; setSections(n); };
+  const setF = (si: number, fi: number, p: any) => { const n = structuredClone(sections); n[si].fields[fi] = { ...n[si].fields[fi], ...p }; setSections(n); };
+  const moveSec = (si: number, d: number) => { const n = structuredClone(sections); const [x] = n.splice(si, 1); n.splice(si + d, 0, x); setSections(n); };
+  const moveF = (si: number, fi: number, d: number) => { const n = structuredClone(sections); const [x] = n[si].fields.splice(fi, 1); n[si].fields.splice(fi + d, 0, x); setSections(n); };
+  const toSection = (si: number, fi: number, to: number) => { const n = structuredClone(sections); const [x] = n[si].fields.splice(fi, 1); n[to].fields.push(x); setSections(n); };
+  const allKeys = sections.flatMap((s) => s.fields.map((f: any) => f.key));
+  const nextKey = () => { let i = allKeys.length + 1; while (allKeys.includes(`field_${i}`)) i++; return `field_${i}`; };
+  const toggleList = (k: string, on: boolean) => up({ list_columns: on ? [...(doc.list_columns ?? []), k].slice(0, 8) : (doc.list_columns ?? []).filter((x: string) => x !== k) });
+  return <div className="stack">
+    <p className="muted small">Group custom fields into sections. They appear on the record's form and detail view; tick "List" to show a field as a column in the list (up to 8). Removing a field never deletes stored values; changing a field's type is blocked once published.</p>
+    {sections.map((s, si) => <Panel key={si} title={<input className="inline" aria-label="Section title" value={s.title} onChange={(e) => setSec(si, { title: e.target.value })} />}
+      actions={<span className="row">
+        <select aria-label="Columns" value={s.columns ?? 2} onChange={(e) => setSec(si, { columns: Number(e.target.value) })}><option value={2}>2 columns</option><option value={1}>1 column</option></select>
+        <button className="btn btn-ghost sm" aria-label="Move section up" disabled={!si} onClick={() => moveSec(si, -1)}>↑</button>
+        <button className="btn btn-ghost sm" aria-label="Move section down" disabled={si === sections.length - 1} onClick={() => moveSec(si, 1)}>↓</button>
+        <button className="btn btn-ghost sm" disabled={sections.length === 1} onClick={() => setSections(sections.filter((_, j) => j !== si))}>Remove section</button></span>}>
+      {s.fields.length === 0 ? <p className="muted small">No fields in this section yet.</p> :
+        <table className="table compact fields-table"><thead><tr><th /><th>Label</th><th>Key</th><th>Type</th><th>Req</th><th>List</th><th>Options / formula / limits</th><th>Help text</th><th>Section</th><th /></tr></thead>
+          <tbody>{s.fields.map((f: any, fi: number) => <tr key={fi}>
+            <td><button className="btn btn-ghost sm" aria-label="Move field up" disabled={!fi} onClick={() => moveF(si, fi, -1)}>↑</button><button className="btn btn-ghost sm" aria-label="Move field down" disabled={fi === s.fields.length - 1} onClick={() => moveF(si, fi, 1)}>↓</button></td>
+            <td><input aria-label="Field label" value={f.label} onChange={(e) => setF(si, fi, { label: e.target.value })} /></td>
+            <td><input aria-label="Field key" value={f.key} onChange={(e) => setF(si, fi, { key: slug(e.target.value) })} /></td>
+            <td><select aria-label="Field type" value={f.type} onChange={(e) => setF(si, fi, { type: e.target.value })}>{LAYOUT_TYPES.map((t) => <option key={t}>{t}</option>)}</select></td>
+            <td><input type="checkbox" aria-label="Required" checked={!!f.required} onChange={(e) => setF(si, fi, { required: e.target.checked })} /></td>
+            <td><input type="checkbox" aria-label="Show in list" checked={(doc.list_columns ?? []).includes(f.key)} onChange={(e) => toggleList(f.key, e.target.checked)} /></td>
+            <td>{['dropdown', 'multi_select'].includes(f.type) ? <input aria-label="Options" placeholder="Option A, Option B" value={(f.options ?? []).join(', ')} onChange={(e) => setF(si, fi, { options: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
+              : f.type === 'formula' ? <input aria-label="Formula" placeholder="monthly_income / household_size" value={f.formula ?? ''} onChange={(e) => setF(si, fi, { formula: e.target.value })} />
+              : ['number', 'currency', 'percentage'].includes(f.type) ? <span className="row"><input type="number" aria-label="Minimum" placeholder="min" value={f.min ?? ''} onChange={(e) => setF(si, fi, { min: e.target.value === '' ? undefined : Number(e.target.value) })} /><input type="number" aria-label="Maximum" placeholder="max" value={f.max ?? ''} onChange={(e) => setF(si, fi, { max: e.target.value === '' ? undefined : Number(e.target.value) })} /></span> : null}</td>
+            <td><input aria-label="Help text" value={f.help ?? ''} onChange={(e) => setF(si, fi, { help: e.target.value || undefined })} /></td>
+            <td>{sections.length > 1 && <select aria-label="Move to section" value={si} onChange={(e) => toSection(si, fi, Number(e.target.value))}>{sections.map((x, j) => <option key={j} value={j}>{x.title}</option>)}</select>}</td>
+            <td><button className="btn btn-ghost sm" aria-label="Remove field" onClick={() => setSec(si, { fields: s.fields.filter((_: any, j: number) => j !== fi) })}>×</button></td>
+          </tr>)}</tbody></table>}
+      <button className="btn sm" onClick={() => { const k = nextKey(); setSec(si, { fields: [...s.fields, { key: k, label: `New field`, type: 'text' }] }); }}>+ Add field</button>
+    </Panel>)}
+    <button className="btn" disabled={sections.length >= 20} onClick={() => { let i = sections.length + 1; while (sections.some((x) => x.id === `section_${i}`)) i++; setSections([...sections, { id: `section_${i}`, title: `Section ${i}`, columns: 2, fields: [] }]); }}>+ Add section</button>
+  </div>;
+}
+
+/** Tabs: rename, regroup, reorder and hide sidebar tabs; add links to custom modules. */
+function TabsBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
+  const items: any[] = doc.items ?? [];
+  const by = new Map(items.map((i) => [i.path, i]));
+  const builtIn = NAV.flatMap((g) => g.items.map((i) => ({ path: i.to, def: i.label, defGroup: g.group })));
+  const known = new Set(builtIn.map((b) => b.path));
+  const rows = [...builtIn, ...items.filter((i) => !known.has(i.path)).map((i) => ({ path: i.path, def: i.label ?? i.path, defGroup: 'Custom', custom: true }))]
+    .map((r, idx) => ({ ...r, s: by.get(r.path) ?? {}, idx }))
+    .sort((a, b) => (a.s.order ?? a.idx) - (b.s.order ?? b.idx));
+  const groups = [...new Set([...NAV.map((g) => g.group), ...items.map((i) => i.group).filter(Boolean)])];
+  const write = (list: typeof rows) => up({ items: list.map((r, i) => {
+    const o: any = { path: r.path, order: i };
+    if (r.s.label && r.s.label !== r.def) o.label = r.s.label; else if ((r as any).custom) o.label = r.s.label ?? r.def;
+    if (r.s.group && r.s.group !== r.defGroup) o.group = r.s.group;
+    if (r.s.hidden) o.hidden = true;
+    return o;
+  }) });
+  const set = (i: number, p: any) => { const n = rows.map((r) => ({ ...r, s: { ...r.s } })); n[i].s = { ...n[i].s, ...p }; write(n); };
+  const move = (i: number, d: number) => { const n = [...rows]; const [x] = n.splice(i, 1); n.splice(i + d, 0, x); write(n); };
+  const [link, setLink] = useState({ path: '/records/', label: '', group: 'Custom' });
+  return <div className="stack">
+    <datalist id="tab-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
+    <table className="table compact"><thead><tr><th>Order</th><th>Tab</th><th>Label</th><th>Group</th><th>Hidden</th><th /></tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={r.path}>
+        <td><button className="btn btn-ghost sm" aria-label={`Move ${r.def} up`} disabled={!i} onClick={() => move(i, -1)}>↑</button><button className="btn btn-ghost sm" aria-label={`Move ${r.def} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)}>↓</button></td>
+        <td><code>{r.path}</code></td>
+        <td><input aria-label={`Label for ${r.def}`} placeholder={r.def} value={r.s.label ?? ''} onChange={(e) => set(i, { label: e.target.value || undefined })} /></td>
+        <td><input list="tab-groups" aria-label={`Group for ${r.def}`} placeholder={r.defGroup} value={r.s.group ?? ''} onChange={(e) => set(i, { group: e.target.value || undefined })} /></td>
+        <td><input type="checkbox" aria-label={`Hide ${r.def}`} disabled={r.path === '/designer'} title={r.path === '/designer' ? 'The System Designer tab cannot be hidden' : undefined} checked={!!r.s.hidden} onChange={(e) => set(i, { hidden: e.target.checked || undefined })} /></td>
+        <td>{(r as any).custom && <button className="btn btn-ghost sm" aria-label={`Remove ${r.def}`} onClick={() => write(rows.filter((_, j) => j !== i))}>×</button>}</td>
+      </tr>)}</tbody></table>
+    <div className="row wrap"><b>Add a link</b>
+      <input aria-label="Link path" value={link.path} onChange={(e) => setLink({ ...link, path: e.target.value.toLowerCase().replace(/[^a-z0-9\-/:]/g, '') })} placeholder="/records/enrollment" />
+      <input aria-label="Link label" value={link.label} onChange={(e) => setLink({ ...link, label: e.target.value })} placeholder="Label" />
+      <input list="tab-groups" aria-label="Link group" value={link.group} onChange={(e) => setLink({ ...link, group: e.target.value })} />
+      <button className="btn sm" disabled={!link.label || link.path.length < 2 || by.has(link.path) || known.has(link.path)} onClick={() => { up({ items: [...items, { path: link.path, label: link.label, group: link.group || 'Custom', order: rows.length }] }); setLink({ path: '/records/', label: '', group: 'Custom' }); }}>Add</button></div>
+  </div>;
 }

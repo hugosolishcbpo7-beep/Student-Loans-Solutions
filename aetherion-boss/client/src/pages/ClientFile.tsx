@@ -3,6 +3,7 @@
  * Layout follows the SLF CRM client dashboard: identity + profile on the left; module bar, action bar and record
  * tabs on the right. Every figure is live; actions that are not built yet are shown disabled with the reason.
  */
+import { useLayout, CustomFieldsPanel } from '../components/CustomFields';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { api, download, money, when } from '../api';
@@ -57,6 +58,7 @@ export default function ClientFile() {
   const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
   const [alerting, setAlerting] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+  const leadLayout = useLayout('leads');
   const run: Run = async (fn, ok) => { setErr(null); setMsg(''); try { await fn(); if (ok) setMsg(ok); f.reload(); favs.reload(); } catch (e) { setErr(e); } };
   useEffect(() => { setView('history'); setQ(''); }, [id]);
   if (f.error) return <div><ErrorNote error={f.error} /><Link to="/crm">← Back to Contacts</Link></div>;
@@ -75,7 +77,7 @@ export default function ClientFile() {
   const clone = () => {
     if (!window.confirm(`Create a new client from ${c.first_name} ${c.last_name}'s contact details? Debts, SSN, history and documents are not copied.`)) return;
     run(async () => {
-      const n = (await api('/crm/leads?allow_duplicate=true', { body: Object.fromEntries(Object.entries({ first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, business_id: c.business_id }).filter(([, v]) => v)) })).lead;
+      const n = (await api('/crm/leads?allow_duplicate=true', { body: Object.fromEntries(Object.entries({ first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, business_id: c.business_id }).filter(([, v]) => v)), ...(leadLayout ? { custom: Object.fromEntries(leadLayout.sections.flatMap((s) => s.fields).filter((x) => x.type !== 'formula' && c.custom?.[x.key] !== undefined).map((x) => [x.key, c.custom[x.key]])) } : {}) })).lead;
       await api(`/crm/clients/${n.id}/profile`, { method: 'PATCH', body: Object.fromEntries(Object.entries({ file_type: c.file_type, address_line1: c.address_line1, address_line2: c.address_line2, city: c.city, state: c.state, postal_code: c.postal_code }).filter(([, v]) => v)) });
       nav(`/crm/clients/${n.id}`);
     }, 'Client cloned');
@@ -108,6 +110,8 @@ export default function ClientFile() {
             {LEAD_STATUSES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
         {dv && <p className="slf-dv small"><b>Validation:</b> {f.data.validation.requested} open{f.data.validation.overdue ? <> · <span className="bad-text">{f.data.validation.overdue} past due</span></> : ''} · {f.data.validation.not_validated} not validated · {f.data.validation.validated} validated</p>}
         <div ref={profileRef}><ProfileCard file={f.data} onSaved={() => run(async () => undefined, 'Profile saved')} onError={setErr} /></div>
+        {leadLayout && <section className="slf-extra" aria-label="Additional information"><h3>Additional Information</h3>
+          <CustomFieldsPanel layout={leadLayout} record={c} canEdit={can('crm.write')} save={(custom) => api(`/crm/leads/${id}`, { method: 'PATCH', body: { custom } }).then(() => f.reload())} /></section>}
       </aside>
 
       <section className="slf-right">
