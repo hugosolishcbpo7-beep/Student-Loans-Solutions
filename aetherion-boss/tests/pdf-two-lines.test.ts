@@ -34,4 +34,16 @@ describe('Two-line field tags', () => {
     const short = await textItems(await stampAgreement(await src.save(), def, { employer_address: '1 Elm St, Bonita CA' }, { maskSensitive: false }));
     expect(short.find((i) => i.s === '1 Elm St, Bonita CA')?.y).toBeCloseTo(346.3, 0);
   });
+
+  it('prints only the signature (no "/s/ name" text beside it) and the date', async () => {
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const src = await PDFDocument.create(); src.addPage([612, 792]);
+    const def: TemplateDef = { pages: 1, merge_fields: [], not_signed: [], draft_schedule: [], excluded_fields: [], signature_points: [
+      { id: 'client_sig', role: 'client', required: true, title: 'Client', signature_at: { page: 1, x: 100, y: 200 }, date_at: { page: 1, x: 400, y: 200 } },
+      { id: 'agent_sig', role: 'company', required: true, title: 'Agent', signature_at: { page: 1, x: 100, y: 300 }, date_at: null }] };
+    const items = await textItems(await stampAgreement(await src.save(), def, {}, { maskSensitive: false, signatures: {
+      client_sig: { name: 'Test Client (TEST)', image: PNG, date: '12/06/2026' }, agent_sig: { name: 'Hugo Solis', image: PNG, date: '12/06/2026' } } }));
+    expect(items.some((i) => i.s.includes('/s/'))).toBe(false);
+    expect(items.map((i) => i.s)).toContain('12/06/2026');
+  });
 });

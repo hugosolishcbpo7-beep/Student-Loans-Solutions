@@ -78,8 +78,8 @@ export async function stampAgreement(source: Uint8Array, def: TemplateDef, value
       const png = await pdf.embedPng(Buffer.from(s.image.split(',')[1], 'base64'));
       const h = 24, w = Math.min(150, (png.width / png.height) * h);   // 4:1 signature area
       page.drawImage(png, { x: pt.signature_at.x, y: pt.signature_at.y - 3, width: w, height: h });
-      put({ ...pt.signature_at, x: pt.signature_at.x + Math.min(w, 100) + 4, y: pt.signature_at.y - 1 }, `/s/ ${s.name}`, 6.5, sigFont, 110);
-    } else put(pt.signature_at, `/s/ ${s.name}`, 11, sigFont, 220);
+      // only the signature itself (owner decision 2026-12-06: no "/s/ name" text beside it; the certificate records who signed)
+    } else put(pt.signature_at, s.name, 11, sigFont, 220);   // no signature image: the signer's name in script style
     if (pt.date_at) put(pt.date_at, s.date, 9.5, font, 90);
   }
   if (opts.certificate?.length) {
