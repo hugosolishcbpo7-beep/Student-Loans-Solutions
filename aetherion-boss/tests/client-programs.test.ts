@@ -67,8 +67,8 @@ describe('Enrollment plans and custom payment dates', () => {
     expect(e).toMatchObject({ plan_key: 'dv_3', plan_name: 'Debt Validation 3 (TEST)', custodial_account: 'NMI', include_in_budget: true, custom_dates: true });
     let file = (await admin.get(`/api/crm/clients/${leadId}/file`).expect(200)).body;
     expect(file.deposits.map((x: any) => String(x.due_date).slice(0, 10))).toEqual(custom);
-    // edit dates: they must stay in order; a payment that already cleared cannot move
-    await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: 2, due_date: addMonths(start, 3) }] }).expect(400);
+    // edit dates: at most one payment per day; a payment that already cleared cannot move
+    await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: 2, due_date: custom[2] }] }).expect(400);
     await admin.post(`/api/crm/enrollments/${e.id}/activate`).send({}).expect(200);
     await admin.post(`/api/crm/deposits/${file.deposits[0].id}/status`).send({ status: 'cleared' }).expect(200);
     await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: 1, due_date: `${start.slice(0, 8)}02` }] }).expect(409);
@@ -76,6 +76,50 @@ describe('Enrollment plans and custom payment dates', () => {
     const deps = (await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: 2, due_date: moved }] }).expect(200)).body;
     expect(String(deps[1].due_date).slice(0, 10)).toBe(moved);
     file = (await admin.get(`/api/crm/clients/${leadId}/file`).expect(200)).body;
-    expect(file.history.some((h: any) => /Custom payment dates updated/.test(h.body))).toBe(true);
+    expect(file.history.some((h: any) => /Payment schedule updated/.test(h.body))).toBe(true);
+
+    // the client calls: change an amount, add a payment, remove one — cleared payments never change
+    await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: 1, due_date: start, amount_minor: 99_00 }] }).expect(409);
+    const extra = `${addMonths(start, 4).slice(0, 8)}10`;
+    let s2 = (await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ dates: [{ seq: 2, due_date: moved, amount_minor: 450_00 }], add: [{ due_date: extra, amount_minor: 125_00 }], remove: [3] }).expect(200)).body;
+    const live = s2.filter((x: any) => x.status !== 'cancelled');
+    expect(live.map((x: any) => [x.seq, String(x.due_date).slice(0, 10), Number(x.amount_minor), x.status])).toEqual([[1, start, 30_000, 'cleared'], [2, moved, 450_00, 'scheduled'], [3, extra, 125_00, 'scheduled']]);
+    expect(s2.find((x: any) => x.status === 'cancelled')).toBeTruthy();
+    await admin.patch(`/api/crm/enrollments/${e.id}/dates`).send({ add: [{ due_date: '2020-01-01', amount_minor: 100 }] }).expect(400);   // never in the past
+
+    // "let's change the payment date": next payment on a new date, then monthly on a recurring day, one new amount
+    const first = `${addMonths(start, 2).slice(0, 8)}05`;
+    s2 = (await admin.post(`/api/crm/enrollments/${e.id}/reschedule`).send({ first_date: first, recurring_day: 31, amount_minor: 300_00 }).expect(200)).body;
+    const sched = s2.filter((x: any) => x.status === 'scheduled');
+    expect(String(sched[0].due_date).slice(0, 10)).toBe(first);
+    const second = String(sched[1].due_date).slice(0, 10);
+    expect(Number(second.slice(8))).toBe(new Date(Date.UTC(Number(second.slice(0, 4)), Number(second.slice(5, 7)), 0)).getUTCDate());   // day 31 → the month's last day
+    expect(sched.every((x: any) => Number(x.amount_minor) === 300_00)).toBe(true);
+    await admin.post(`/api/crm/enrollments/${e.id}/reschedule`).send({ first_date: start, recurring_day: 5 }).expect(400);   // not before the cleared payment
+
+    // "I have a different card": switch the payment method on the spot
+    const card = (await admin.post(`/api/crm/clients/${leadId}/payment-cards`).send({ funding: 'debit', name_on_card: 'Plan Client (TEST)', card_number: '4111111111111111', exp_month: 12, exp_year: new Date().getFullYear() + 3,
+      billing_line1: '1 Test St', billing_city: 'San Diego', billing_state: 'CA', billing_postal_code: '92101' }).expect(201)).body;
+    expect((await admin.put(`/api/crm/enrollments/${e.id}/payment-method`).send({ card_id: card.id }).expect(200)).body).toMatchObject({ payment_card_id: card.id, payment_bank_id: null });
+    // …and edit that card later (new expiration), without re-entering the number
+    expect((await admin.put(`/api/crm/payment-cards/${card.id}`).send({ exp_month: 6, exp_year: new Date().getFullYear() + 4, name_on_card: 'Plan Client Updated (TEST)' }).expect(200)).body).toMatchObject({ exp_month: 6, name_on_card: 'Plan Client Updated (TEST)', last4: '1111' });
+    await admin.put(`/api/crm/payment-cards/${card.id}`).send({ card_number: '4111111111111112' }).expect(400);   // fails the card checksum
+    file = (await admin.get(`/api/crm/clients/${leadId}/file`).expect(200)).body;
+    expect(file.history.some((h: any) => /Payment method changed to visa debit …1111/.test(h.body))).toBe(true);
+    // bank account: add, edit (blank number keeps it), switch the plan to it; its details are available to the agreement
+    const ba = (await admin.post(`/api/crm/clients/${leadId}/bank-accounts`).send({ holder_name: 'Plan Client (TEST)', bank_name: 'Test Bank (TEST)', account_type: 'checking', routing_number: '011000015', account_number: '123456789' }).expect(201)).body;
+    expect((await admin.put(`/api/crm/bank-accounts/${ba.id}`).send({ bank_name: 'Renamed Bank (TEST)', account_type: 'savings' }).expect(200)).body).toMatchObject({ bank_name: 'Renamed Bank (TEST)', account_type: 'savings', account_last4: '6789' });
+    await admin.put(`/api/crm/bank-accounts/${ba.id}`).send({ routing_number: '011000016' }).expect(400);   // fails the ABA checksum
+    expect((await admin.put(`/api/crm/enrollments/${e.id}/payment-method`).send({ bank_id: ba.id }).expect(200)).body).toMatchObject({ payment_card_id: null, payment_bank_id: ba.id });
+    // offered in the template builder's field list (Bank account group), so the super admin can tag them on an agreement
+    const cat = (await admin.get('/api/agreements/field-catalog').expect(200)).body;
+    expect(cat.filter((x: any) => x.group === 'Bank account').map((x: any) => x.key)).toEqual(['bank_name', 'bank_account_holder', 'bank_account_type', 'bank_routing_number', 'bank_account_number']);
+    expect(cat.find((x: any) => x.key === 'bank_account_number')).toMatchObject({ sensitive: true });
+
+    // client-file tabs: the super admin renames, hides and adds a tab (System Designer document tabs/clientfile)
+    const d = (await admin.post('/api/designer/configs').send({ kind: 'tabs', key: 'clientfile', scope_level: 'tenant', document: { items: [{ path: '/cf/sms', hidden: true, order: 10 }, { path: '/cf/cards', label: 'Payment Cards', order: 0 }, { path: '/cf/x-co-signer', label: 'Co-signer', order: 20 }] } }).expect(201)).body;
+    await admin.post(`/api/designer/configs/${d.id}/publish`).send({ acknowledge_warnings: true }).expect(200);
+    const tabsNow = (await admin.get('/api/designer/effective/tabs/clientfile').expect(200)).body.effective.items;
+    expect(tabsNow).toEqual(expect.arrayContaining([expect.objectContaining({ path: '/cf/x-co-signer', label: 'Co-signer' }), expect.objectContaining({ path: '/cf/sms', hidden: true })]));
   });
 });

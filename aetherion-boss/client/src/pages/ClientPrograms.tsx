@@ -210,6 +210,58 @@ function DatesDialog({ title, dates, locked, onSave, onClose }: { title: string;
   </div></div>;
 }
 
+/** Change the payment schedule on the spot: a quick "next payment on … then every month on day …" (optionally one new
+ *  amount), or edit each payment's date and amount, add payments and remove scheduled ones. Processed payments are locked. */
+function ScheduleEditor({ deps, onClose, onSave, onReschedule }: { deps: any[]; onClose: () => void;
+  onSave: (b: { dates: { seq: number; due_date: string; amount_minor: number }[]; add: { due_date: string; amount_minor: number }[]; remove: number[] }) => void;
+  onReschedule: (b: { first_date: string; recurring_day: number; amount_minor?: number }) => void }) {
+  const live = deps.filter((x) => x.status !== 'cancelled');
+  const [rows, setRows] = useState(live.map((x) => ({ seq: x.seq, due: d10(x.due_date), amt: (Number(x.amount_minor) / 100).toFixed(2), status: x.status, remove: false })));
+  const [added, setAdded] = useState<{ due: string; amt: string }[]>([]);
+  const nextSched = live.find((x) => x.status === 'scheduled');
+  const [first, setFirst] = useState(nextSched ? d10(nextSched.due_date) : ''); const [day, setDay] = useState(nextSched ? String(Number(d10(nextSched.due_date).slice(8))) : '1'); const [allAmt, setAllAmt] = useState('');
+  const today = new Date().toISOString().slice(0, 10);
+  const amtOk = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0;
+  const kept = [...rows.filter((r) => !r.remove).map((r) => r.due), ...added.map((a) => a.due)];
+  const problems = [
+    ...(rows.some((r) => !r.remove && r.status === 'scheduled' && (!r.due || r.due < today)) || added.some((a) => !a.due || a.due < today) ? ['every scheduled payment needs a date from today on'] : []),
+    ...(new Set(kept).size !== kept.length ? ['two payments are on the same day'] : []),
+    ...(rows.some((r) => !r.remove && !amtOk(r.amt)) || added.some((a) => !amtOk(a.amt)) ? ['every payment needs an amount above $0'] : []),
+  ];
+  const changed = rows.filter((r) => { const o = live.find((x) => x.seq === r.seq)!; return !r.remove && r.status === 'scheduled' && (r.due !== d10(o.due_date) || Math.round(Number(r.amt) * 100) !== Number(o.amount_minor)); });
+  const dirty = changed.length > 0 || added.length > 0 || rows.some((r) => r.remove);
+  return <div className="modal-backdrop" role="presentation"><div className="modal schedule-editor" role="dialog" aria-label="Change payment dates and amounts">
+    <div className="row between"><h3>Change payment dates &amp; amounts</h3><button className="btn btn-ghost" onClick={onClose} aria-label="Close">×</button></div>
+    {nextSched && <div className="note"><b>Quick change</b> <small className="muted">— moves every remaining payment</small>
+      <div className="row wrap">
+        <Field label="Next payment date"><input type="date" aria-label="Next payment date" min={today} value={first} onChange={(e) => setFirst(e.target.value)} /></Field>
+        <Field label="Then every month on day"><select aria-label="Recurring day of the month" value={day} onChange={(e) => setDay(e.target.value)}>{Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}{i + 1 >= 29 ? ' (or month end)' : ''}</option>)}</select></Field>
+        <Field label="New amount for each (optional)"><input aria-label="New amount for each payment" inputMode="decimal" placeholder="keep" value={allAmt} onChange={(e) => setAllAmt(e.target.value)} /></Field>
+        <button className="btn btn-gold" disabled={!first || first < today || (!!allAmt.trim() && !amtOk(allAmt))} onClick={() => onReschedule({ first_date: first, recurring_day: Number(day), ...(allAmt.trim() ? { amount_minor: Math.round(Number(allAmt) * 100) } : {}) })}>Apply to all remaining</button>
+      </div></div>}
+    <b>Or edit each payment</b>
+    <div className="dates-list"><table className="table compact"><thead><tr><th>#</th><th>Date</th><th>Amount ($)</th><th>Status</th><th /></tr></thead><tbody>
+      {rows.map((r, i) => { const locked = r.status !== 'scheduled'; return <tr key={r.seq} className={r.remove ? 'muted' : ''}>
+        <td>{r.seq}</td>
+        <td><input type="date" aria-label={`Payment ${r.seq} date`} disabled={locked || r.remove} min={today} value={r.due} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, due: e.target.value } : x)))} /></td>
+        <td><input aria-label={`Payment ${r.seq} amount`} inputMode="decimal" disabled={locked || r.remove} value={r.amt} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amt: e.target.value } : x)))} /></td>
+        <td>{locked ? <Badge tone={r.status === 'cleared' ? 'ok' : r.status === 'returned' ? 'bad' : 'muted'}>{r.status}</Badge> : r.remove ? 'will be removed' : 'scheduled'}</td>
+        <td>{!locked && <button className="btn sm btn-ghost" onClick={() => setRows(rows.map((x, j) => (j === i ? { ...x, remove: !x.remove } : x)))}>{r.remove ? 'Keep' : 'Remove'}</button>}</td></tr>; })}
+      {added.map((a, i) => <tr key={`n${i}`}><td>new</td>
+        <td><input type="date" aria-label={`New payment ${i + 1} date`} min={today} value={a.due} onChange={(e) => setAdded(added.map((x, j) => (j === i ? { ...x, due: e.target.value } : x)))} /></td>
+        <td><input aria-label={`New payment ${i + 1} amount`} inputMode="decimal" value={a.amt} onChange={(e) => setAdded(added.map((x, j) => (j === i ? { ...x, amt: e.target.value } : x)))} /></td>
+        <td>new</td><td><button className="btn sm btn-ghost" onClick={() => setAdded(added.filter((_, j) => j !== i))}>Remove</button></td></tr>)}
+    </tbody></table></div>
+    <div className="row"><button className="btn sm" onClick={() => setAdded([...added, { due: '', amt: live.length ? (Number(live[live.length - 1].amount_minor) / 100).toFixed(2) : '' }])}>+ Add a payment</button></div>
+    {problems.length > 0 && dirty && <p className="bad-text small">To save: {problems.join(' · ')}.</p>}
+    <div className="row"><button className="btn btn-gold" disabled={!dirty || problems.length > 0} onClick={() => onSave({
+      dates: changed.map((r) => ({ seq: r.seq, due_date: r.due, amount_minor: Math.round(Number(r.amt) * 100) })),
+      add: added.map((a) => ({ due_date: a.due, amount_minor: Math.round(Number(a.amt) * 100) })), remove: rows.filter((r) => r.remove).map((r) => r.seq) })}>Save changes</button>
+      <button className="btn btn-ghost" onClick={onClose}>Cancel</button></div>
+    <small className="muted">Processed payments (cleared, returned, skipped) are locked. Payments are kept in date order and renumbered. Every change is recorded on the client's timeline.</small>
+  </div></div>;
+}
+
 export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: any; run: Run }) {
   const { can } = useApp(); const e = file.enrollment; const ro = !can('crm.write');
   const plansDoc = useLoad(() => api('/designer/effective/plans/enrollment').then((r: any) => r.effective ?? {}).catch(() => ({})));
@@ -219,6 +271,9 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   const open = e && ['draft', 'active', 'paused'].includes(e.status);
   const defProgram = file.client.file_type === 'student_loan' ? 'student_loan' : file.client.file_type === 'mca_debt_resolution' ? 'mca_debt_resolution' : 'debt_settlement';
   const [f, setF] = useState<any>(null); const [datesOpen, setDatesOpen] = useState(false); const [reason, setReason] = useState('');
+  const [schedOpen, setSchedOpen] = useState(false);
+  const cards = useLoad<any[]>(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
+  const banks = useLoad<any[]>(() => api(`/crm/clients/${leadId}/bank-accounts`), [leadId]);
   const start = () => setF({ plan_key: '', program: defProgram, term: '24', fee_pct: '25', start: addMonths(new Date().toISOString().slice(0, 10), 1), deposit: '', include_in_budget: false,
     custodial: custodials[0] ?? '', debt_ids: eligible.map((d: any) => d.id), custom: null as string[] | null, override: '' });
   const pickPlan = (k: string) => { const p = plans.find((x) => x.key === k); setF({ ...f, plan_key: k, ...(p ? { program: p.program, term: String(p.term_months), fee_pct: String(p.fee_pct) } : {}), custom: null }); };
@@ -247,7 +302,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
       <div className="row between wrap"><div><h4>{e.plan_name ?? PROGRAM_TITLE[e.program]} <Badge tone={e.status === 'active' ? 'ok' : e.status === 'paused' ? 'warn' : 'muted'}>{e.status}</Badge></h4>
         <p className="muted small">{label(e.program)} · {e.term_months} payments · fee {(e.fee_bp / 100).toFixed(2)}% of each settled debt{e.custodial_account ? ` · custodial account ${e.custodial_account}` : ''}{e.include_in_budget ? ' · included in budget' : ''}{e.custom_dates ? ' · custom dates' : ''}</p></div>
         {!ro && <div className="row wrap">
-          <button className="btn" onClick={() => setDatesOpen(true)}>Custom Dates</button>
+          <button className="btn btn-gold" onClick={() => setSchedOpen(true)}>Change dates &amp; amounts</button>
           {e.status === 'draft' && <button className="btn btn-gold" onClick={() => act('activate', 'activated')}>Activate</button>}
           {e.status === 'active' && <button className="btn" onClick={() => act('pause', 'paused')}>Pause</button>}
           {e.status === 'paused' && <button className="btn" onClick={() => act('resume', 'resumed')}>Resume</button>}
@@ -257,11 +312,22 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
       {snapshot(Number(e.enrolled_debt_minor), Math.round(Number(e.enrolled_debt_minor) * e.fee_bp / 10000), file.debts.filter((d: any) => ENROLLED.includes(d.status)).reduce((s: number, d: any) => s + Number(d.monthly_payment_minor ?? 0), 0), Number(e.monthly_deposit_minor), e.term_months)}
       <div className="ba-metrics"><div><small>Saved (cleared)</small><b>{money(file.savings.cleared_minor)}</b></div><div><small>Still scheduled</small><b>{money(file.savings.scheduled_minor)}</b></div>
         <div><small>Committed to settlements</small><b>{money(file.savings.committed_minor)}</b></div><div><small>Fees earned</small><b>{money(file.savings.fees_earned_minor)}</b></div></div>
+      <div className="row wrap pay-method"><b>Payment method</b>
+        <select aria-label="Payment method" disabled={ro} value={e.payment_card_id ? `card:${e.payment_card_id}` : e.payment_bank_id ? `bank:${e.payment_bank_id}` : ''}
+          onChange={(x) => { const [k, v] = x.target.value.split(':'); run(() => api(`/crm/enrollments/${e.id}/payment-method`, { method: 'PUT', body: k === 'card' ? { card_id: v } : k === 'bank' ? { bank_id: v } : { card_id: null } }), 'Payment method changed'); }}>
+          <option value="">— choose the card or bank account —</option>
+          {(cards.data ?? []).map((c: any) => <option key={c.id} value={`card:${c.id}`}>{c.brand === 'amex' ? 'American Express' : c.brand[0].toUpperCase() + c.brand.slice(1)} {c.funding} ••••{c.last4} · exp {String(c.exp_month).padStart(2, '0')}/{String(c.exp_year).slice(-2)}</option>)}
+          {(banks.data ?? []).map((a: any) => <option key={a.id} value={`bank:${a.id}`}>{a.bank_name} {a.account_type} ••••{a.account_last4}</option>)}
+        </select>
+        <small className="muted">New card? Add it on the Credit Cards tab (or Bank Accounts), then choose it here.</small></div>
       <h4>Payment Schedule</h4>
       <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Amount</th><th>Status</th>{can('finance.post') && e.status === 'active' && <th>Record</th>}</tr></thead>
         <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{d10(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>
           <td><Badge tone={x.status === 'cleared' ? 'ok' : x.status === 'returned' ? 'bad' : 'muted'}>{x.status}</Badge></td>
           {can('finance.post') && e.status === 'active' && <td>{x.status === 'scheduled' && <span className="row">{(['cleared', 'returned', 'skipped'] as const).map((s) => <button key={s} className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/deposits/${x.id}/status`, { body: { status: s } }), `Payment #${x.seq} ${s}`)}>{s}</button>)}</span>}</td>}</tr>)}</tbody></table>
+      {schedOpen && <ScheduleEditor deps={deps} onClose={() => setSchedOpen(false)}
+        onSave={(b) => run(async () => { await api(`/crm/enrollments/${e.id}/dates`, { method: 'PATCH', body: b }); setSchedOpen(false); }, 'Payment schedule updated')}
+        onReschedule={(b) => run(async () => { await api(`/crm/enrollments/${e.id}/reschedule`, { body: b }); setSchedOpen(false); }, 'Payments rescheduled')} />}
       {datesOpen && <DatesDialog title={`Edit Custom Payment Dates: ${file.client.first_name} ${file.client.last_name}`} dates={deps.map((x) => d10(x.due_date))} locked={deps.map((x) => x.status !== 'scheduled')}
         onClose={() => setDatesOpen(false)} onSave={(dates) => run(async () => { await api(`/crm/enrollments/${e.id}/dates`, { method: 'PATCH', body: { dates: deps.map((x, i) => ({ seq: x.seq, due_date: dates[i] })).filter((_, i) => deps[i].status === 'scheduled') } }); setDatesOpen(false); }, 'Payment dates updated')} />}
     </div>;

@@ -580,6 +580,9 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .slf-addalert { margin-bottom: 10px; } .slf-addalert input { flex: 1; min-width: 220px; }
 .slf-card { padding: 14px 18px 18px; border-radius: 14px; border: 1px solid rgba(139, 154, 192, .18); background: rgba(8, 16, 38, .6); min-width: 0; overflow-x: auto; }
 .slf-tabs { display: flex; flex-wrap: wrap; gap: 4px 6px; border-bottom: 1px solid rgba(139, 154, 192, .18); margin-bottom: 12px; }
+.slf-tabs .slf-tabs-edit { margin-left: auto; background: none; border: 1px dashed rgba(212, 167, 58, .5); color: var(--gold); border-radius: 8px; padding: 2px 9px; cursor: pointer; }
+.cf-chip { display: inline-flex; align-items: center; gap: 2px; margin: 2px 6px 2px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(139, 154, 192, .3); }
+.tabs-editor { overflow-y: auto; } .tabs-editor > * { flex-shrink: 0; }
 .slf-tabs button { padding: 10px 14px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text); font-size: 15px; cursor: pointer; border-radius: 8px 8px 0 0; }
 .slf-tabs button:hover { color: var(--gold-hi); } .slf-tabs button.on { color: var(--gold-hi); font-weight: 700; border-bottom-color: var(--gold); background: rgba(212, 167, 58, .1); }
 .slf-pane h4 { margin: 14px 0 6px; } .slf-hint { font-size: 12px; color: var(--muted); margin: 2px 0 10px; }

@@ -26,7 +26,8 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
   const [f, setF] = useState<any>(null); const [shown, setShown] = useState<Record<string, string>>({}); const [shownCvv, setShownCvv] = useState<Record<string, string>>({}); const [errs, setErrs] = useState<Record<string, string>>({});
   const blank = () => ({ funding: '', issuer: '', name_on_card: `${client.first_name ?? ''} ${client.last_name ?? ''}`.trim(), card_number: '', exp_month: '', exp_year: '', cvv: '',
     billing_line1: client.address_line1 ?? '', billing_line2: client.address_line2 ?? '', billing_city: client.city ?? '', billing_state: client.state ?? '', billing_postal_code: client.postal_code ?? '', is_primary: !(list.data as any[] | null)?.some((c: any) => !c.removed_at) });   // the first card is the agreement card
-  const digits = (f?.card_number ?? '').replace(/\D/g, ''); const detected = brandOf(digits);
+  const digits = (f?.card_number ?? '').replace(/\D/g, ''); const detected = digits ? brandOf(digits) : (f?.brand ?? '');
+  const editing: string | null = f?.editing ?? null;   // editing a saved card: a blank number keeps the stored one
   const numberBad = digits.length >= 13 && !luhn(digits);
   const years = Array.from({ length: 15 }, (_, i) => new Date().getFullYear() + i);
   const reveal = async (id: string) => {
@@ -50,6 +51,12 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
   const save = () => run(async () => {
     setErrs({});
     try {
+      if (editing) {
+        await api(`/crm/payment-cards/${editing}`, { method: 'PUT', body: { funding: f.funding, issuer: f.issuer || null, name_on_card: f.name_on_card.trim(), ...(digits ? { card_number: digits } : {}),
+          exp_month: Number(f.exp_month), exp_year: Number(f.exp_year), billing_line1: f.billing_line1.trim(), billing_line2: f.billing_line2.trim() || null,
+          billing_city: f.billing_city.trim(), billing_state: f.billing_state, billing_postal_code: f.billing_postal_code.trim(), ...(f.cvv ? { cvv: f.cvv } : {}) } });
+        setF(null); list.reload(); return;
+      }
       await api(`/crm/clients/${leadId}/payment-cards`, { body: { funding: f.funding, issuer: f.issuer || null, name_on_card: f.name_on_card.trim(), card_number: digits,
         exp_month: Number(f.exp_month), exp_year: Number(f.exp_year), billing_line1: f.billing_line1.trim(), billing_line2: f.billing_line2.trim() || null,
         billing_city: f.billing_city.trim(), billing_state: f.billing_state, billing_postal_code: f.billing_postal_code.trim(), is_primary: f.is_primary, ...(f.cvv ? { cvv: f.cvv } : {}) } });
@@ -62,7 +69,7 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
   const missing: string[] = !f ? [] : [
     ...(!f.funding ? ['choose Debit or Credit'] : []),
     ...(f.name_on_card.trim().length < 2 ? ['the name on the card'] : []),
-    ...(digits.length < 13 ? ['the full card number (13–19 digits)'] : !luhn(digits) ? ['a valid card number — the digits entered are not a real card number (one digit is probably mistyped)'] : []),
+    ...(editing && !digits ? [] : digits.length < 13 ? ['the full card number (13–19 digits)'] : !luhn(digits) ? ['a valid card number — the digits entered are not a real card number (one digit is probably mistyped)'] : []),
     ...(!f.exp_month || !f.exp_year ? ['the expiration month and year'] : expired ? ['an expiration date that has not passed'] : []),
     ...(cvvBad ? [`a ${cvvLen}-digit CVV`] : []),
     ...(!f.billing_line1.trim() ? ['the billing address'] : []), ...(!f.billing_city.trim() ? ['the billing city'] : []), ...(!f.billing_state ? ['the billing state'] : []),
@@ -73,14 +80,14 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
     <p className="slf-hint">The payment method the client authorizes for Student Loans Solutions' fees. It fills the Credit Card Authorization page of the service agreement. The card number is encrypted; it is shown masked, and every full view is audited. The CVV is encrypted and kept only until the first charge is approved, then erased automatically — recurring charges run on the card on file without it (card-network rule). It never appears on the agreement.</p>
     {can('crm.write') && !f && <div className="row"><button className="btn sm btn-gold" onClick={() => { setF(blank()); setErrs({}); }}>Add card</button></div>}
     {f && <div className="note cc-form">
-      <h4>Credit / Debit Card Account</h4>
+      <h4>{editing ? `Edit card ${BRAND[f.brand] ?? ''} ••••${f.last4}` : 'Credit / Debit Card Account'}</h4>
       <div className="cc-cols">
         <fieldset className="custom-section"><legend>Card Info</legend><div className="stack">
           <Field label="Debit / Credit *"><select aria-label="Debit or credit" value={f.funding} onChange={set('funding')}><option value="">— select —</option><option value="debit">Debit</option><option value="credit">Credit</option></select></Field>
           <Field label="Card type" hint="Detected from the card number."><input aria-label="Card type" value={detected ? BRAND[detected] : ''} readOnly placeholder="Enter the card number" /></Field>
           <Field label="Card issuer"><input aria-label="Card issuer" value={f.issuer} onChange={set('issuer')} placeholder="e.g. Chase" /></Field>
           <Field label="Name on card *"><input aria-label="Name on card" value={f.name_on_card} onChange={set('name_on_card')} /></Field>
-          <Field label="Card number *" hint={numberBad ? 'This card number fails the checksum — check the digits.' : errs.card_number ?? `${digits.length} digits`}>
+          <Field label={editing ? 'Card number' : 'Card number *'} hint={numberBad ? 'This card number fails the checksum — check the digits.' : errs.card_number ?? (editing && !digits ? `Leave blank to keep ••••${f.last4}; type a new number to replace the card` : `${digits.length} digits`)}>
             <input aria-label="Card number" inputMode="numeric" autoComplete="off" maxLength={23} value={f.card_number} onChange={(e) => setF({ ...f, card_number: e.target.value.replace(/[^\d ]/g, '') })} /></Field>
           <Field label="Expiration date *"><span className="row">
             <select aria-label="Expiration month" value={f.exp_month} onChange={set('exp_month')}><option value="">Month</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{String(i + 1).padStart(2, '0')}</option>)}</select>
@@ -94,11 +101,11 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
           <Field label="City *"><input aria-label="Billing city" value={f.billing_city} onChange={set('billing_city')} /></Field>
           <Field label="State *"><select aria-label="Billing state" value={f.billing_state} onChange={set('billing_state')}><option value="">— select —</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
           <Field label="ZIP *"><input aria-label="Billing ZIP" inputMode="numeric" maxLength={10} value={f.billing_postal_code} onChange={set('billing_postal_code')} /></Field>
-          <label className="check"><input type="checkbox" checked={f.is_primary} onChange={set('is_primary')} /> Use this card for the agreement (primary)</label>
+          {!editing && <label className="check"><input type="checkbox" checked={f.is_primary} onChange={set('is_primary')} /> Use this card for the agreement (primary)</label>}
         </div></fieldset>
       </div>
       {errs._ && <small className="err" role="alert">{errs._}</small>}
-      <div className="row"><button className="btn btn-gold" disabled={!ready} onClick={save}>Save card</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button>
+      <div className="row"><button className="btn btn-gold" disabled={!ready} onClick={save}>{editing ? 'Save changes' : 'Save card'}</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button>
         {!ready && missing.length > 0 && <span className="bad-text small" role="status">To save this card, add or fix: {missing.join(' · ')}</span>}</div>
     </div>}
     {list.data?.length === 0 ? <Empty>No payment card on file.</Empty> : <table className="table"><thead><tr><th>Card</th><th>Name on card</th><th>Number</th><th>Expires</th><th>CVV</th><th>Billing address</th><th /></tr></thead>
@@ -112,6 +119,8 @@ export function PaymentCards({ leadId, client, run, onError }: { leadId: string;
         <td>{[c.billing_line1, c.billing_line2, c.billing_city, `${c.billing_state} ${c.billing_postal_code}`].filter(Boolean).join(', ')}</td>
         <td>{can('crm.write') && <span className="row">{!c.first_charge_approved_at && <button className="btn sm btn-ghost" title="Record that the first charge on this card was approved; the CVV is then erased" onClick={() => firstCharge(c)}>First charge approved</button>}
           {!c.is_primary && <button className="btn sm btn-ghost" onClick={() => run(async () => { await api(`/crm/payment-cards/${c.id}/primary`, { body: {} }); list.reload(); }, 'Primary card changed')}>Make primary</button>}
+          <button className="btn sm" onClick={() => { setErrs({}); setF({ editing: c.id, brand: c.brand, last4: c.last4, funding: c.funding, issuer: c.issuer ?? '', name_on_card: c.name_on_card, card_number: '', cvv: '',
+            exp_month: String(c.exp_month), exp_year: String(c.exp_year), billing_line1: c.billing_line1 ?? '', billing_line2: c.billing_line2 ?? '', billing_city: c.billing_city ?? '', billing_state: c.billing_state ?? '', billing_postal_code: c.billing_postal_code ?? '', is_primary: c.is_primary }); }}>Edit</button>
           <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${BRAND[c.brand]} ••••${c.last4}? The stored number and CVV are erased.`)) run(async () => { await api(`/crm/payment-cards/${c.id}`, { method: 'DELETE' }); list.reload(); }, 'Card removed'); }}>Remove</button></span>}</td></tr>)}</tbody></table>}
   </div>;
 }

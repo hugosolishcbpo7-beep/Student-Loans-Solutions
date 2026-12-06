@@ -194,6 +194,39 @@ clientServiceRouter.post('/crm/clients/:id/payment-cards', requirePerm('crm.writ
   }));
 }));
 
+/** Edit a saved card: name, expiration, billing address, debit/credit, issuer — and optionally a new card number (then the
+ *  old number and CVV are replaced; the CVV must be entered again for the new card). */
+const cardEdit = z.object({
+  funding: z.enum(['debit', 'credit']).optional(), issuer: opt(text(80)), name_on_card: z.string().trim().min(2).max(120).optional(),
+  card_number: z.string().transform((v) => v.replace(/[\s-]/g, '')).refine((v) => luhn(v), 'Not a valid card number (check the digits)').optional(),
+  exp_month: z.number().int().min(1).max(12).optional(), exp_year: z.number().int().min(2000).max(2100).optional(),
+  billing_line1: z.string().trim().min(2).max(120).optional(), billing_line2: opt(text(120)), billing_city: z.string().trim().min(2).max(80).optional(),
+  billing_state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Two-letter state').optional(), billing_postal_code: z.string().trim().regex(/^\d{5}(-\d{4})?$/, 'ZIP code like 92101').optional(),
+  cvv: z.string().trim().regex(/^\d{3,4}$/, 'CVV is 3 digits (4 on American Express)').optional(),
+}).strict();
+clientServiceRouter.put('/crm/payment-cards/:cid', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid); const b = cardEdit.parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const c = (await db.query(`SELECT * FROM client_payment_cards WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, [cid])).rows[0];
+    if (!c) throw notFound('Card not found');
+    const month = b.exp_month ?? c.exp_month; const year = b.exp_year ?? c.exp_year; const now = new Date();
+    if (year < now.getUTCFullYear() || (year === now.getUTCFullYear() && month < now.getUTCMonth() + 1)) throw badRequest('This card has expired');
+    const brand = b.card_number ? brandOf(b.card_number) : c.brand;
+    if (b.cvv && (brand === 'amex' ? b.cvv.length !== 4 : b.cvv.length !== 3)) throw new AppError(400, 'validation_failed', 'Invalid CVV', { cvv: brand === 'amex' ? 'American Express CVV is 4 digits' : 'CVV is 3 digits' });
+    const sets: [string, unknown][] = [];
+    for (const k of ['funding', 'name_on_card', 'exp_month', 'exp_year', 'billing_line1', 'billing_city', 'billing_state', 'billing_postal_code'] as const) if (b[k] !== undefined) sets.push([k, b[k]]);
+    if (b.issuer !== undefined) sets.push(['issuer', b.issuer || null]);
+    if (b.billing_line2 !== undefined) sets.push(['billing_line2', b.billing_line2 || null]);
+    if (b.card_number) { sets.push(['pan_enc', encrypt(b.card_number, `card:${cid}`)], ['last4', b.card_number.slice(-4)], ['brand', brand]); if (!b.cvv) sets.push(['cvv_enc', null]); }
+    if (b.cvv) sets.push(['cvv_enc', encrypt(b.cvv, `cvv:${cid}`)], ['cvv_erased_at', null]);
+    if (!sets.length) throw badRequest('Nothing to change');
+    const out = (await db.query(`UPDATE client_payment_cards SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1 RETURNING ${CARD_COLS}`, [cid, ...sets.map(([, v]) => v)])).rows[0];
+    await activity(db, p, c.lead_id, 'profile', `Payment card updated: ${BRAND_LABEL[out.brand]} …${out.last4}${b.card_number ? ' (new card number)' : ''}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.updated', targetType: 'client_payment_card', targetId: cid, detail: { fields: sets.map(([k]) => k).filter((k) => !/_enc$/.test(k)) } });
+    return out;
+  }));
+}));
+
 clientServiceRouter.post('/crm/payment-cards/:cid/reveal', requirePerm('crm.pii'), ah(async (req, res) => {
   const p = P(req); const cid = uuid.parse(req.params.cid); const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
   res.set('Cache-Control', 'no-store');
@@ -339,12 +372,18 @@ export async function agreementFieldCatalog(db: Db, tenantId: string) {
     { key: 'spouse_federal_debt', label: 'Spouse federal student loan debt ($)', type: 'currency', sensitive: false },
     { key: 'residence_state', label: 'State of residence', type: 'text', sensitive: false },
   ].map((f) => ({ ...f, group: 'Paperwork & household' }));
+  // the client's primary bank account (ACH drafts), so it can be placed on an agreement and authorized with the signature
+  const bank = [
+    { key: 'bank_name', label: 'Bank name', type: 'text', sensitive: false }, { key: 'bank_account_holder', label: 'Bank account holder', type: 'text', sensitive: false },
+    { key: 'bank_account_type', label: 'Bank account type (checking/savings)', type: 'text', sensitive: false }, { key: 'bank_routing_number', label: 'Bank routing number', type: 'text', sensitive: false },
+    { key: 'bank_account_number', label: 'Bank account number', type: 'account', sensitive: true },
+  ].map((f) => ({ ...f, group: 'Bank account' }));
   const custom: (typeof base[number] & { custom?: boolean; section?: string })[] = [];
   for (const [mod, title] of [['leads', 'Custom — client'], ['service_info', 'Custom — agreement info']] as const) {
     const lay = await getLayout(db, tenantId, mod);
     for (const s of lay?.sections ?? []) for (const f of s.fields) custom.push({ key: `cf_${mod}_${f.key}`, label: f.label, type: 'text', sensitive: false, group: title, custom: true, section: s.title });
   }
-  return [...base, ...extra, ...custom];
+  return [...base, ...extra, ...bank, ...custom];
 }
 
 /** Every agreement field the CRM can supply. `full` decrypts SSN, ID number and card number (packet creation only).
@@ -361,6 +400,7 @@ export async function agreementValues(db: Db, leadId: string, full: boolean, sig
   const address = [[l.address_line1, l.address_line2].filter(Boolean).join(', '), [l.city, [l.state, l.postal_code].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ');
   const idNumber = si.id_number_enc ? (full ? decrypt(si.id_number_enc, `idnum:${leadId}`) : `••••${si.id_last4}`) : '';
   const ssn = l.ssn_enc ? (full ? fmtSsn(decrypt(l.ssn_enc, `ssn:${leadId}`)) : `***-**-${l.ssn_last4}`) : '';
+  const bank = (await db.query(`SELECT * FROM client_bank_accounts WHERE lead_id = $1 AND removed_at IS NULL ORDER BY is_primary DESC, created_at LIMIT 1`, [leadId])).rows[0];
   const pan = card ? (full ? decrypt(card.pan_enc, `card:${card.id}`) : `•••• •••• •••• ${card.last4}`) : '';
   const v: Record<string, string> = {
     client_id: l.client_seq ? clientNo(l.client_seq) : '', client_full_name: name, agreement_date: today(), transaction_date: today(),
@@ -385,6 +425,8 @@ export async function agreementValues(db: Db, leadId: string, full: boolean, sig
     card_billing_address: card ? [card.billing_line1, card.billing_line2, card.billing_city, `${card.billing_state} ${card.billing_postal_code}`].filter(Boolean).join(', ') : '',
     // "I, ____, authorize to charge my credit card…": the client who signs the authorization (owner decision 2026-12-06)
     card_authorizer_name: name,
+    bank_name: bank?.bank_name ?? '', bank_account_holder: bank?.holder_name ?? '', bank_account_type: bank ? (bank.account_type === 'savings' ? 'Savings' : 'Checking') : '',
+    bank_routing_number: bank?.routing_number ?? '', bank_account_number: bank ? (full ? decrypt(bank.account_enc, `bank:${bank.id}`) : `••••${bank.account_last4}`) : '',
     spouse_agi: money(si.spouse_agi_minor), spouse_federal_debt: money(si.spouse_federal_debt_minor), residence_state: si.residence_state ?? l.state ?? '',
   };
   // Custom fields (System Designer) can be placed on agreement templates too: cf_leads_<key>, cf_service_info_<key>.

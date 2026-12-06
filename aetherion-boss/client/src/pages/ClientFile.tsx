@@ -8,6 +8,7 @@ import { PaymentCards, Emails, ServiceInfo, AgreementFromCrm } from './ClientSer
 import { BudgetAnalysis, DebtsBoard, EnrollmentPlan, LoanPrograms, ClientSnapshot } from './ClientPrograms';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { liveSync } from '../live';
+import { applyClientTabs, CustomTab, TabsEditor } from '../components/ClientTabs';
 const PdfPages = lazy(() => import('../components/PdfPages'));
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { api, download, money, tenantHeaders, when } from '../api';
@@ -42,7 +43,7 @@ export function CrmModuleNav({ active }: { active: string }) {
 }
 
 type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'docs' | 'service' | 'loan_programs' | 'events' | 'tasks' | 'alerts' | 'cards' | 'bank' | 'debts' | 'loans' | 'lenders' | 'servicing'
-  | 'validation' | 'budget' | 'program' | 'settlements' | 'applications';
+  | 'validation' | 'budget' | 'program' | 'settlements' | 'applications' | `x-${string}`;
 const TABS: [View, string][] = [['history', 'History'], ['calls', 'Calls'], ['emails', 'Emails'], ['notes', 'Notes'], ['emarketing', 'E-Marketing'], ['sms', 'SMS'], ['docs', 'Docs'], ['service', 'Agreement Info'],
   ['events', 'Events'], ['tasks', 'Tasks'], ['loan_programs', 'Loan Programs'], ['cards', 'Credit Cards'], ['bank', 'Bank Accounts'], ['debts', 'Debts'], ['loans', 'Loans'], ['lenders', 'Lenders'], ['servicing', 'Servicing'], ['alerts', 'Alerts']];
 const VIEWS = new Set<View>([...TABS.map(([k]) => k), 'validation', 'budget', 'program', 'settlements', 'applications']);
@@ -54,7 +55,11 @@ export default function ClientFile() {
   const favs = useLoad(() => api('/crm/favorites').catch(() => []), [id]);
   // The open tab is part of the address (?tab=docs), so a reload or an app update never moves you to another tab.
   const [params, setParams] = useSearchParams();
-  const view: View = VIEWS.has(params.get('tab') as View) ? (params.get('tab') as View) : 'history';
+  const tabParam = params.get('tab') ?? '';
+  const view: View = VIEWS.has(tabParam as View) || /^x-[a-z0-9-]+$/.test(tabParam) ? (tabParam as View) : 'history';
+  // client tabs as the super admin arranged them (System Designer "tabs/clientfile"): names, order, hidden, added tabs
+  const tabCfg = useLoad(() => api<any>('/designer/effective/tabs/clientfile').then((r) => r.effective?.items ?? []).catch(() => []));
+  const [tabEdit, setTabEdit] = useState(false);
   const setView = (v: View) => setParams((p) => { const n = new URLSearchParams(p); if (v === 'history') n.delete('tab'); else n.set('tab', v); return n; }, { replace: true });
   const [q, setQ] = useState('');
   const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
@@ -71,6 +76,7 @@ export default function ClientFile() {
   const showPrograms = c.file_type === 'student_loan' || f.data.debts.some((d: any) => d.kind === 'student_loan_federal');
   const baseTabs = TABS.filter(([k]) => k !== 'loan_programs' || showPrograms);
   const tabs: [View, string][] = dv ? [...baseTabs.slice(0, 1), ['validation', 'Validation'], ...baseTabs.slice(1)] : baseTabs;
+  const tabRows = applyClientTabs(tabs, tabCfg.data ?? undefined);
   const exportFile = () => {
     const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...f.data }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${c.client_no}-${c.last_name || c.first_name}.json`; a.click(); URL.revokeObjectURL(a.href);
@@ -138,9 +144,14 @@ export default function ClientFile() {
           <Badge tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'blue'}>{a.severity}</Badge><span className="cf-alert-text">{a.body}</span>{a.due_at && <time>{when(a.due_at)}</time>}
           {can('crm.write') && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/alerts/${a.id}/dismiss`, { body: {} }))}>Dismiss</button>}</div>)}</div>}
         <div className="slf-card">
-          <div className="slf-tabs" role="tablist" aria-label="Client records">{tabs.map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}</div>
-          <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id} tick={tick}
-            goTo={(v) => { if (v === 'profile') { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); } else setView(v as View); }} />
+          <div className="slf-tabs" role="tablist" aria-label="Client records">{tabRows.filter((r) => !r.hidden || r.view === view).map((r) => <button key={r.view} role="tab" aria-selected={view === r.view} className={view === r.view ? 'on' : ''} onClick={() => setView(r.view as View)}>{r.label}</button>)}
+            {can('designer.publish') && <button type="button" className="slf-tabs-edit" title="Customize the client tabs (super admin)" aria-label="Customize the client tabs" onClick={() => setTabEdit(true)}>⚙</button>}</div>
+          {tabEdit && <TabsEditor rows={tabRows} onClose={() => setTabEdit(false)} onSaved={() => { setTabEdit(false); tabCfg.reload(); setMsg('Client tabs updated for everyone'); }} />}
+          {view.startsWith('x-')
+            ? <CustomTab view={view} label={tabRows.find((r) => r.view === view)?.label ?? 'Custom tab'} layout={leadLayout} record={c} canEdit={can('crm.write')} canDesign={can('designer.publish')}
+                save={(custom) => api(`/crm/leads/${id}`, { method: 'PATCH', body: { custom } }).then(() => f.reload())} onChanged={() => f.reload()} />
+            : <RecordView view={view} file={f.data} q={q} run={run} onError={setErr} leadId={id} tick={tick}
+            goTo={(v) => { if (v === 'profile') { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); } else setView(v as View); }} />}
         </div>
       </section>
     </div>
@@ -246,15 +257,18 @@ function BankAccounts({ leadId, holder, run, onError }: { leadId: string; holder
       <Field label="Bank"><input value={f.bank_name} onChange={(e) => setF({ ...f, bank_name: e.target.value })} /></Field>
       <Field label="Type"><select aria-label="Account type" value={f.account_type} onChange={(e) => setF({ ...f, account_type: e.target.value })}><option value="checking">Checking</option><option value="savings">Savings</option></select></Field>
       <Field label="Routing number" hint={routingBad ? 'This routing number fails the bank checksum.' : undefined}><input inputMode="numeric" maxLength={9} autoComplete="off" value={f.routing} onChange={(e) => setF({ ...f, routing: e.target.value.replace(/\D/g, '') })} /></Field>
-      <Field label="Account number"><input inputMode="numeric" maxLength={17} autoComplete="off" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\D/g, '') })} /></Field>
-      <label className="check"><input type="checkbox" checked={f.is_primary} onChange={(e) => setF({ ...f, is_primary: e.target.checked })} /> Primary account for deposits</label>
-    </div><div className="row"><button className="btn btn-gold" disabled={f.holder_name.trim().length < 2 || f.bank_name.trim().length < 2 || !ROUTING_OK(f.routing) || f.account.length < 4} onClick={() => act(async () => {
-      await api(`/crm/clients/${leadId}/bank-accounts`, { body: { holder_name: f.holder_name.trim(), bank_name: f.bank_name.trim(), account_type: f.account_type, routing_number: f.routing, account_number: f.account, is_primary: f.is_primary } }); setF(null);
-    }, 'Bank account added')}>Save account</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button></div></div>}
+      <Field label="Account number" hint={f.editing ? `Leave blank to keep ••••${f.last4}` : undefined}><input inputMode="numeric" maxLength={17} autoComplete="off" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\D/g, '') })} /></Field>
+      {!f.editing && <label className="check"><input type="checkbox" checked={f.is_primary} onChange={(e) => setF({ ...f, is_primary: e.target.checked })} /> Primary account for deposits</label>}
+    </div><div className="row"><button className="btn btn-gold" disabled={f.holder_name.trim().length < 2 || f.bank_name.trim().length < 2 || !ROUTING_OK(f.routing) || (f.editing ? f.account.length > 0 && f.account.length < 4 : f.account.length < 4)} onClick={() => act(async () => {
+      if (f.editing) await api(`/crm/bank-accounts/${f.editing}`, { method: 'PUT', body: { holder_name: f.holder_name.trim(), bank_name: f.bank_name.trim(), account_type: f.account_type, routing_number: f.routing, ...(f.account ? { account_number: f.account } : {}) } });
+      else await api(`/crm/clients/${leadId}/bank-accounts`, { body: { holder_name: f.holder_name.trim(), bank_name: f.bank_name.trim(), account_type: f.account_type, routing_number: f.routing, account_number: f.account, is_primary: f.is_primary } });
+      setF(null);
+    }, f.editing ? 'Bank account updated' : 'Bank account added')}>{f.editing ? 'Save changes' : 'Save account'}</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button></div></div>}
     {list.data?.length === 0 ? <Empty>No bank accounts on file.</Empty> : <table className="table"><thead><tr><th>Bank</th><th>Holder</th><th>Type</th><th>Routing</th><th>Account</th><th /></tr></thead>
       <tbody>{list.data?.map((a: any) => <tr key={a.id}><td><b>{a.bank_name}</b>{a.is_primary && <> <Badge tone="gold">primary</Badge></>}</td><td>{a.holder_name}</td><td>{a.account_type}</td><td className="nowrap">{a.routing_number}</td>
         <td className="nowrap"><code>{shown[a.id] ?? `••••${a.account_last4}`}</code>{!shown[a.id] && can('crm.pii') && <button className="btn sm btn-ghost" onClick={() => reveal(a.id)}>Reveal</button>}</td>
         <td>{can('crm.write') && <span className="row">{!a.is_primary && <button className="btn sm btn-ghost" onClick={() => act(() => api(`/crm/bank-accounts/${a.id}/primary`, { body: {} }), 'Primary account changed')}>Make primary</button>}
+          <button className="btn sm" onClick={() => setF({ editing: a.id, last4: a.account_last4, holder_name: a.holder_name, bank_name: a.bank_name, account_type: a.account_type, routing: a.routing_number, account: '', is_primary: a.is_primary })}>Edit</button>
           <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Remove ${a.bank_name} ••••${a.account_last4}?${a.is_primary && list.data.length > 1 ? ' The most recently added remaining account becomes primary.' : ''}`)) act(() => api(`/crm/bank-accounts/${a.id}`, { method: 'DELETE' }), 'Bank account removed'); }}>Remove</button></span>}</td></tr>)}</tbody></table>}
   </div>;
 }

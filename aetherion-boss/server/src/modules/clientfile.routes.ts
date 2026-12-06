@@ -414,28 +414,101 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
   }));
 }));
 /** Edit Custom Payment Dates: change the due dates of deposits that are still scheduled. Dates stay in order. */
+/** Edit the payment schedule on the spot (client calls to change dates or amounts): change the date and/or amount of any
+ *  scheduled payment, add payments, remove scheduled ones. Cleared/returned/skipped payments never change. Payments are
+ *  renumbered in date order; at most one per day. */
+const payAmount = z.number().int().min(1).max(100_000_000);
 clientFileRouter.patch('/crm/enrollments/:eid/dates', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const eid = uuid.parse(req.params.eid);
-  const b = z.object({ dates: z.array(z.object({ seq: z.number().int().min(1), due_date: date })).min(1).max(84) }).strict().parse(req.body);
+  const b = z.object({
+    dates: z.array(z.object({ seq: z.number().int().min(1), due_date: date, amount_minor: payAmount.optional() })).max(84).default([]),
+    add: z.array(z.object({ due_date: date, amount_minor: payAmount })).max(84).default([]),
+    remove: z.array(z.number().int().min(1)).max(84).default([]),
+  }).strict().refine((x) => x.dates.length + x.add.length + x.remove.length > 0, 'Nothing to change').parse(req.body);
   res.json(await withTenant(p.tenantId!, async (db) => {
     const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
     if (!e) throw notFound('Enrollment not found');
-    if (!['draft', 'active', 'paused'].includes(e.status)) throw conflict(`Payment dates of a ${e.status} enrollment cannot change`);
-    const deps = (await db.query(`SELECT id, seq, status, to_char(due_date, 'YYYY-MM-DD') due FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [eid])).rows;
+    if (!['draft', 'active', 'paused'].includes(e.status)) throw conflict(`Payments of a ${e.status} enrollment cannot change`);
+    const deps = (await db.query(`SELECT id, seq, status, to_char(due_date, 'YYYY-MM-DD') due, amount_minor::bigint amount FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [eid])).rows
+      .map((d) => ({ ...d, amount: Number(d.amount), changed: false, isNew: false }));
     const bySeq = new Map(deps.map((d) => [d.seq, d]));
     for (const x of b.dates) {
       const d = bySeq.get(x.seq);
       if (!d) throw badRequest(`Payment ${x.seq} does not exist`);
-      if (d.status !== 'scheduled' && d.due !== x.due_date) throw conflict(`Payment ${x.seq} is ${d.status}; its date cannot change`);
-      d.due = x.due_date;
+      const same = d.due === x.due_date && (x.amount_minor === undefined || x.amount_minor === d.amount);
+      if (d.status !== 'scheduled' && !same) throw conflict(`Payment ${x.seq} is ${d.status}; it cannot change`);
+      if (!same) { d.due = x.due_date; if (x.amount_minor !== undefined) d.amount = x.amount_minor; d.changed = true; }
     }
-    const ordered = [...bySeq.values()].sort((a, c) => a.seq - c.seq);
-    if (ordered.some((d, i) => i > 0 && d.due <= ordered[i - 1].due)) throw badRequest('Payment dates must stay in order, one per day at most');
-    for (const x of b.dates) await db.query(`UPDATE program_deposits SET due_date = $3 WHERE enrollment_id = $1 AND seq = $2 AND status = 'scheduled'`, [eid, x.seq, x.due_date]);
-    await db.query(`UPDATE program_enrollments SET custom_dates = true, first_deposit_date = (SELECT min(due_date) FROM program_deposits WHERE enrollment_id = $1) WHERE id = $1`, [eid]);
-    await activity(db, p, e.lead_id, 'enrollment', `Custom payment dates updated (${b.dates.length} payment(s))`);
-    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.dates', targetType: 'program_enrollment', targetId: eid, detail: { payments: b.dates.map((x) => x.seq) } });
+    for (const seq of b.remove) {
+      const d = bySeq.get(seq); if (!d) throw badRequest(`Payment ${seq} does not exist`);
+      if (d.status !== 'scheduled') throw conflict(`Payment ${seq} is ${d.status}; it cannot be removed`);
+      d.status = 'cancelled'; d.changed = true;
+    }
+    const all = [...deps, ...b.add.map((x) => ({ id: null as string | null, seq: 0, status: 'scheduled', due: x.due_date, amount: x.amount_minor, changed: true, isNew: true }))];
+    const live = all.filter((d) => d.status !== 'cancelled').sort((x, y) => x.due.localeCompare(y.due));
+    if (live.some((d, i) => i > 0 && d.due === live[i - 1].due)) throw badRequest('Two payments fall on the same day — at most one payment per day');
+    if (live.length < 1 || live.length > 84) throw badRequest('A plan has between 1 and 84 payments');
+    const today = new Date().toISOString().slice(0, 10);
+    if (all.some((d) => d.changed && d.status === 'scheduled' && d.due < today)) throw badRequest('A scheduled payment cannot be dated in the past');
+    // renumber in date order (cancelled ones after), through a temporary range so the unique (enrollment, seq) holds
+    await db.query(`UPDATE program_deposits SET seq = seq + 1000 WHERE enrollment_id = $1`, [eid]);
+    const ordered = [...live, ...all.filter((d) => d.status === 'cancelled')];
+    for (const [i, d] of ordered.entries()) {
+      if (d.isNew) await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor) VALUES ($1,$2,$3,$4,$5)`, [e.tenant_id, eid, i + 1, d.due, d.amount]);
+      else await db.query(`UPDATE program_deposits SET seq = $2, due_date = $3, amount_minor = $4, status = $5, status_at = CASE WHEN $5 = 'cancelled' AND status <> 'cancelled' THEN now() ELSE status_at END WHERE id = $1`, [d.id, i + 1, d.due, d.amount, d.status]);
+    }
+    await db.query(`UPDATE program_enrollments SET custom_dates = true, first_deposit_date = (SELECT min(due_date) FROM program_deposits WHERE enrollment_id = $1 AND status <> 'cancelled') WHERE id = $1`, [eid]);
+    const what = [b.dates.length && `${b.dates.length} changed`, b.add.length && `${b.add.length} added`, b.remove.length && `${b.remove.length} removed`].filter(Boolean).join(', ');
+    await activity(db, p, e.lead_id, 'enrollment', `Payment schedule updated (${what})`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.dates', targetType: 'program_enrollment', targetId: eid, detail: { changed: b.dates.map((x) => x.seq), added: b.add.length, removed: b.remove } });
     return (await db.query(`SELECT * FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [eid])).rows;
+  }));
+}));
+
+/** "Change the payment date": the next scheduled payment moves to `first_date`, the rest follow monthly on `recurring_day`
+ *  (the last day of a shorter month when needed); optionally one new amount for every remaining payment. */
+clientFileRouter.post('/crm/enrollments/:eid/reschedule', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const b = z.object({ first_date: date, recurring_day: z.number().int().min(1).max(31), amount_minor: payAmount.optional() }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    if (!['draft', 'active', 'paused'].includes(e.status)) throw conflict(`Payments of a ${e.status} enrollment cannot change`);
+    const deps = (await db.query(`SELECT id, seq, status, to_char(due_date, 'YYYY-MM-DD') due FROM program_deposits WHERE enrollment_id = $1 AND status <> 'cancelled' ORDER BY seq`, [eid])).rows;
+    const sched = deps.filter((d) => d.status === 'scheduled'); const done = deps.filter((d) => d.status !== 'scheduled');
+    if (!sched.length) throw conflict('There are no scheduled payments left to move');
+    if (b.first_date < new Date().toISOString().slice(0, 10)) throw badRequest('The first payment date cannot be in the past');
+    const lastDone = done.map((d) => d.due).sort().pop();
+    if (lastDone && b.first_date <= lastDone) throw badRequest(`The first payment must come after the last processed payment (${lastDone})`);
+    const [y0, m0] = b.first_date.split('-').map(Number);
+    const dueFor = (i: number) => {
+      if (i === 0) return b.first_date;
+      const m = (m0 - 1 + i) % 12; const y = y0 + Math.floor((m0 - 1 + i) / 12); const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      return `${y}-${String(m + 1).padStart(2, '0')}-${String(Math.min(b.recurring_day, last)).padStart(2, '0')}`;
+    };
+    for (const [i, d] of sched.entries()) await db.query(`UPDATE program_deposits SET due_date = $2${b.amount_minor ? ', amount_minor = $3' : ''} WHERE id = $1`, [d.id, dueFor(i), ...(b.amount_minor ? [b.amount_minor] : [])]);
+    await db.query(`UPDATE program_enrollments SET custom_dates = true, recurring_day = $2, first_deposit_date = (SELECT min(due_date) FROM program_deposits WHERE enrollment_id = $1 AND status <> 'cancelled')${b.amount_minor ? ', monthly_deposit_minor = $3' : ''} WHERE id = $1`,
+      [eid, b.recurring_day, ...(b.amount_minor ? [b.amount_minor] : [])]);
+    await activity(db, p, e.lead_id, 'enrollment', `Payments rescheduled: next on ${b.first_date}, then every month on day ${b.recurring_day}${b.amount_minor ? `, $${(b.amount_minor / 100).toFixed(2)} each` : ''}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.rescheduled', targetType: 'program_enrollment', targetId: eid, detail: { first_date: b.first_date, recurring_day: b.recurring_day, amount_minor: b.amount_minor ?? null, payments: sched.length } });
+    return (await db.query(`SELECT * FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [eid])).rows;
+  }));
+}));
+
+/** Which saved card or bank account the enrollment's payments are drawn from; switched on the spot when the client asks. */
+clientFileRouter.put('/crm/enrollments/:eid/payment-method', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const b = z.object({ card_id: uuid.nullable().optional(), bank_id: uuid.nullable().optional() }).strict().refine((x) => !(x.card_id && x.bank_id), 'Choose a card or a bank account, not both').parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    let desc = 'none';
+    if (b.card_id) { const c = (await db.query(`SELECT brand, funding, last4 FROM client_payment_cards WHERE id = $1 AND lead_id = $2 AND removed_at IS NULL`, [b.card_id, e.lead_id])).rows[0]; if (!c) throw badRequest('That card is not on this client\'s file'); desc = `${c.brand} ${c.funding} …${c.last4}`; }
+    if (b.bank_id) { const a = (await db.query(`SELECT bank_name, account_last4 FROM client_bank_accounts WHERE id = $1 AND lead_id = $2 AND removed_at IS NULL`, [b.bank_id, e.lead_id])).rows[0]; if (!a) throw badRequest('That bank account is not on this client\'s file'); desc = `${a.bank_name} …${a.account_last4}`; }
+    const out = (await db.query(`UPDATE program_enrollments SET payment_card_id = $2, payment_bank_id = $3 WHERE id = $1 RETURNING id, payment_card_id, payment_bank_id`, [eid, b.card_id ?? null, b.bank_id ?? null])).rows[0];
+    await activity(db, p, e.lead_id, 'enrollment', `Payment method changed to ${desc}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.payment_method', targetType: 'program_enrollment', targetId: eid, detail: { card: !!b.card_id, bank: !!b.bank_id } });
+    return out;
   }));
 }));
 const ENROLLMENT_ACTIONS: Record<string, { from: string[]; to: string }> = {

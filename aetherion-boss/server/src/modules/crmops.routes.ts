@@ -323,6 +323,25 @@ crmOpsRouter.post('/crm/clients/:id/bank-accounts', requirePerm('crm.write'), ah
     return a;
   }));
 }));
+/** Edit a saved bank account; a new account number replaces the stored (encrypted) one. */
+crmOpsRouter.put('/crm/bank-accounts/:baId', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const baId = uuid.parse(req.params.baId);
+  const b = z.object({ holder_name: z.string().trim().min(2).max(120).optional(), bank_name: z.string().trim().min(2).max(120).optional(), account_type: z.enum(['checking', 'savings']).optional(),
+    routing_number: z.string().regex(/^\d{9}$/, 'Routing number must be 9 digits').optional(), account_number: z.string().regex(/^\d{4,17}$/, 'Account number must be 4–17 digits').optional() }).strict().parse(req.body);
+  if (b.routing_number && !validRouting(b.routing_number)) throw badRequest('That routing number fails the ABA checksum — check it with the client');
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const a = (await db.query(`SELECT * FROM client_bank_accounts WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, [baId])).rows[0];
+    if (!a) throw notFound('Bank account not found');
+    const sets: [string, unknown][] = [];
+    for (const k of ['holder_name', 'bank_name', 'account_type', 'routing_number'] as const) if (b[k] !== undefined) sets.push([k, b[k]]);
+    if (b.account_number) sets.push(['account_enc', encrypt(b.account_number, `bank:${baId}`)], ['account_last4', b.account_number.slice(-4)]);
+    if (!sets.length) throw badRequest('Nothing to change');
+    const out = (await db.query(`UPDATE client_bank_accounts SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1 RETURNING id, holder_name, bank_name, account_type, routing_number, account_last4, is_primary, created_at`, [baId, ...sets.map(([, v]) => v)])).rows[0];
+    await activity(db, p, a.lead_id, 'profile', `Bank account updated: ${out.bank_name} ${out.account_type} …${out.account_last4}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.bank_account.updated', targetType: 'client_bank_account', targetId: baId, detail: { fields: sets.map(([k]) => k).filter((k) => k !== 'account_enc') } });
+    return out;
+  }));
+}));
 crmOpsRouter.post('/crm/bank-accounts/:baId/reveal', requirePerm('crm.pii'), ah(async (req, res) => {
   const p = P(req); const baId = uuid.parse(req.params.baId); const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
   res.set('Cache-Control', 'no-store');
