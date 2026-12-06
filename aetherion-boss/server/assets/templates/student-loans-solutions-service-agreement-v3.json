@@ -146,7 +146,7 @@
       "role": "client",
       "required": false,
       "title": "Credit Card Authorization",
-      "note": "Authorizes the payment card on file for the fees in Exhibit A and the Draft Schedule. The CVV is never stored.",
+      "note": "Authorizes the payment card on file for the fees in Exhibit A and the Draft Schedule. The CVV is never printed on the agreement.",
       "signature_at": {
         "page": 13,
         "x": 160.3,
@@ -1275,7 +1275,7 @@
     {
       "label": "CVV",
       "page": 13,
-      "reason": "Never stored (PCI DSS 3.3.1). The CVV is entered only with the payment processor at the time of a charge."
+      "reason": "Never printed on the agreement or any PDF. Kept on the Credit Cards tab (encrypted) only until the first charge is approved, then erased (PCI DSS 3.3.1)."
     }
   ]
 }

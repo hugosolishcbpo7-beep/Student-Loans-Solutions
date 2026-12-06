@@ -29,7 +29,10 @@ never start a new agreement. The database refuses to change or delete an approve
   Notice of Cancellation purchaser line, which is intentionally never signed (verified by `tests/agreements.test.ts`).
 * **Not signed at execution:** Notice of Cancellation (page 16). The client keeps it to exercise the 3-business-day right
   (5 days in Alaska); signing it would cancel the transaction.
-* **Never collected:** the card CVV (refused by the API). Owner decisions 2026-12-06: the full card number, card type,
+* **CVV:** collected on the Credit Cards tab (owner decision 2026-12-06, as in Forth CRM), encrypted, viewable only with
+  crm.pii and an audited reason, and erased automatically when staff mark the card's first charge approved (PCI DSS:
+  sensitive authentication data only before authorization, never after; recurring charges run on the card on file
+  without it). It is never placed on an agreement or any PDF. Owner decisions 2026-12-06: the full card number, card type,
   expiration and billing address come from the Credit Cards tab; the FSA password is provided by the client under the
   Limited Power of Attorney (so staff can check the loan status and follow up on the enrollment), stored encrypted
   (`fsapw:<client>`), shown only through an audited reveal (crm.pii + reason), masked on the review copy and printed in

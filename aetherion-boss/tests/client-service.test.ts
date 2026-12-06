@@ -82,10 +82,9 @@ describe('Service agreement information on the client record', () => {
 });
 
 describe('Payment cards', () => {
-  it('stores the full number encrypted (never the CVV), masks it everywhere, and reveals it only with crm.pii and a reason', async () => {
+  it('stores the full number encrypted, masks it everywhere, and reveals it only with crm.pii and a reason', async () => {
     const base = { funding: 'debit', issuer: 'Test Bank', name_on_card: 'Casey Testclient', exp_month: 12, exp_year: new Date().getUTCFullYear() + 2,
       billing_line1: '500 Test Ave', billing_city: 'San Diego', billing_state: 'ca', billing_postal_code: '92101' };
-    expect((await admin.post(`/api/crm/clients/${leadId}/payment-cards`).send({ ...base, card_number: TEST_CARD, cvv: '123' }).expect(400)).body.error.message).toMatch(/CVV is never stored/);
     await admin.post(`/api/crm/clients/${leadId}/payment-cards`).send({ ...base, card_number: '4111 1111 1111 1112' }).expect(400);           // fails the checksum
     await admin.post(`/api/crm/clients/${leadId}/payment-cards`).send({ ...base, card_number: TEST_CARD, exp_year: 2020 }).expect(400);      // expired
     const card = (await admin.post(`/api/crm/clients/${leadId}/payment-cards`).send({ ...base, card_number: TEST_CARD }).expect(201)).body;
@@ -155,5 +154,39 @@ describe('Service agreement generated from the CRM', () => {
     expect(signing!.data).not.toContain('900-12-3456');
     const lead = (await admin.get(`/api/crm/leads/${leadId}`).expect(200)).body.lead;
     expect(lead.agreement_status).toBe('sent');
+  });
+});
+
+describe('Card CVV', () => {
+  it('keeps the CVV encrypted until the first charge is approved, reveals it only with crm.pii and a reason, then erases it', async () => {
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Cvv', last_name: `Testclient ${crypto.randomUUID().slice(0, 6)} (TEST)` }).expect(201)).body.lead.id;
+    const base = { funding: 'credit', name_on_card: 'Cvv Testclient', exp_month: 11, exp_year: new Date().getUTCFullYear() + 3, billing_line1: '1 Test Ave', billing_city: 'San Diego', billing_state: 'CA', billing_postal_code: '92101' };
+    expect((await admin.post(`/api/crm/clients/${lead}/payment-cards`).send({ ...base, card_number: TEST_CARD, cvv: '1234' }).expect(400)).body.error.details.find((d: any) => d.path[0] === 'cvv').message).toMatch(/3 digits/);
+    expect((await admin.post(`/api/crm/clients/${lead}/payment-cards`).send({ ...base, card_number: '3782 822463 10005', cvv: '123' }).expect(400)).body.error.details.find((d: any) => d.path[0] === 'cvv').message).toMatch(/American Express CVV is 4/);
+    const card = (await admin.post(`/api/crm/clients/${lead}/payment-cards`).send({ ...base, card_number: TEST_CARD, cvv: '737' }).expect(201)).body;
+    expect(card).toMatchObject({ cvv_on_file: true, first_charge_approved_at: null });
+    expect(JSON.stringify(card)).not.toMatch(/737/);
+    expect(JSON.stringify((await staff.get(`/api/crm/clients/${lead}/payment-cards`).expect(200)).body)).not.toMatch(/"737"|cvv_enc/);
+    const raw = (await db<any>(`SELECT cvv_enc FROM client_payment_cards WHERE id = $1`, [card.id]))[0];
+    expect(raw.cvv_enc).not.toContain('737');
+    expect(decrypt(raw.cvv_enc, `cvv:${card.id}`)).toBe('737');
+    await staff.post(`/api/crm/payment-cards/${card.id}/reveal-cvv`).send({ reason: 'charge the first fee' }).expect(403);
+    await admin.post(`/api/crm/payment-cards/${card.id}/reveal-cvv`).send({}).expect(400);
+    expect((await admin.post(`/api/crm/payment-cards/${card.id}/reveal-cvv`).send({ reason: 'charge the first fee (TEST)' }).expect(200)).body).toEqual({ cvv: '737' });
+    expect((await db<any>(`SELECT count(*)::int n FROM audit_log WHERE action = 'crm.payment_card.cvv_revealed' AND target_id = $1`, [card.id]))[0].n).toBe(1);
+    // corrected before the first charge
+    await admin.put(`/api/crm/payment-cards/${card.id}/cvv`).send({ cvv: '12' }).expect(400);
+    await admin.put(`/api/crm/payment-cards/${card.id}/cvv`).send({ cvv: '738' }).expect(200);
+    // first charge approved → the CVV is erased and cannot be stored again on this card
+    const after = (await admin.post(`/api/crm/payment-cards/${card.id}/first-charge-approved`).send({}).expect(200)).body;
+    expect(after).toMatchObject({ cvv_on_file: false });
+    expect(after.first_charge_approved_at).toBeTruthy(); expect(after.cvv_erased_at).toBeTruthy();
+    expect((await db<any>(`SELECT cvv_enc FROM client_payment_cards WHERE id = $1`, [card.id]))[0].cvv_enc).toBeNull();
+    await admin.post(`/api/crm/payment-cards/${card.id}/reveal-cvv`).send({ reason: 'charge again (TEST)' }).expect(404);
+    expect((await admin.put(`/api/crm/payment-cards/${card.id}/cvv`).send({ cvv: '739' }).expect(409)).body.error.code).toBe('cvv_not_needed');
+    // never on the agreement
+    const ag = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
+    expect(ag.fields.filter((f: any) => /cvv|security/i.test(f.key))).toEqual([]);
+    expect(ag.fields.map((f: any) => f.value)).not.toContain('738');
   });
 });

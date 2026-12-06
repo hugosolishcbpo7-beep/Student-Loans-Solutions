@@ -80,7 +80,7 @@ export function CustomerPortal() {
         <section className="cp-card"><h3>Secure messages</h3>
           <div className="cp-thread" role="log" tabIndex={0} aria-label="Messages">{msgs.data?.map((m: any) => <div key={m.id} className={`cp-msg ${m.direction}`}>{m.body}<time>{when(m.created_at)}</time></div>)}</div>
           <div className="row"><input placeholder="Write a message…" value={body} onChange={(e) => setBody(e.target.value)} /><button className="btn btn-gold" disabled={!body} onClick={async () => { try { await api('/portal/customer/messages', { body: { body } }); setBody(''); msgs.reload(); } catch (e) { setErr(e); } }}>Send</button></div></section>
-        <p className="muted small">We never ask for your card security code (CVV).</p>
+        <p className="muted small">Never send your card number or card security code (CVV) in a message.</p>
       </main>
     </div>
   );

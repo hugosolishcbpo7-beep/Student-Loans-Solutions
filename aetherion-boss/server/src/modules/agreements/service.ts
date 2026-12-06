@@ -80,7 +80,7 @@ export function loadSlfTemplateAssets() {
       'No forgiveness, approval, payment amount or outcome is promised or guaranteed except as stated in Section 5 (Limited Money Back Guarantee).',
       'Notice of Cancellation: you may cancel without penalty within 3 business days of the transaction date (5 days for Alaska residents). Keep the Notice of Cancellation page for this purpose.',
       'This agreement contains a mandatory arbitration clause, a class action waiver and a limitation of liability (Sections 8 and 10).',
-      'Your FSA username and password, Social Security number and payment card are kept encrypted. The FSA login is used only under the Limited Power of Attorney to check your loan status and follow up on your enrollment. We never ask for your card security code (CVV).',
+      'Your FSA username and password, Social Security number and payment card are kept encrypted. The FSA login is used only under the Limited Power of Attorney to check your loan status and follow up on your enrollment. Your card security code (CVV) is kept encrypted only until your first payment is approved, then erased; it never appears on this agreement.',
     ],
   };
 }

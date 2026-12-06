@@ -7,7 +7,7 @@
  *
  * Sensitive values (SSN, ID number, card number) are encrypted at rest, masked in every API response, revealed only with
  * crm.pii plus a reason (audited), and placed in full only inside the encrypted agreement packet and the signed PDF.
- * The CVV is never accepted or stored.
+ * The CVV is kept encrypted only until the card's first charge is approved, then erased (PCI DSS: never after authorization).
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -149,7 +149,7 @@ clientServiceRouter.post('/crm/clients/:id/service-info/reveal-fsa', requirePerm
 // ═════════ Payment cards (debit / credit) ═════════
 const brandOf = (n: string) => (/^4/.test(n) ? 'visa' : /^(5[1-5]|2(2[2-9][1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/.test(n) ? 'mastercard' : /^3[47]/.test(n) ? 'amex' : /^(6011|65|64[4-9]|622)/.test(n) ? 'discover' : 'other');
 export const BRAND_LABEL: Record<string, string> = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover', other: 'Card' };
-const CARD_COLS = 'id, funding, brand, issuer, name_on_card, last4, exp_month, exp_year, billing_line1, billing_line2, billing_city, billing_state, billing_postal_code, processor, is_primary, created_at';
+const CARD_COLS = 'id, funding, brand, issuer, name_on_card, last4, exp_month, exp_year, billing_line1, billing_line2, billing_city, billing_state, billing_postal_code, processor, is_primary, created_at, (cvv_enc IS NOT NULL) cvv_on_file, cvv_erased_at, first_charge_approved_at';
 
 const cardIn = z.object({
   funding: z.enum(['debit', 'credit']),
@@ -161,7 +161,11 @@ const cardIn = z.object({
   billing_city: z.string().trim().min(2).max(80), billing_state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Two-letter state'),
   billing_postal_code: z.string().trim().regex(/^\d{5}(-\d{4})?$/, 'ZIP code like 92101'),
   is_primary: z.boolean().default(false),
-}).strict();
+  /** Card security code: 3 digits (4 for American Express). Encrypted; erased once the first charge is approved. */
+  cvv: z.string().trim().regex(/^\d{3,4}$/, 'CVV is 3 digits (4 on American Express)').optional(),
+}).strict().superRefine((b, ctx) => {
+  if (b.cvv && (/^3[47]/.test(b.card_number) ? b.cvv.length !== 4 : b.cvv.length !== 3)) ctx.addIssue({ code: 'custom', path: ['cvv'], message: /^3[47]/.test(b.card_number) ? 'American Express CVV is 4 digits' : 'CVV is 3 digits' });
+});
 
 clientServiceRouter.get('/crm/clients/:id/payment-cards', requirePerm('crm.read'), ah(async (req, res) => {
   const id = uuid.parse(req.params.id);
@@ -170,7 +174,6 @@ clientServiceRouter.get('/crm/clients/:id/payment-cards', requirePerm('crm.read'
 
 clientServiceRouter.post('/crm/clients/:id/payment-cards', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
-  if (req.body && typeof req.body === 'object' && Object.keys(req.body).some((k) => /cvv|cvc|security.?code/i.test(k))) throw badRequest('The CVV is never stored. Enter it only with the payment processor when charging the card.');
   const b = cardIn.parse(req.body);
   const now = new Date();
   if (b.exp_year < now.getUTCFullYear() || (b.exp_year === now.getUTCFullYear() && b.exp_month < now.getUTCMonth() + 1)) throw badRequest('This card has expired');
@@ -181,10 +184,10 @@ clientServiceRouter.post('/crm/clients/:id/payment-cards', requirePerm('crm.writ
     if (primary) await db.query(`UPDATE client_payment_cards SET is_primary = false WHERE lead_id = $1 AND is_primary`, [id]);
     const cid = crypto.randomUUID(); const brand = brandOf(b.card_number);
     const c = (await db.query(`INSERT INTO client_payment_cards (id, tenant_id, lead_id, funding, brand, issuer, name_on_card, pan_enc, last4, exp_month, exp_year,
-        billing_line1, billing_line2, billing_city, billing_state, billing_postal_code, is_primary, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING ${CARD_COLS}`,
+        billing_line1, billing_line2, billing_city, billing_state, billing_postal_code, is_primary, created_by, cvv_enc)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING ${CARD_COLS}`,
       [cid, p.tenantId, id, b.funding, brand, b.issuer || null, b.name_on_card, encrypt(b.card_number, `card:${cid}`), b.card_number.slice(-4), b.exp_month, b.exp_year,
-        b.billing_line1, b.billing_line2 || null, b.billing_city, b.billing_state, b.billing_postal_code, primary, p.userId])).rows[0];
+        b.billing_line1, b.billing_line2 || null, b.billing_city, b.billing_state, b.billing_postal_code, primary, p.userId, b.cvv ? encrypt(b.cvv, `cvv:${cid}`) : null])).rows[0];
     await activity(db, p, id, 'profile', `Payment card added: ${BRAND_LABEL[brand]} ${b.funding} …${c.last4}${primary ? ' (primary)' : ''}`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.added', targetType: 'client_payment_card', targetId: cid, detail: { brand, funding: b.funding, last4: c.last4 } });
     return c;
@@ -200,6 +203,48 @@ clientServiceRouter.post('/crm/payment-cards/:cid/reveal', requirePerm('crm.pii'
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.revealed', targetType: 'client_payment_card', targetId: cid, detail: { reason: b.reason } });
     await activity(db, p, c.lead_id, 'profile', 'Full card number revealed (reason recorded in the audit log)');
     return { card_number: decrypt(c.pan_enc, `card:${cid}`) };
+  }));
+}));
+
+/** CVV: view (crm.pii + reason, audited), enter or correct it before the first charge, and erase it once the first
+ *  charge is approved (recurring charges run on the card on file without it). */
+clientServiceRouter.post('/crm/payment-cards/:cid/reveal-cvv', requirePerm('crm.pii'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid); const b = z.object({ reason: z.string().trim().min(5).max(300) }).strict().parse(req.body);
+  res.set('Cache-Control', 'no-store');
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const c = (await db.query(`SELECT cvv_enc, lead_id FROM client_payment_cards WHERE id = $1 AND removed_at IS NULL`, [cid])).rows[0];
+    if (!c) throw notFound('Card not found');
+    if (!c.cvv_enc) throw notFound('No CVV on file (it is erased once the first charge is approved)');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.cvv_revealed', targetType: 'client_payment_card', targetId: cid, detail: { reason: b.reason } });
+    await activity(db, p, c.lead_id, 'profile', 'Card CVV viewed (reason recorded in the audit log)');
+    return { cvv: decrypt(c.cvv_enc, `cvv:${cid}`) };
+  }));
+}));
+clientServiceRouter.put('/crm/payment-cards/:cid/cvv', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid); const b = z.object({ cvv: z.string().trim().regex(/^\d{3,4}$/, 'CVV is 3 digits (4 on American Express)') }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const c = (await db.query(`SELECT lead_id, brand, last4, first_charge_approved_at FROM client_payment_cards WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, [cid])).rows[0];
+    if (!c) throw notFound('Card not found');
+    await leadOr404(db, c.lead_id, true);
+    if (c.first_charge_approved_at) throw new AppError(409, 'cvv_not_needed', 'The first charge on this card is already approved; recurring charges run without the CVV, so it is not kept');
+    if ((c.brand === 'amex') !== (b.cvv.length === 4)) throw new AppError(400, 'validation_failed', 'Invalid CVV', { cvv: c.brand === 'amex' ? 'American Express CVV is 4 digits' : 'CVV is 3 digits' });
+    const r = (await db.query(`UPDATE client_payment_cards SET cvv_enc = $2, cvv_erased_at = NULL WHERE id = $1 RETURNING ${CARD_COLS}`, [cid, encrypt(b.cvv, `cvv:${cid}`)])).rows[0];
+    await activity(db, p, c.lead_id, 'profile', `Card CVV entered for …${c.last4}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.cvv_set', targetType: 'client_payment_card', targetId: cid });
+    return r;
+  }));
+}));
+clientServiceRouter.post('/crm/payment-cards/:cid/first-charge-approved', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const cid = uuid.parse(req.params.cid);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const c = (await db.query(`SELECT lead_id, last4 FROM client_payment_cards WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, [cid])).rows[0];
+    if (!c) throw notFound('Card not found');
+    await leadOr404(db, c.lead_id, true);
+    const r = (await db.query(`UPDATE client_payment_cards SET first_charge_approved_at = coalesce(first_charge_approved_at, now()), first_charge_approved_by = coalesce(first_charge_approved_by, $2),
+        cvv_erased_at = CASE WHEN cvv_enc IS NOT NULL THEN now() ELSE cvv_erased_at END, cvv_enc = NULL WHERE id = $1 RETURNING ${CARD_COLS}`, [cid, p.userId])).rows[0];
+    await activity(db, p, c.lead_id, 'profile', `First charge approved on card …${c.last4}; the CVV was erased (recurring charges run on the card on file)`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.first_charge_approved', targetType: 'client_payment_card', targetId: cid });
+    return r;
   }));
 }));
 
@@ -221,7 +266,7 @@ clientServiceRouter.delete('/crm/payment-cards/:cid', requirePerm('crm.write'), 
   const p = P(req); const cid = uuid.parse(req.params.cid);
   res.json(await withTenant(p.tenantId!, async (db) => {
     // The encrypted number is erased on removal; the row stays for the audit trail.
-    const c = (await db.query(`UPDATE client_payment_cards SET removed_at = now(), removed_by = $2, is_primary = false, pan_enc = 'removed' WHERE id = $1 AND removed_at IS NULL RETURNING lead_id, last4`, [cid, p.userId])).rows[0];
+    const c = (await db.query(`UPDATE client_payment_cards SET removed_at = now(), removed_by = $2, is_primary = false, pan_enc = 'removed', cvv_enc = NULL, cvv_erased_at = CASE WHEN cvv_enc IS NOT NULL THEN now() ELSE cvv_erased_at END WHERE id = $1 AND removed_at IS NULL RETURNING lead_id, last4`, [cid, p.userId])).rows[0];
     if (!c) throw notFound('Card not found');
     await activity(db, p, c.lead_id, 'profile', `Payment card removed: …${c.last4}`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.payment_card.removed', targetType: 'client_payment_card', targetId: cid });
