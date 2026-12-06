@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { api, when } from '../api';
 import { Badge, ErrorNote, PageHeader, Panel, useLoad } from '../components/ui';
 import { useApp } from '../state';
@@ -93,8 +94,11 @@ function MySignature() {
   const save = async (body: any, ok: string) => { setErr(null); setMsg(''); setBusy(true); try { await api('/auth/signature', { method: 'PUT', body }); setMsg(ok); setOpen(false); setAuto(null); sig.reload(); } catch (e) { setErr(e); } finally { setBusy(false); } };
   const saveEmail = async () => { setErr(null); setMsg(''); try { await api('/auth/email-signature', { method: 'PUT', body: { email_signature: emailText } }); setEmailSig(null); setMsg('Email signature saved'); sig.reload(); } catch (e) { setErr(e); } };
   const remove = async () => { if (!window.confirm('Remove your adopted signature? Agreements for your clients will then need your countersignature in the Agreement Center.')) return; try { await api('/auth/signature', { method: 'DELETE' }); setMsg('Signature removed'); sig.reload(); } catch (e) { setErr(e); } };
-  return <Panel title="My signature">
+  const { hash } = useLocation(); const here = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (hash === '#my-signature' && sig.data !== undefined) setTimeout(() => here.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }, [hash, sig.data]);
+  return <div id="my-signature" ref={here} className={hash === '#my-signature' ? 'spotlight' : undefined}><Panel title="My signature">
     <NameEditor />
+    {!(cur?.signature_image && cur?.auto_sign) && <div className="error-note" role="status"><strong>Action needed:</strong> adopt your signature with “Apply my signature automatically” on. Agreements you send carry it already, so the client only signs their part — until then they cannot be sent.</div>}
     <p className="muted small">Your signature as the agent who closes the deal. When automatic signing is on, it is applied to the service agreement of every client assigned to you the moment the client signs, dated that day — no countersigning needed.</p>
     {cur?.signature_image ? <div className="stack">
       <div className="row"><div className="mysig-preview"><img src={cur.signature_image} alt={`Adopted signature of ${cur.signature_name}`} /></div>
@@ -114,7 +118,7 @@ function MySignature() {
     {msg && <small className="ok-text" role="status">{msg}</small>}<ErrorNote error={err ?? sig.error} />
     {open && me && <SignatureManager defaultName={me.user.display_name} lockName title="Adopt my signature" busy={busy}
       onAdopt={(a) => save({ signature_name: a.name, signature_image: a.image, initials_image: a.initialsImage, style: a.style, auto_sign: autoOn }, autoOn ? 'Signature adopted — it is applied automatically to your clients\u2019 agreements' : 'Signature adopted')} onCancel={() => setOpen(false)} />}
-  </Panel>;
+  </Panel></div>;
 }
 
 /** Your name as it appears everywhere (agreements, emails, assignments). The login username stays the same. */

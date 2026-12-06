@@ -61,6 +61,12 @@ export function Stat({ label, value, hint, tone }: { label: string; value: React
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   const e = error as ApiError;
+  if (e.code === 'agent_signature_required') {   // only the client signs: say who must adopt a signature, and link to where
+    const d = (e.details ?? {}) as { agent_name?: string; is_me?: boolean };
+    return <div className="error-note" role="alert"><strong>{e.message}</strong>
+      <p className="row wrap"><a className="btn sm btn-gold" href="/account#my-signature">{d.is_me ? 'Adopt my signature now →' : 'Open My Account → My signature →'}</a>
+        {!d.is_me && <small>You are signed in as someone else. {d.agent_name ?? 'The assigned agent'} signs in with their own account and adopts it there (once) — or assign the client to an agent who already has.</small>}</p></div>;
+  }
   const details = e.details && typeof e.details === 'object' ? JSON.stringify(e.details, null, 1).slice(0, 600) : '';
   return <div className="error-note" role="alert"><strong>{e.message ?? String(error)}</strong>{details && details !== '{}' && <pre>{details}</pre>}</div>;
 }

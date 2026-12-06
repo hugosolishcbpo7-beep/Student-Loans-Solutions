@@ -418,6 +418,72 @@ function Settlements({ file, run }: { file: any; run: Run }) {
  *  view the signed PDF, download it, and view the document log (every event, hash-chained). */
 const ESIGN_STATUS: Record<string, [string, any]> = { draft: ['Draft', 'muted'], sent: ['Sent', 'gold'], viewed: ['Document Opened', 'blue'], partially_signed: ['Pending', 'warn'],
   completed: ['Completed', 'ok'], declined: ['Declined', 'bad'], voided: ['Voided', 'bad'], expired: ['Expired', 'muted'] };
+/**
+ * Document log with live signing progress: where the client is (opened → consented → signature adopted → fields placed →
+ * finished → completed), every signature field of the service agreement (who signs it, signature or initials, page) with
+ * its state, and what to tell the client next. Updates live while open (event stream + a 4-second check).
+ */
+function EsignLog({ id, first, onClose, onError }: { id: string; first: any; onClose: () => void; onError: (e: unknown) => void }) {
+  const [log, setLog] = useState<any>(first);
+  const done = ['completed', 'voided', 'declined', 'expired'].includes(log.packet.status);
+  useEffect(() => {
+    let live = true;
+    const load = () => api(`/agreements/packets/${id}`).then((x) => { if (live) setLog((prev: any) => (JSON.stringify(prev) === JSON.stringify(x) ? prev : x)); }).catch((e) => { if (live) onError(e); });
+    liveSync.addEventListener('change', load);
+    const t = done ? null : setInterval(load, 4000);
+    return () => { live = false; liveSync.removeEventListener('change', load); if (t) clearInterval(t); };
+  }, [id, done]);
+  const client = log.signers.find((s: any) => s.role === 'client'); const agent = log.signers.find((s: any) => s.role === 'company');
+  const pts: any[] = log.definition?.signature_points ?? [];
+  const signedIds = new Set(log.marks.map((m: any) => m.point_id));
+  const markAt = (pid: string) => log.marks.find((m: any) => m.point_id === pid)?.signed_at;
+  const placed = new Set<string>(client?.progress?.placed ?? []);
+  const clientPts = pts.filter((p) => p.role === 'client'); const reqPts = clientPts.filter((p) => p.required);
+  const clientDone = !!client?.signed_at;
+  const reqDone = reqPts.filter((p) => signedIds.has(p.id) || (!clientDone && placed.has(p.id))).length;
+  const pct = log.packet.status === 'completed' ? 100 : reqPts.length ? Math.round((reqDone / reqPts.length) * (clientDone ? 100 : 90)) : 0;
+  const steps: [string, string | null | undefined, string?][] = [
+    ['Sent', log.packet.sent_at], ['Opened', client?.viewed_at], ['Agreed to e-sign', client?.consented_at],
+    ['Signature adopted', client?.signed_at ?? client?.progress?.adopted_at], [`Fields ${clientDone ? reqPts.length : reqDone}/${reqPts.length}`, clientDone || (reqPts.length > 0 && reqDone === reqPts.length) ? (client?.signed_at ?? client?.progress_at) : null],
+    ['Finished', client?.signed_at], ['Completed', log.packet.completed_at],
+  ];
+  const cur = steps.findIndex(([, at]) => !at);
+  const remaining = reqPts.filter((p) => !placed.has(p.id) && !signedIds.has(p.id));
+  const next = log.packet.status === 'completed' ? 'Completed — the client signed every field and your signature was applied. The signed copy was emailed to the client; Review or Download it from the Docs tab.'
+    : log.packet.status === 'declined' ? 'The client declined to sign. Ask why, then prepare a new agreement if needed.'
+    : log.packet.status === 'voided' || log.packet.status === 'expired' ? `This agreement is ${log.packet.status}. Send a new one.`
+    : clientDone ? (agent && !agent.signed_at ? `The client signed. Waiting for ${agent.name}'s signature (adopt it in My Account → My signature to apply it automatically).` : 'The client signed. Completing…')
+    : !client?.viewed_at ? 'The client has not opened the email yet. Ask them to look for “Your Electronic Signature Is Requested” from Student Loans Solutions (check spam) and press REVIEW & SIGN NOW.'
+    : !client?.consented_at ? 'The client opened the agreement. Next: tick both boxes on the Welcome page and press Begin Signing.'
+    : !client?.progress?.adopted ? 'Next: in the Signature Manager the client types or draws their signature and initials, then presses Adopt & Confirm Signature.'
+    : remaining.length ? `Next: ${remaining.length} field${remaining.length === 1 ? '' : 's'} left — ${remaining.slice(0, 3).map((p) => `${p.kind === 'initials' ? 'initials' : 'signature'} on page ${p.signature_at.page}`).join(', ')}${remaining.length > 3 ? '…' : ''}. Tell them to press Next Field and click each highlighted “Sign Here”.`
+    : 'Every field is placed. Next: the client presses Finish Document (bottom bar) to sign.';
+  const fieldState = (p: any) => {
+    if (signedIds.has(p.id)) return <span className="ok-text">✓ Signed {when(markAt(p.id))}{p.role === 'company' && agent?.evidence?.auto_applied ? ' (applied automatically)' : ''}</span>;
+    if (p.role === 'client' && placed.has(p.id)) return <span className="warn-text">● Placed — not finished yet</span>;
+    if (p.role === 'company') return <span className="muted">{log.packet.status === 'completed' ? '—' : 'Applied automatically when the client finishes'}</span>;
+    if (clientDone) return <span className="muted">— Not signed{p.required ? '' : ' (optional)'}</span>;
+    return <span className="muted">○ Waiting{p.required ? '' : ' (optional)'}</span>;
+  };
+  return <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Document log">
+    <div className="row between"><b>Document log — {log.packet.title}</b><span className="row"><span className="live-dot" title="Updates live" aria-label="Live">● Live</span><button className="btn" onClick={onClose}>Close</button></span></div>
+    <div className="esign-progress">
+      <div className="esign-ring3d" style={{ ['--p' as any]: pct }} role="img" aria-label={`${pct}% complete`}><div className="esign-ring-face"><b>{pct}%</b><small>{label(log.packet.status)}</small></div></div>
+      <ol className="esign-steps3d">{steps.map(([t, at], i) => <li key={t} className={at ? 'done' : i === cur ? 'now' : ''}><span className="esign-step-cube">{at ? '✓' : i + 1}</span><b>{t}</b><small>{at ? when(at) : i === cur ? 'in progress' : ''}</small></li>)}</ol>
+    </div>
+    <p className="esign-next" role="status">{next}</p>
+    <h4>Signature fields in the service agreement</h4>
+    <div style={{ overflow: 'auto' }}><table className="table compact"><thead><tr><th>Who signs</th><th>Field</th><th>Type</th><th className="num">Page</th><th>Status</th></tr></thead>
+      <tbody>{pts.map((p) => <tr key={p.id} className={signedIds.has(p.id) ? 'row-ok' : p.role === 'client' && placed.has(p.id) ? 'row-warn' : ''}>
+        <td>{p.role === 'company' ? (agent?.name ?? 'Agent') : (client?.name ?? 'Client')}</td><td>{p.title}{p.required ? '' : <small className="muted"> (optional)</small>}</td>
+        <td>{p.kind === 'initials' ? 'Initials' : 'Signature'}</td><td className="num">{p.signature_at?.page}</td><td>{fieldState(p)}</td></tr>)}</tbody></table></div>
+    <h4>Event log</h4>
+    <p className="small">{log.chain?.ok ? '✓ The event chain verifies: no event was changed or removed.' : '⚠ The event chain does not verify.'}</p>
+    <div style={{ overflow: 'auto' }}><table className="table compact"><thead><tr><th>When</th><th>Event</th><th>By</th></tr></thead>
+      <tbody>{[...log.events].reverse().map((e: any) => <tr key={e.seq}><td className="nowrap">{when(e.created_at)}</td><td>{label(e.event_type.replace(/\./g, '_'))}{e.detail?.point ? <small className="muted"> — {pts.find((p) => p.id === e.detail.point)?.title ?? e.detail.point}</small> : null}</td><td><small>{e.actor.startsWith('signer:') ? 'Client' : e.actor.startsWith('user:') ? (log.signers.find((s: any) => `user:${s.user_id}` === e.actor)?.name ?? 'Staff') : e.actor.replace('system:', 'System ')}</small></td></tr>)}</tbody></table></div>
+  </div>;
+}
+
 function EsignDocs({ rows, onError }: { rows: any[]; onError: (e: unknown) => void }) {
   const [log, setLog] = useState<any>(null); const [menu, setMenu] = useState<string | null>(null);
   const [review, setReview] = useState<{ title: string; id: string } | null>(null);
@@ -453,9 +519,6 @@ function EsignDocs({ rows, onError }: { rows: any[]; onError: (e: unknown) => vo
     {review && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label={`Signed document — ${review.title}`}>
       <div className="row between"><b>{review.title} — signed</b><span className="row"><button className="btn btn-gold" onClick={() => save(review)}>⭳ Download to my computer</button><button className="btn" onClick={() => setReview(null)}>Close</button></span></div>
       <div className="esign-review"><Suspense fallback={<p className="muted">Loading the signed document…</p>}><PdfPages url={`/api/agreements/packets/${review.id}/signed.pdf?inline=1`} headers={tenantHdr()} label="Signed agreement" /></Suspense></div></div>}
-    {log && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Document log"><div className="row between"><b>Document log — {log.packet.title}</b><button className="btn" onClick={() => setLog(null)}>Close</button></div>
-      <p className="small">{log.chain?.ok ? '✓ The event chain verifies: no event was changed or removed.' : '⚠ The event chain does not verify.'}</p>
-      <div style={{ overflow: 'auto' }}><table className="table compact"><thead><tr><th>When</th><th>Event</th><th>By</th></tr></thead>
-        <tbody>{log.events.map((e: any) => <tr key={e.seq}><td className="nowrap">{when(e.created_at)}</td><td>{label(e.event_type.replace(/\./g, '_'))}</td><td><small>{e.actor.startsWith('signer:') ? 'Client' : e.actor.startsWith('user:') ? (log.signers.find((s: any) => `user:${s.user_id}` === e.actor)?.name ?? 'Staff') : e.actor.replace('system:', 'System ')}</small></td></tr>)}</tbody></table></div></div>}
+    {log && <EsignLog id={log.packet.id} first={log} onClose={() => setLog(null)} onError={onError} />}
   </>;
 }

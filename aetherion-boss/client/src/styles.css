@@ -179,6 +179,36 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .sign-avatar { width: 44px; height: 44px; border-radius: 50%; background: #1f4f9c; color: #fff; display: grid; place-items: center; font-weight: 700; flex: none; }
 .sign-expires { color: #1a2340; margin: 0; } .sign-doc-title { margin: 0; }
 .sign-consent { border: 2px solid #8c5bb0; border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; font-size: 14px; color: #3a4466; }
+/* Document log: live signing progress — 3D ring and step cubes (blueprint visual language: navy glass, gold, cyan). */
+.pdf-modal:has(.esign-progress) { overflow-y: auto; }
+.pdf-modal:has(.esign-progress) > * { flex-shrink: 0; }
+.warn-text { color: var(--warn); }
+.live-dot { color: var(--ok); font-size: 12px; font-weight: 700; letter-spacing: .08em; animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .35; } }
+.esign-progress { display: flex; align-items: center; gap: 26px; padding: 14px 10px 6px; perspective: 900px; flex-wrap: wrap; }
+.esign-ring3d { --p: 0; width: 132px; height: 132px; border-radius: 50%; flex: 0 0 auto; position: relative; transform: rotateX(18deg) rotateY(-14deg); transform-style: preserve-3d;
+  background: conic-gradient(var(--ok) calc(var(--p) * 1%), rgba(40, 224, 255, .14) 0); box-shadow: 0 18px 30px rgba(0, 0, 0, .55), inset 0 0 0 2px rgba(212, 167, 58, .45), 0 0 26px rgba(57, 230, 161, calc(var(--p) * .005));
+  transition: background 1s ease, box-shadow 1s ease; animation: ring-float 5s ease-in-out infinite; }
+@keyframes ring-float { 50% { transform: rotateX(10deg) rotateY(12deg) translateZ(6px); } }
+.esign-ring-face { position: absolute; inset: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #18284f, #060c1e 70%); display: grid; place-content: center; text-align: center;
+  transform: translateZ(18px); box-shadow: inset 0 4px 10px rgba(255, 255, 255, .08), inset 0 -8px 14px rgba(0, 0, 0, .6); }
+.esign-ring-face b { font-size: 28px; color: var(--gold-hi); text-shadow: 0 2px 8px rgba(212, 167, 58, .5); } .esign-ring-face small { color: var(--muted); font-size: 11px; text-transform: capitalize; }
+.esign-steps3d { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; margin: 0; padding: 0; flex: 1; transform-style: preserve-3d; }
+.esign-steps3d li { display: grid; justify-items: center; gap: 4px; min-width: 92px; padding: 10px 8px; border-radius: 12px; text-align: center; font-size: 12px;
+  background: linear-gradient(160deg, rgba(24, 40, 80, .9), rgba(8, 14, 32, .95)); border: 1px solid rgba(139, 154, 192, .25);
+  transform: rotateX(14deg); box-shadow: 0 10px 0 -4px rgba(0, 0, 0, .55), 0 14px 22px rgba(0, 0, 0, .4); transition: transform .35s ease, box-shadow .35s ease, border-color .35s; }
+.esign-steps3d li small { color: var(--muted); font-size: 10px; min-height: 12px; }
+.esign-step-cube { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; color: #9fb0d8; background: linear-gradient(145deg, #22325c, #0b1430);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .12), 0 5px 0 #050a18, 0 8px 12px rgba(0, 0, 0, .5); }
+.esign-steps3d li.done { border-color: rgba(57, 230, 161, .55); }
+.esign-steps3d li.done .esign-step-cube { color: #04261a; background: linear-gradient(145deg, #7dffc9, #1fbf7f); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .5), 0 5px 0 #0d6b46, 0 8px 16px rgba(57, 230, 161, .35); }
+.esign-steps3d li.now { border-color: var(--gold); transform: rotateX(0) translateY(-6px) translateZ(20px); box-shadow: 0 14px 0 -4px rgba(0, 0, 0, .55), 0 18px 30px rgba(212, 167, 58, .25); }
+.esign-steps3d li.now .esign-step-cube { color: #2a1a00; background: linear-gradient(145deg, var(--gold-hi), var(--gold)); animation: cube-bob 1.4s ease-in-out infinite; }
+@keyframes cube-bob { 50% { transform: translateY(-3px) rotateY(18deg); } }
+.esign-next { margin: 4px 0 0; padding: 10px 14px; border-radius: 10px; border-left: 4px solid var(--gold); background: rgba(212, 167, 58, .08); font-size: 14px; }
+tr.row-ok td { background: rgba(57, 230, 161, .06); } tr.row-warn td { background: rgba(255, 181, 71, .07); }
+.spotlight > .panel, .spotlight > section { box-shadow: 0 0 0 2px var(--gold), 0 0 30px rgba(212, 167, 58, .3); }
+@media (prefers-reduced-motion: reduce) { .esign-ring3d, .esign-steps3d li.now .esign-step-cube, .live-dot { animation: none; } }
 .esign-review { flex: 1; min-height: 0; overflow: auto; max-height: calc(100vh - 140px); background: #e9ecf3; padding: 10px; border-radius: 8px; }
 .sign-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 14px 0; }
 .sign-save .btn { text-decoration: none; }

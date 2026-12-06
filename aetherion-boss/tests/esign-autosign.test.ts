@@ -59,9 +59,18 @@ describe('Automatic agent signature and signing dates', () => {
       expect(view.company).toMatchObject({ name: me.display_name, auto: true });
       expect(view.signing_date).toBe(signingDate());
       await request(ctx.app).post(`/api/sign/${token}/consent`).send({ agree_electronic_records: true, acknowledge_disclosures: true }).expect(200);
+      // live progress for the agent: signature adopted, two fields placed (an unknown id is ignored); nothing is signed by it
+      await request(ctx.app).post(`/api/sign/${token}/progress`).send({ adopted: true, placed: [view.points[0].id, view.points[1].id, 'not-a-field'] }).expect(200);
+      const mid = (await admin.get(`/api/agreements/packets/${pk.id}`).expect(200)).body;
+      const cs = mid.signers.find((x: any) => x.role === 'client');
+      expect(cs.progress).toMatchObject({ adopted: true, placed: [view.points[0].id, view.points[1].id] }); expect(cs.progress.adopted_at).toBeTruthy();
+      expect(mid.marks).toHaveLength(0);
+      expect((await admin.get('/api/agreements/notifications').expect(200)).body.find((n: any) => n.id === pk.id)).toMatchObject({ kind: 'opened', lead_id: lead.id });
       const done = (await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: name, signature_image: PNG, points: view.points.map((p: any) => p.id) }).expect(200)).body;
       expect(done.status).toBe('completed');   // no countersign step: the agent's signature was applied with the client's
       expect(done.copyToken).toBeUndefined();
+      expect((await admin.get('/api/agreements/notifications').expect(200)).body.find((n: any) => n.id === pk.id)).toMatchObject({ kind: 'completed', status: 'completed' });
+      expect((await request(ctx.app).post(`/api/sign/${token}/progress`).send({ adopted: true, placed: [] }).expect(200)).body).toEqual({ ok: false });   // signed: no more progress
       expect(done.copy_path).toMatch(/^\/sign\/copy\/[A-Za-z0-9_-]{30,}$/);   // download right away on the completed page
       const now = await request(ctx.app).get(`/api${done.copy_path}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
       expect((now.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');

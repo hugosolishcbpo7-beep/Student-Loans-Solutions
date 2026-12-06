@@ -436,6 +436,24 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
   });
 }
 
+const progressIn = z.object({ adopted: z.boolean(), placed: z.array(z.string().max(80)).max(200) }).strict();
+/** Live progress from the signing page (signature adopted, fields placed), so staff can guide the client to finish.
+ *  Guidance only — not evidence and not a signature: nothing is signed until Finish Document. */
+export async function signerProgress(tok: { signerId: string; packetId: string; tenantId: string }, body: unknown) {
+  const b = progressIn.parse(body);
+  return withTenant(tok.tenantId, async (db) => {
+    const { pk, def, signers } = await packetContext(db, tok.packetId);
+    const me = signers.find((s) => s.id === tok.signerId);
+    if (!me || me.signed_at || !['sent', 'viewed', 'partially_signed'].includes(pk.status)) return { ok: false };
+    const mine = new Set(def.signature_points.filter((x) => x.role === me.role).map((x) => x.id));
+    const placed = [...new Set(b.placed)].filter((id) => mine.has(id));
+    const prev = me.progress ?? {};
+    const progress = { adopted: b.adopted, adopted_at: b.adopted ? (prev.adopted_at ?? new Date().toISOString()) : null, placed };
+    await db.query(`UPDATE agreement_signers SET progress = $2, progress_at = now() WHERE id = $1`, [me.id, JSON.stringify(progress)]);
+    return { ok: true };
+  });
+}
+
 const declineIn = z.object({ reason: z.string().trim().max(1000).optional() }).strict();
 /** The client declines to sign. Under the packet lock: refused once signed, completed, voided or expired. */
 export async function signerDecline(tok: { signerId: string; packetId: string; tenantId: string }, body: unknown, ev: { ip: string; ua: string }) {

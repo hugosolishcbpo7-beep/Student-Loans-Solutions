@@ -34,6 +34,14 @@ export default function Sign() {
   const scroller = useRef<HTMLDivElement>(null);
   const load = () => api(`/sign/${token}`).then(setD).catch(setErr);
   useEffect(() => { load(); }, [token]);
+  // live progress for the agent (signature adopted, fields placed) so they can guide the client; nothing is signed by this
+  const signing = !!d && d.signer.consented && !d.signer.signed_at && !done;
+  const placedIds = Object.keys(placed).filter((k) => placed[k]).sort().join(',');
+  useEffect(() => {
+    if (!signing) return;
+    const t = setTimeout(() => { api(`/sign/${token}/progress`, { body: { adopted: !!adopted, placed: placedIds ? placedIds.split(',') : [] } }).catch(() => undefined); }, 700);
+    return () => clearTimeout(t);
+  }, [signing, !!adopted, placedIds, token]);
 
   const points: Point[] = d?.points ?? [];
   const required = points.filter((p) => p.required); const optional = points.filter((p) => !p.required);

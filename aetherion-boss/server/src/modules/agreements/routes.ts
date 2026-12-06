@@ -15,7 +15,7 @@ import { loadSlfTemplateAssets } from './service.js';
 import { createDraft, publish, getLayout, layoutFields } from '../designer/service.js';
 import {
   packetInput, createPacket, sendPacket, voidPacket, countersign, packetContext, verifyEvents,
-  resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, AGREEMENT_STATUS_LABEL, resolveCopyToken, clientCopy,
+  resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, signerProgress, AGREEMENT_STATUS_LABEL, resolveCopyToken, clientCopy,
 } from './service.js';
 import { kickDelivery } from '../../ops/delivery.js';
 import { bus } from '../../events/bus.js';
@@ -319,6 +319,19 @@ agreementsRouter.get('/agreements/packets/:id', requirePerm('agreements.read'), 
     };
   }));
 }));
+/** E-sign news for the notification bell: agreements the client completed, declined or opened recently, and agreements
+ *  that could not be sent because the signing agent has not adopted a signature. */
+agreementsRouter.get('/agreements/notifications', requirePerm('agreements.read'), ah(async (req, res) => {
+  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
+    `SELECT p.id, p.title, p.lead_id, p.status,
+            CASE WHEN p.status = 'completed' THEN 'completed' WHEN p.status = 'declined' THEN 'declined' ELSE 'opened' END kind,
+            coalesce(p.completed_at, p.declined_at, c.viewed_at) at
+       FROM agreement_packets p JOIN agreement_signers c ON c.packet_id = p.id AND c.role = 'client'
+      WHERE (p.status = 'completed' AND p.completed_at > now() - interval '3 days')
+         OR (p.status = 'declined' AND p.declined_at > now() - interval '7 days')
+         OR (p.status IN ('viewed', 'partially_signed') AND c.signed_at IS NULL AND c.viewed_at > now() - interval '2 days')
+      ORDER BY 6 DESC LIMIT 15`)).rows));
+}));
 agreementsRouter.post('/agreements/packets/:id/send', requirePerm('agreements.send'), ah(async (req, res) => {
   const base = publicBaseUrl(req);
   const r = await withTenant(req.principal!.tenantId!, (db) => sendPacket(db, req.principal!, req.params.id, base));
@@ -392,4 +405,5 @@ signRouter.get('/copy/:token/document.pdf', ah(async (req, res) => {
   res.setHeader('Content-Disposition', pdfDisposition(req, name));
   res.type('application/pdf').send(buf);
 }));
+signRouter.post('/:token/progress', ah(async (req, res) => { const tok = await tokenOf(req); announceSigner(res, tok, 'progress'); res.json(await signerProgress(tok, req.body)); }));
 signRouter.post('/:token/decline', ah(async (req, res) => { const tok = await tokenOf(req); announceSigner(res, tok, 'declined'); res.json(await signerDecline(tok, req.body, ev(req))); }));

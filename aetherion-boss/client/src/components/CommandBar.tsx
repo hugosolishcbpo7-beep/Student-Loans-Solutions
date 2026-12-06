@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, when } from '../api';
 import { useApp } from '../state';
+import { liveSync } from '../live';
 import { Badge } from './ui';
 
 export interface NavEntry { to: string; label: string; group: string }
@@ -61,17 +62,32 @@ export function CommandPalette({ entries }: { entries: NavEntry[] }) {
 }
 
 export function NotificationBell() {
-  const { tenantId, me, events } = useApp(); const nav = useNavigate();
+  const { tenantId, me, events, can } = useApp(); const nav = useNavigate();
   const [open, setOpen] = useState(false); const [data, setData] = useState<any>(null);
-  const load = () => api('/mission/executive').then(setData).catch(() => setData(null));
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [tenantId]);  
-  useEffect(() => { if (events[0]?.type?.startsWith('security') || events[0]?.type?.startsWith('approval')) load(); }, [events[0]?.id]);  
-  const items = data ? [
-    ...data.approvals.map((a: any) => ({ tone: 'warn', kind: 'Approval', text: a.summary, at: a.created_at, to: `/approvals?focus=${a.id}` })),
-    ...(data.bpo.breached ? [{ tone: 'bad', kind: 'SLA', text: `${data.bpo.breached} BPO item(s) past their SLA`, to: '/bpo' }] : []),
-    ...(data.sec.critical_24h ? [{ tone: 'bad', kind: 'Security', text: `${data.sec.critical_24h} critical security event(s) in 24 h`, to: '/sentinel' }] : []),
-    ...data.posture.controls.filter((c: any) => c.ok === false).map((c: any) => ({ tone: 'warn', kind: 'Sentinel', text: `${c.label}: ${c.detail}`, to: '/sentinel' })),
-  ] : [];
+  const [sig, setSig] = useState<any>(undefined); const [esign, setEsign] = useState<any[]>([]);
+  // each source loads on its own, so one unavailable source never empties the bell
+  const loadEsign = () => {
+    if (can('agreements.send')) api('/auth/signature').then(setSig).catch(() => setSig(undefined));
+    if (can('agreements.read')) api<any[]>('/agreements/notifications').then(setEsign).catch(() => setEsign([]));
+  };
+  const load = () => { api('/mission/executive').then(setData).catch(() => setData(null)); loadEsign(); };
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [tenantId, me?.user.id]);
+  useEffect(() => { if (events[0]?.type?.startsWith('security') || events[0]?.type?.startsWith('approval')) load(); }, [events[0]?.id]);
+  // e-sign news (client opened / completed / declined, signature adopted) arrives with the whole-system sync, already debounced
+  useEffect(() => { const h = () => loadEsign(); liveSync.addEventListener('change', h); return () => liveSync.removeEventListener('change', h); }, [tenantId, me?.user.id]);
+  const ESIGN: Record<string, [string, string]> = { completed: ['ok', 'Completed — the client signed'], declined: ['bad', 'Declined by the client'], opened: ['blue', 'The client opened it and is signing'] };
+  const items = [
+    // only the client signs: the agent's adopted signature (automatic) must be in place before agreements can be sent
+    ...(sig !== undefined && !(sig?.signature_image && sig?.auto_sign) ? [{ tone: 'bad', kind: 'Action needed', to: '/account#my-signature',
+      text: sig?.signature_image ? 'Turn on "Apply my signature automatically" so your signature is placed on every service agreement you send.' : 'Adopt your signature: it is placed automatically on every service agreement you send, so the client only signs their part.' }] : []),
+    ...esign.filter((e) => ESIGN[e.kind]).map((e) => ({ tone: ESIGN[e.kind][0], kind: 'E-sign', text: `${ESIGN[e.kind][1]}: ${e.title}`, at: e.at, to: e.lead_id ? `/crm/clients/${e.lead_id}?tab=docs` : '/agreements' })),
+    ...(data ? [
+      ...data.approvals.map((a: any) => ({ tone: 'warn', kind: 'Approval', text: a.summary, at: a.created_at, to: `/approvals?focus=${a.id}` })),
+      ...(data.bpo.breached ? [{ tone: 'bad', kind: 'SLA', text: `${data.bpo.breached} BPO item(s) past their SLA`, to: '/bpo' }] : []),
+      ...(data.sec.critical_24h ? [{ tone: 'bad', kind: 'Security', text: `${data.sec.critical_24h} critical security event(s) in 24 h`, to: '/sentinel' }] : []),
+      ...data.posture.controls.filter((c: any) => c.ok === false).map((c: any) => ({ tone: 'warn', kind: 'Sentinel', text: `${c.label}: ${c.detail}`, to: '/sentinel' })),
+    ] : []),
+  ];
   if (!me) return null;
   return (
     <div className="bell-wrap">
