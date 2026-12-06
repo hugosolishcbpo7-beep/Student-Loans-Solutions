@@ -94,9 +94,11 @@ function MySignature() {
   const saveEmail = async () => { setErr(null); setMsg(''); try { await api('/auth/email-signature', { method: 'PUT', body: { email_signature: emailText } }); setEmailSig(null); setMsg('Email signature saved'); sig.reload(); } catch (e) { setErr(e); } };
   const remove = async () => { if (!window.confirm('Remove your adopted signature? Agreements for your clients will then need your countersignature in the Agreement Center.')) return; try { await api('/auth/signature', { method: 'DELETE' }); setMsg('Signature removed'); sig.reload(); } catch (e) { setErr(e); } };
   return <Panel title="My signature">
+    <NameEditor />
     <p className="muted small">Your signature as the agent who closes the deal. When automatic signing is on, it is applied to the service agreement of every client assigned to you the moment the client signs, dated that day — no countersigning needed.</p>
     {cur?.signature_image ? <div className="stack">
-      <div className="mysig-preview"><img src={cur.signature_image} alt={`Adopted signature of ${cur.signature_name}`} /></div>
+      <div className="row"><div className="mysig-preview"><img src={cur.signature_image} alt={`Adopted signature of ${cur.signature_name}`} /></div>
+        {cur.initials_image && <div className="mysig-preview ini"><img src={cur.initials_image} alt="Adopted initials" /></div>}</div>
       <small className="muted">Adopted {when(cur.adopted_at)} · {cur.style === 'drawn' ? 'drawn' : 'typed'}{cur.auto_sign ? ` · automatic signing authorized ${when(cur.auto_sign_authorized_at)}` : ' · automatic signing off'}</small>
       <label className="check"><input type="checkbox" checked={autoOn} onChange={(e) => setAuto(e.target.checked)} /> Apply my signature automatically to the agreements of clients assigned to me</label>
       <div className="row"><button className="btn sm" onClick={() => setOpen(true)}>Change signature</button>
@@ -111,6 +113,24 @@ function MySignature() {
     <div className="row"><button className="btn sm" disabled={emailSig === null} onClick={saveEmail}>Save email signature</button></div>
     {msg && <small className="ok-text" role="status">{msg}</small>}<ErrorNote error={err ?? sig.error} />
     {open && me && <SignatureManager defaultName={me.user.display_name} lockName title="Adopt my signature" busy={busy}
-      onAdopt={(a) => save({ signature_name: a.name, signature_image: a.image, style: a.style, auto_sign: autoOn }, autoOn ? 'Signature adopted — it is applied automatically to your clients\u2019 agreements' : 'Signature adopted')} onCancel={() => setOpen(false)} />}
+      onAdopt={(a) => save({ signature_name: a.name, signature_image: a.image, initials_image: a.initialsImage, style: a.style, auto_sign: autoOn }, autoOn ? 'Signature adopted — it is applied automatically to your clients\u2019 agreements' : 'Signature adopted')} onCancel={() => setOpen(false)} />}
   </Panel>;
+}
+
+/** Your name as it appears everywhere (agreements, emails, assignments). The login username stays the same. */
+function NameEditor() {
+  const { me, refresh } = useApp();
+  const [name, setName] = useState<string | null>(null); const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
+  const cur = me?.user.display_name ?? '';
+  const val = name ?? cur;
+  const save = async () => {
+    if (val.trim() !== cur && !window.confirm(`Show your name as “${val.trim()}” everywhere in the system? Your adopted signature is tied to your name, so you will adopt it again.`)) return;
+    setErr(null); setMsg('');
+    try { await api('/auth/profile', { method: 'PUT', body: { display_name: val.trim() } }); setName(null); setMsg('Name saved'); await refresh(); } catch (e) { setErr(e); }
+  };
+  return <div className="stack">
+    <label className="field"><span>Your name (shown on agreements, emails and assignments)</span><input aria-label="Your name" value={val} onChange={(e) => setName(e.target.value)} /></label>
+    <div className="row"><button className="btn sm" disabled={name === null || val.trim().length < 2 || val.trim() === cur} onClick={save}>Save name</button>{msg && <small className="ok-text" role="status">{msg}</small>}</div>
+    <ErrorNote error={err} />
+  </div>;
 }

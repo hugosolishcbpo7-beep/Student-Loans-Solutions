@@ -29,6 +29,7 @@ const Documents = lazy(() => import('./pages/Documents'));
 const Approvals = lazy(() => import('./pages/Approvals'));
 const Agreements = lazy(() => import('./pages/Agreements'));
 const Sign = lazy(() => import('./pages/Sign'));
+const SignedCopy = lazy(() => import('./pages/Sign').then((m) => ({ default: m.SignedCopy })));
 const Workforce = lazy(() => import('./pages/Workforce'));
 const Cases = lazy(() => import('./pages/Cases'));
 const ClientFile = lazy(() => import('./pages/ClientFile'));
@@ -307,7 +308,7 @@ function Root() {
   const path = window.location.pathname;
   if (path === '/reset-password') return <ResetPassword />;
   if (path.startsWith('/sign/') || path.startsWith('/portal/activate/') || path.startsWith('/verify/'))
-    return <Suspense fallback={null}><Routes><Route path="/sign/:token" element={<Sign />} /><Route path="/portal/activate/:token" element={<ActivatePortal />} /><Route path="/verify/:serial" element={<VerifyCertificate />} /></Routes></Suspense>;
+    return <Suspense fallback={null}><Routes><Route path="/sign/copy/:token" element={<SignedCopy />} /><Route path="/sign/:token" element={<Sign />} /><Route path="/portal/activate/:token" element={<ActivatePortal />} /><Route path="/verify/:serial" element={<VerifyCertificate />} /></Routes></Suspense>;
   if (loading) return <div className="loading"><Glyph3D kind="emblem" size={110} /></div>;
   if (!me || !me.mfa_verified) return <Login />;
   const perms = new Set(me.permissions);

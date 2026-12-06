@@ -108,7 +108,7 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     expect(d.body.marks.length).toBe(11);                  // 10 required client points + agent
     expect(d.body.chain.ok).toBe(true);
     expect(d.body.events.map((e: any) => e.event_type)).toEqual(expect.arrayContaining(['packet.created', 'link.issued', 'document.viewed', 'consent.given', 'signature.applied', 'packet.completed']));
-    expect(d.body.events.at(-1).document_sha256).toBe(done.body.signed_sha256);
+    expect(d.body.events.find((e: any) => e.event_type === 'packet.completed').document_sha256).toBe(done.body.signed_sha256);   // (a copy.issued event may follow)
     void adminId;
   });
   it('event chain is append-only and tampering is detected', async () => {

@@ -20,9 +20,12 @@ import { encrypt, decrypt, randomToken, sha256 } from '../../sentinel/crypto.js'
 import { config, ROOT } from '../../config.js';
 import { storeDocument, readDocument, removeDocumentIfUnused } from '../documents/store.js';
 import { stampAgreement, maskValue, type TemplateDef, type StampSig } from './pdf.js';
+import { signingRequestEmail, signedCopyEmail, COMPANY } from './emails.js';
 import type { Principal } from '../../auth/service.js';
 
 export const LINK_TTL_DAYS = 7;
+export const COPY_TTL_DAYS = 30;
+const timeOf = (d: Date | string) => new Intl.DateTimeFormat('en-US', { timeZone: config.REPORTING_TIMEZONE, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(d));
 /** Dates on agreements are the business's calendar day (REPORTING_TIMEZONE, Pacific by default), US format. */
 export const signingDate = (d: Date | string = new Date()) => new Intl.DateTimeFormat('en-US', { timeZone: config.REPORTING_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d));
 /** Fields that carry the agreement's date: filled with the day the client signs. */
@@ -273,22 +276,20 @@ export async function sendPacket(db: Db, p: Principal, packetId: string, baseUrl
   // signed off by the closer (the agent the client is assigned to): their email signature from My Account, or their name
   const agent = signers.find((s) => s.role === 'company');
   const emailSig: string | null | undefined = agent ? (await db.query(`SELECT email_signature FROM packet_agent_signature($1)`, [packetId])).rows[0]?.email_signature : null;
-  const closing = emailSig?.trim() ? emailSig.trim().split(/\r?\n/) : agent ? [agent.name, 'Student Loans Solutions'] : ['Student Loans Solutions'];
-  const body = [
-    `Hello ${client.name},`, '',
-    `Student Loans Solutions has prepared your agreement "${pk.title}" for your review and electronic signature.`, '',
-    `Review and sign securely here (no account or password needed):`, link, '',
-    `This personal link expires on ${expires} and can be used only by you. Do not forward it.`,
-    `You will be asked to agree to electronic records before signing, and you may download a copy of the signed agreement.`, '',
-    'Sincerely,', ...closing,
-  ].join('\n');
-  await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, delivery_status, packet_id, lead_id, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [pk.tenant_id, client.email ? 'email' : 'sms', recipient, `Please review and sign: ${pk.title}`, encrypt(body, `outbox:${recipient}`), delivery, packetId, pk.lead_id, p.userId]);
+  const closing = closingFor(agent, emailSig);
+  const signerCount = signers.filter((s) => s.role !== 'company').length;
+  const mail = signingRequestEmail({ clientName: client.name, title: pk.title, link, expires, signerNo: 1, signerCount, closing, agentName: agent?.name ?? COMPANY.name, recipient: client.email ?? recipient });
+  await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, body_html_enc, delivery_status, packet_id, lead_id, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [pk.tenant_id, client.email ? 'email' : 'sms', recipient, mail.subject, encrypt(mail.text, `outbox:${recipient}`), encrypt(mail.html, `outbox-html:${recipient}`), delivery, packetId, pk.lead_id, p.userId]);
   await db.query(`UPDATE agreement_packets SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = coalesce(sent_at, now()) WHERE id = $1`, [packetId]);
   await appendEvent(db, pk.tenant_id, packetId, { type: 'link.issued', actor: `user:${p.userId}`, signerId: client.id, detail: { expires_days: LINK_TTL_DAYS, delivery }, documentSha256: t.source_sha256 });
   await syncLeadAgreement(db, packetId);
   return { signing_link: link, expires_in_days: LINK_TTL_DAYS, delivery, recipient };
 }
+
+/** The closing of emails to a client: the assigned agent's email signature (My Account), else their name and the company. */
+const closingFor = (agent: { name: string } | undefined, emailSig?: string | null) =>
+  emailSig?.trim() ? emailSig.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : agent ? [agent.name, COMPANY.name] : [COMPANY.name];
 
 // ───────────── public signer flow (token only, no session) ─────────────
 export async function resolveSignerToken(token: string) {
@@ -312,14 +313,15 @@ export async function signerView(tok: { signerId: string; packetId: string; tena
     const company = (await db.query(`SELECT name FROM businesses WHERE id = $1`, [pk.business_id])).rows[0];
     const agentSigner = signers.find((s) => s.role === 'company');
     const auto = agentSigner ? (await db.query(`SELECT auto_sign FROM packet_agent_signature($1)`, [pk.id])).rows[0]?.auto_sign === true : false;
-    const companyView = agentSigner ? { name: agentSigner.name, signed: !!agentSigner.signed_at, auto, points: def.signature_points.filter((x) => x.role === 'company').map((x) => ({ id: x.id, title: x.title, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at })) } : null;
+    const companyView = agentSigner ? { name: agentSigner.name, signed: !!agentSigner.signed_at, auto, points: def.signature_points.filter((x) => x.role === 'company').map((x) => ({ id: x.id, kind: x.kind ?? 'signature', title: x.title, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at })) } : null;
     return {
       packet: { id: pk.id, title: pk.title, status: pk.status, snapshot_sha256: pk.snapshot_sha256, completed_at: pk.completed_at },
       business: company?.name ?? null,
       template: { name: t.name, version: t.version, source_sha256: t.source_sha256, pages: def.pages },
-      signer: { name: me.name, status: me.status, consented: !!me.consented_at, signed_at: me.signed_at },
+      signer: { name: me.name, status: me.status, consented: !!me.consented_at, signed_at: me.signed_at, expires_at: me.token_expires_at ? `${signingDate(me.token_expires_at)} ${timeOf(me.token_expires_at)}` : null },
+      sender: { name: agentSigner?.name ?? COMPANY.name, company: company?.name ?? COMPANY.name, contact: `${COMPANY.phone} · ${COMPANY.email}` },
       disclosures: t.disclosures, consent_text: ESIGN_CONSENT,
-      points: def.signature_points.filter((x) => x.role === 'client').map((x) => ({ id: x.id, title: x.title, required: x.required, note: x.note, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at, signed: marks.some((m) => m.point_id === x.id) })),
+      points: def.signature_points.filter((x) => x.role === 'client').map((x) => ({ id: x.id, kind: x.kind ?? 'signature', title: x.title, required: x.required, note: x.note, page: x.signature_at.page, at: x.signature_at, date_at: x.date_at, signed: marks.some((m) => m.point_id === x.id) })),
       // the agent's signature: applied automatically when the client signs (adopted signature + standing authorization)
       company: companyView,
       signing_date: signingDate(),
@@ -355,12 +357,15 @@ export async function signerConsent(tok: { signerId: string; packetId: string; t
   });
 }
 
+const pngImage = (what: string) => z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).max(300_000)
+  .refine((v) => { const b = Buffer.from(v.slice(v.indexOf(',') + 1), 'base64'); return b.length >= 67 && b.length <= 200_000 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); },
+    `The ${what} image must be a PNG of at most 200 KB`);
 const signIn = z.object({
   intent: z.literal(true),
   signature_name: z.string().min(2).max(120),
-  signature_image: z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).max(300_000)
-    .refine((v) => { const b = Buffer.from(v.slice(v.indexOf(',') + 1), 'base64'); return b.length >= 67 && b.length <= 200_000 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); },
-      'The signature image must be a PNG of at most 200 KB').optional(),
+  signature_image: pngImage('signature').optional(),
+  /** Adopted initials, for "Initial Here" fields (required when one of the signed points is an initials field). */
+  initials_image: pngImage('initials').optional(),
   points: z.array(z.string()).min(1),
 });
 
@@ -393,9 +398,11 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
     if (me.signed_at) throw new AppError(409, 'already_signed', 'Already signed');
     const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
     if (norm(b.signature_name) !== norm(me.name)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as shown: ${me.name}`);
+    const { def } = await packetContext(db, tok.packetId);
+    if (!b.initials_image && def.signature_points.some((x) => b.points.includes(x.id) && x.kind === 'initials')) throw new AppError(400, 'initials_required', 'Adopt your initials to complete the "Initial Here" fields');
     await applyMarks(db, tok.tenantId, tok.packetId, me, b.points, `signer:${me.id}`, { ip: ev.ip });
-    await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), signature_name = $2, signature_image = $3, token_revoked_at = now(), evidence = evidence || $4 WHERE id = $1`,
-      [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' })]);
+    await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), signature_name = $2, signature_image = $3, initials_image = $5, token_revoked_at = now(), evidence = evidence || $4 WHERE id = $1`,
+      [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' }), b.initials_image ?? null]);
     await db.query(`UPDATE agreement_packets SET status = 'partially_signed' WHERE id = $1 AND status IN ('sent','viewed')`, [pk.id]);
     await autoApplyAgentSignature(db, tok.tenantId, tok.packetId);
     const r = await finalizeIfComplete(db, tok.packetId);
@@ -457,8 +464,8 @@ async function autoApplyAgentSignature(db: Db, tenantId: string, packetId: strin
   const points = def.signature_points.filter((x) => x.role === 'company').map((x) => x.id);
   if (!points.length) return false;
   await applyMarks(db, tenantId, packetId, agent, points, `user:${agent.user_id}`, { auto_applied: true, authorized_at: sig.auto_sign_authorized_at });
-  await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3,
-      evidence = evidence || $4 WHERE id = $1`, [agent.id, sig.signature_name, sig.signature_image, JSON.stringify({ auto_applied: true, adopted_at: sig.adopted_at, auto_sign_authorized_at: sig.auto_sign_authorized_at })]);
+  await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3, initials_image = $5,
+      evidence = evidence || $4 WHERE id = $1`, [agent.id, sig.signature_name, sig.signature_image, JSON.stringify({ auto_applied: true, adopted_at: sig.adopted_at, auto_sign_authorized_at: sig.auto_sign_authorized_at }), sig.initials_image ?? null]);
   await appendEvent(db, tenantId, packetId, { type: 'signature.auto_applied', actor: `user:${agent.user_id}`, signerId: agent.id, detail: { points, authorized_at: sig.auto_sign_authorized_at }, documentSha256: t.source_sha256 });
   return true;
 }
@@ -478,17 +485,23 @@ export async function countersign(db: Db, p: Principal, packetId: string, body: 
   const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
   if (!account || norm(b.signature_name) !== norm(account.display_name)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${account?.display_name ?? ''}`);
   await applyMarks(db, pk.tenant_id, packetId, me, b.points, `user:${p.userId}`, {});
-  await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3 WHERE id = $1`, [me.id, b.signature_name.trim(), b.signature_image ?? null]);
+  await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3, initials_image = $4 WHERE id = $1`, [me.id, b.signature_name.trim(), b.signature_image ?? null, b.initials_image ?? null]);
   const r = await finalizeIfComplete(db, packetId);
   await syncLeadAgreement(db, packetId);
   return r;
 }
 
-async function finalizeIfComplete(db: Db, packetId: string) {
+/** The signed agreement: values (dated the day the client signed), every signature / initials with its date, and the
+ *  Certificate of Completion. `maskSensitive` gives the client's emailed copy (SSN, card, ID and FSA password masked);
+ *  the legal copy kept on the client's file is unmasked. */
+async function renderSigned(db: Db, packetId: string, maskSensitive: boolean) {
   const { pk, t, def, payload, signers, marks } = await packetContext(db, packetId);
-  if (!signers.every((s) => s.signed_at)) return { status: 'awaiting_signatures', pending: signers.filter((s) => !s.signed_at).map((s) => s.role) };
   const sigs: Record<string, StampSig> = {};
-  for (const m of marks) { const s = signers.find((x) => x.id === m.signer_id)!; sigs[m.point_id] = { name: s.signature_name, image: s.signature_image, date: signingDate(m.signed_at) }; }
+  for (const m of marks) {
+    const s = signers.find((x) => x.id === m.signer_id)!; const pt = def.signature_points.find((x) => x.id === m.point_id);
+    const initials = pt?.kind === 'initials';
+    sigs[m.point_id] = { name: s.signature_name, image: initials ? (s.initials_image ?? s.signature_image) : s.signature_image, date: signingDate(m.signed_at), initials };
+  }
   // the agreement is dated the day the client signed
   const clientSigned = signers.find((s) => s.role === 'client')?.signed_at;
   const dated = clientSigned ? signingDate(clientSigned) : signingDate();
@@ -507,13 +520,57 @@ async function finalizeIfComplete(db: Db, packetId: string) {
     '', 'This certificate was generated by the Aetherion BOSS Agreement Center. The signed PDF SHA-256 is recorded in the packet.completed event.',
   ];
   const { buf } = await readDocument(db, t.source_document_id);
-  const signed = await stampAgreement(buf, def, values, { maskSensitive: false, draft: payload.draft_schedule, signatures: sigs, certificate: cert });
+  return { buf: await stampAgreement(buf, def, values, { maskSensitive, draft: payload.draft_schedule, signatures: sigs, certificate: cert }), dated };
+}
+
+async function finalizeIfComplete(db: Db, packetId: string) {
+  const { pk, signers } = await packetContext(db, packetId);
+  if (!signers.every((s) => s.signed_at)) return { status: 'awaiting_signatures', pending: signers.filter((s) => !s.signed_at).map((s) => s.role) };
+  const { buf: signed, dated } = await renderSigned(db, packetId, false);
   const doc = await storeDocument(db, pk.tenant_id, { name: `${pk.title.replace(/[^\w .-]/g, '')} — signed.pdf`, mime: 'application/pdf', buf: signed, category: 'signed_agreement', related_type: 'agreement_packet', related_id: pk.id });
   await db.query(`UPDATE agreement_packets SET status = 'completed', completed_at = now(), signed_document_id = $2, signed_sha256 = $3 WHERE id = $1`, [pk.id, doc.id, doc.sha256]);
   await appendEvent(db, pk.tenant_id, pk.id, { type: 'packet.completed', actor: 'system', detail: { signed_document_id: doc.id }, documentSha256: doc.sha256 });
   if (pk.lead_id) await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type) VALUES ($1,'lead',$2,'system',$3,'system')`, [pk.tenant_id, pk.lead_id, `Agreement signed: ${pk.title}`]);
   await audit(db, { tenantId: pk.tenant_id, actorType: 'system', actorId: 'agreement-center', action: 'agreements.packet.completed', targetType: 'agreement_packet', targetId: pk.id, detail: { signed_sha256: doc.sha256 } });
+  await sendSignedCopy(db, packetId, dated);
   return { status: 'completed', signed_sha256: doc.sha256 };
+}
+
+/** "Document Successfully Signed": the client gets an email (company logo, View Document button) with a read-only link
+ *  to their copy, valid COPY_TTL_DAYS days. The link is a separate token (hash stored), never the signing link. */
+async function sendSignedCopy(db: Db, packetId: string, dated: string) {
+  const { pk, t, signers } = await packetContext(db, packetId);
+  const client = signers.find((s) => s.role === 'client');
+  if (!client?.email) return;
+  const agent = signers.find((s) => s.role === 'company');
+  const token = randomToken(32);
+  await db.query(`UPDATE agreement_signers SET copy_token_hash = $2, copy_token_expires_at = now() + make_interval(days => $3) WHERE id = $1`, [client.id, sha256(token), COPY_TTL_DAYS]);
+  const base = config.PUBLIC_BASE_URL?.replace(/\/$/, '');
+  const link = base ? `${base}/sign/copy/${token}` : null;
+  const emailSig = agent ? (await db.query(`SELECT email_signature FROM packet_agent_signature($1)`, [packetId])).rows[0]?.email_signature : null;
+  const mail = signedCopyEmail({ clientName: client.name, title: pk.title, link, signedOn: dated, closing: closingFor(agent, emailSig), agentName: agent?.name ?? COMPANY.name,
+    recipient: client.email, expires: signingDate(new Date(Date.now() + COPY_TTL_DAYS * 86_400_000)) });
+  const delivery = config.EXTERNAL_DELIVERY_ENABLED ? 'queued_external' : 'held_local';
+  await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, body_html_enc, delivery_status, packet_id, lead_id) VALUES ($1,'email',$2,$3,$4,$5,$6,$7,$8)`,
+    [pk.tenant_id, client.email, mail.subject, encrypt(mail.text, `outbox:${client.email}`), encrypt(mail.html, `outbox-html:${client.email}`), delivery, packetId, pk.lead_id]);
+  await appendEvent(db, pk.tenant_id, packetId, { type: 'copy.issued', actor: 'system', signerId: client.id, detail: { expires_days: COPY_TTL_DAYS, delivery, link: !!link }, documentSha256: t.source_sha256 });
+}
+
+/** The client's copy (from the "Document Successfully Signed" email): read-only, masked sensitive values. */
+export async function resolveCopyToken(token: string) {
+  return withPlatform(async (db) => {
+    const s = (await db.query(`SELECT s.id, s.packet_id, s.tenant_id, s.copy_token_expires_at, p.status FROM agreement_signers s JOIN agreement_packets p ON p.id = s.packet_id WHERE s.copy_token_hash = $1`, [sha256(token)])).rows[0];
+    if (!s || !s.copy_token_expires_at || new Date(s.copy_token_expires_at) <= new Date() || s.status !== 'completed') return null;
+    return { signerId: s.id as string, packetId: s.packet_id as string, tenantId: s.tenant_id as string };
+  });
+}
+export async function clientCopy(tok: { signerId: string; packetId: string; tenantId: string }, ev: { ip: string }) {
+  return withTenant(tok.tenantId, async (db) => {
+    const { pk, t } = await packetContext(db, tok.packetId);
+    const { buf } = await renderSigned(db, tok.packetId, true);
+    await appendEvent(db, pk.tenant_id, pk.id, { type: 'copy.viewed', actor: `signer:${tok.signerId}`, signerId: tok.signerId, detail: { ip: ev.ip }, documentSha256: t.source_sha256 });
+    return { buf, name: `${pk.title.replace(/[^\w .-]/g, '')} — signed.pdf` };
+  });
 }
 
 export async function voidPacket(db: Db, p: Principal, packetId: string, reason: string) {

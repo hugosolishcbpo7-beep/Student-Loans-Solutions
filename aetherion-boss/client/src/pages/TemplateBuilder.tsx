@@ -16,11 +16,11 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type Pl = { page: number; x: number; y: number };
 type MergeField = { key: string; label: string; required: boolean; placements: Pl[]; type?: string; sensitive?: boolean };
-type Sig = { id: string; role: 'client' | 'company'; required: boolean; title: string; note?: string | null; signature_at: Pl; date_at: Pl | null };
+type Sig = { id: string; role: 'client' | 'company'; kind?: 'signature' | 'initials'; required: boolean; title: string; note?: string | null; signature_at: Pl; date_at: Pl | null };
 type Draft = { n: number; date_at: Pl; amount_at: Pl };
 type Def = { pages: number; merge_fields: MergeField[]; signature_points: Sig[]; draft_schedule: Draft[]; not_signed: any[]; excluded_fields: any[] };
 type CatalogItem = { key: string; label: string; type: string; sensitive: boolean; group: string; custom?: boolean; section?: string };
-type Tool = { kind: 'field'; key: string } | { kind: 'sig'; role: 'client' | 'company' } | { kind: 'date'; id: string } | { kind: 'draft'; n: number; part: 'date_at' | 'amount_at' } | null;
+type Tool = { kind: 'field'; key: string } | { kind: 'sig'; role: 'client' | 'company'; initials?: boolean } | { kind: 'date'; id: string } | { kind: 'draft'; n: number; part: 'date_at' | 'amount_at' } | null;
 type Sel = { kind: 'field'; key: string; i: number } | { kind: 'sig'; id: string; part: 'signature_at' | 'date_at' } | { kind: 'draft'; n: number; part: 'date_at' | 'amount_at' } | null;
 
 async function fetchBytes(path: string, init?: RequestInit) {
@@ -80,10 +80,11 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
       return d;
     });
     if (tool.kind === 'sig') change((d) => {
-      let n = d.signature_points.length + 1; while (d.signature_points.some((s) => s.id === `${tool.role}_sig_${n}`)) n++;
-      const id = `${tool.role}_sig_${n}`;
-      d.signature_points.push({ id, role: tool.role, required: true, title: `${tool.role === 'client' ? 'Client' : 'Agent (on behalf of the company)'} signature — page ${p.page}`, note: null, signature_at: p, date_at: null });
-      setSel({ kind: 'sig', id, part: 'signature_at' }); setTool({ kind: 'date', id });   // next click: the date next to it
+      const pre = tool.initials ? `${tool.role}_ini` : `${tool.role}_sig`;
+      let n = d.signature_points.length + 1; while (d.signature_points.some((s) => s.id === `${pre}_${n}`)) n++;
+      const id = `${pre}_${n}`;
+      d.signature_points.push({ id, role: tool.role, kind: tool.initials ? 'initials' : 'signature', required: true, title: `${tool.role === 'client' ? 'Client' : 'Agent (on behalf of the company)'} ${tool.initials ? 'initials' : 'signature'} — page ${p.page}`, note: null, signature_at: p, date_at: null });
+      setSel({ kind: 'sig', id, part: 'signature_at' }); setTool(tool.initials ? null : { kind: 'date', id });   // signatures: next click is the date next to it
       return d;
     });
     if (tool.kind === 'date') { change((d) => { const s = d.signature_points.find((x) => x.id === tool.id); if (s) s.date_at = p; return d; }); setSel({ kind: 'sig', id: tool.id, part: 'date_at' }); setTool(null); return; }
@@ -146,7 +147,7 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
   const clientSigs = def.signature_points.filter((s) => s.role === 'client');
   const selField = sel?.kind === 'field' ? def.merge_fields.find((f) => f.key === sel.key) : null;
   const selSig = sel?.kind === 'sig' ? def.signature_points.find((s) => s.id === sel.id) : null;
-  const toolText = !tool ? null : tool.kind === 'field' ? `Click on the page where “${cat.get(tool.key)?.label ?? tool.key}” goes` : tool.kind === 'sig' ? `Click where the ${tool.role} signature goes`
+  const toolText = !tool ? null : tool.kind === 'field' ? `Click on the page where “${cat.get(tool.key)?.label ?? tool.key}” goes` : tool.kind === 'sig' ? `Click where the ${tool.role} ${tool.initials ? 'initials go' : 'signature goes'}`
     : tool.kind === 'date' ? 'Now click where the signing date goes (or Esc to skip)' : `Click where the ${ordinal(tool.n)} draft ${tool.part === 'date_at' ? 'date' : 'amount'} goes`;
 
   return <div className="tb" onKeyDown={(e) => { if (e.key === 'Escape') setTool(null); if ((e.key === 'Delete' || e.key === 'Backspace') && sel && editable && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) removeSel(); }} tabIndex={-1}>
@@ -173,7 +174,8 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
         </div>
         <h4>Signatures</h4>
         <div className="tb-tools">
-          <button className={`btn sm ${tool?.kind === 'sig' && tool.role === 'client' ? 'btn-gold' : ''}`} disabled={!editable} onClick={() => setTool({ kind: 'sig', role: 'client' })}>✍ Client signature + date</button>
+          <button className={`btn sm ${tool?.kind === 'sig' && tool.role === 'client' && !tool.initials ? 'btn-gold' : ''}`} disabled={!editable} onClick={() => setTool({ kind: 'sig', role: 'client' })}>✍ Client signature + date</button>
+          <button className={`btn sm ${tool?.kind === 'sig' && tool.role === 'client' && tool.initials ? 'btn-gold' : ''}`} disabled={!editable} onClick={() => setTool({ kind: 'sig', role: 'client', initials: true })}>✎ Client initials</button>
           <button className={`btn sm ${tool?.kind === 'sig' && tool.role === 'company' ? 'btn-gold' : ''}`} disabled={!editable} onClick={() => setTool({ kind: 'sig', role: 'company' })}>✍ Agent signature (assigned agent)</button>
           {nextDraft && <button className={`btn sm ${tool?.kind === 'draft' ? 'btn-gold' : ''}`} disabled={!editable} onClick={() => setTool({ kind: 'draft', n: nextDraft, part: 'date_at' })}>$ Draft schedule rows (from #{nextDraft})</button>}
         </div>

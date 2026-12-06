@@ -163,7 +163,7 @@ function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view:
       <Link className="slf-link" to="/marketing">Open E-Marketing →</Link></div>;
     case 'docs': return <div className="slf-pane"><p className="slf-hint">Documents and agreements on this client's file.</p>
       <AgreementFromCrm key={file.agreements.length} leadId={leadId} run={run} goTo={goTo} />
-      <h4>Agreements</h4>{file.agreements.length === 0 ? <Empty>No agreements. Prepare one in the Agreement Center.</Empty> : <table className="table"><tbody>{file.agreements.map((a: any) => <tr key={a.id}><td>{a.title}</td><td><Badge tone={a.status === 'completed' ? 'ok' : 'gold'}>{label(a.status)}</Badge></td><td>{when(a.created_at)}</td></tr>)}</tbody></table>}
+      <h4>E-sign documents</h4>{file.agreements.length === 0 ? <Empty>No agreements yet. Generate one above.</Empty> : <EsignDocs rows={file.agreements} onError={onError} />}
       <h4>Documents</h4>{can('docs.write') && <UploadDoc leadId={leadId} run={run} />}{file.documents.length === 0 ? <Empty>No documents on this file.</Empty> : <table className="table"><tbody>{file.documents.map((d: any) => <tr key={d.id}><td>{d.name}<br /><small className="muted">{label(d.category)} · v{d.version}</small></td><td>{when(d.created_at)}</td>
         <td>{can('docs.read') && <button className="btn sm btn-ghost" onClick={() => download(`/documents/${d.id}/download`, d.name).catch(onError)}>Download</button>}</td></tr>)}</tbody></table>}
       <Link className="slf-link" to="/agreements">Open Agreement Center →</Link></div>;
@@ -410,4 +410,28 @@ function Settlements({ file, run }: { file: any; run: Run }) {
               <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/offers/${x.id}/reject`, { body: {} }), 'Offer rejected')}>Reject</button></span>)}</td></tr>)}</tbody></table>}
     <p className="muted small">Clients can also approve offers in the client portal; that approval is recorded as their authorization.</p>
   </div>;
+}
+
+/** E-sign documents on the client's Docs tab (like ClixSign Docs): status, who sent it, signers and signers left, date;
+ *  view the signed PDF, download it, and view the document log (every event, hash-chained). */
+const ESIGN_STATUS: Record<string, [string, any]> = { draft: ['Draft', 'muted'], sent: ['Sent', 'gold'], viewed: ['Document Opened', 'blue'], partially_signed: ['Pending', 'warn'],
+  completed: ['Completed', 'ok'], declined: ['Declined', 'bad'], voided: ['Voided', 'bad'], expired: ['Expired', 'muted'] };
+function EsignDocs({ rows, onError }: { rows: any[]; onError: (e: unknown) => void }) {
+  const [log, setLog] = useState<any>(null); const [menu, setMenu] = useState<string | null>(null);
+  const openLog = async (id: string) => { setMenu(null); try { setLog(await api(`/agreements/packets/${id}`)); } catch (e) { onError(e); } };
+  const viewPdf = async (a: any) => { setMenu(null); try { const tenant = document.querySelector<HTMLSelectElement>('.tenant-select select')?.value; const r = await fetch(`/api/agreements/packets/${a.id}/signed.pdf`, { headers: tenant ? { 'x-aetherion-tenant': tenant } : {} }); if (!r.ok) throw new Error(`HTTP ${r.status}`); window.open(URL.createObjectURL(await r.blob()), '_blank', 'noopener'); } catch (e) { onError(e); } };
+  return <>
+    <table className="table"><thead><tr><th>Document title</th><th>Status</th><th>Sent by</th><th className="num"># Signers</th><th className="num"># Signers left</th><th>Date</th><th /></tr></thead>
+      <tbody>{rows.map((a) => { const st = a.status === 'sent' && a.opened ? ESIGN_STATUS.viewed : ESIGN_STATUS[a.status] ?? [label(a.status), 'muted'];
+        return <tr key={a.id}><td>{a.title}</td><td><Badge tone={st[1]}>{st[0]}</Badge></td><td>{a.sent_by ?? '—'}</td><td className="num">{a.signers}</td><td className="num">{a.signers_left}</td><td className="nowrap">{when(a.completed_at ?? a.sent_at ?? a.created_at)}</td>
+          <td className="esign-menu"><button className="btn sm btn-ghost" aria-label={`Actions for ${a.title}`} aria-expanded={menu === a.id} onClick={() => setMenu(menu === a.id ? null : a.id)}>•••</button>
+            {menu === a.id && <div className="esign-menu-list" role="menu">
+              {a.has_signed && <button role="menuitem" onClick={() => viewPdf(a)}>View in new tab</button>}
+              {a.has_signed && <button role="menuitem" onClick={() => { setMenu(null); download(`/agreements/packets/${a.id}/signed.pdf`, `${a.title} — signed.pdf`).catch(onError); }}>Download</button>}
+              <button role="menuitem" onClick={() => openLog(a.id)}>View document log</button></div>}</td></tr>; })}</tbody></table>
+    {log && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Document log"><div className="row between"><b>Document log — {log.packet.title}</b><button className="btn" onClick={() => setLog(null)}>Close</button></div>
+      <p className="small">{log.chain?.ok ? '✓ The event chain verifies: no event was changed or removed.' : '⚠ The event chain does not verify.'}</p>
+      <div style={{ overflow: 'auto' }}><table className="table compact"><thead><tr><th>When</th><th>Event</th><th>By</th></tr></thead>
+        <tbody>{log.events.map((e: any) => <tr key={e.seq}><td className="nowrap">{when(e.created_at)}</td><td>{label(e.event_type.replace(/\./g, '_'))}</td><td><small>{e.actor.startsWith('signer:') ? 'Client' : e.actor.startsWith('user:') ? (log.signers.find((s: any) => `user:${s.user_id}` === e.actor)?.name ?? 'Staff') : e.actor.replace('system:', 'System ')}</small></td></tr>)}</tbody></table></div></div>}
+  </>;
 }

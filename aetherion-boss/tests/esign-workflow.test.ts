@@ -148,7 +148,7 @@ describe('Student Loans Solutions e-signature workflow', () => {
     const mails = smtp.to(lead.email);
     expect(mails).toHaveLength(1);
     expect(mails[0].data).toContain('Testclient Workflow');
-    expect(header(mails[0], 'Subject')).toBe(`Please review and sign: ${pk.title}`);
+    expect(header(mails[0], 'Subject')).toBe(`Signature requested: ${pk.title}`);
     expect(header(mails[0], 'To')).toContain(lead.email);
     expect(header(mails[0], 'From')).toContain('Student Loans Solutions');
     const out = (await db<any>(`SELECT delivery_status, provider_message_id, provider_response, delivered_at FROM outbox_messages WHERE packet_id = $1`, [pk.id]))[0];

@@ -8,13 +8,20 @@
  * SMS has no configured provider: SMS rows are never sent and never reported as delivered.
  */
 import nodemailer, { type Transporter } from 'nodemailer';
-import { config } from '../config.js';
+import { config, ROOT } from '../config.js';
 import { withPlatform, withTenant } from '../db/pool.js';
 import { decrypt } from '../sentinel/crypto.js';
 import { logger } from '../lib/logger.js';
 import { recordAgreementDelivery, expireStalePackets } from '../modules/agreements/service.js';
 import { readDocument } from '../modules/documents/store.js';
 import { audit } from '../sentinel/audit.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { LOGO_CID } from '../modules/agreements/emails.js';
+
+/** Company logo (with name and slogan), attached inline to designed emails that reference cid:sls-logo. */
+let logo: Buffer | null | undefined;
+const logoBuf = () => { if (logo === undefined) { try { logo = fs.readFileSync(path.join(ROOT, 'server/assets/brand/sls-logo.png')); } catch { logo = null; } } return logo; };
 
 export const MAX_ATTEMPTS = 5;
 let transport: Transporter | null = null;
@@ -65,7 +72,7 @@ async function deliverOnce(limit: number, onlyId?: string): Promise<RunResult> {
                          AND (last_attempt_at IS NULL OR last_attempt_at < now() - make_interval(mins => power(2, attempts - 1)::int))
                          AND ($2::uuid IS NULL OR id = $2::uuid)
                        ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-          RETURNING id, tenant_id, recipient, subject, body_enc, attempts, packet_id, invoice_id, attachment_document_id`, [MAX_ATTEMPTS, onlyId ?? null])).rows[0]);
+          RETURNING id, tenant_id, recipient, subject, body_enc, body_html_enc, attempts, packet_id, invoice_id, attachment_document_id`, [MAX_ATTEMPTS, onlyId ?? null])).rows[0]);
       if (!row) break;
       let outcome: { ok: true; messageId: string; response: string } | { ok: false; error: string };
       try {
@@ -75,7 +82,11 @@ async function deliverOnce(limit: number, onlyId?: string): Promise<RunResult> {
           const { row: d, buf } = await readDocument(db, row.attachment_document_id);
           return [{ filename: d.name, content: buf, contentType: d.mime }];
         }) : undefined;
-        const info = await t.sendMail({ from: config.MAIL_FROM, to: row.recipient, subject: row.subject ?? 'Message', text, html: toHtml(text), attachments });
+        // designed email (signing request / signed copy) when there is one; otherwise the text as simple HTML
+        const html = row.body_html_enc ? decrypt(row.body_html_enc, `outbox-html:${row.recipient}`) : toHtml(text);
+        const inline = html.includes(`cid:${LOGO_CID}`) && logoBuf() ? [{ filename: 'student-loans-solutions.png', content: logoBuf()!, contentType: 'image/png', cid: LOGO_CID }] : [];
+        const all = [...(attachments ?? []), ...inline];
+        const info = await t.sendMail({ from: config.MAIL_FROM, to: row.recipient, subject: row.subject ?? 'Message', text, html, attachments: all.length ? all : undefined });
         const accepted = ((info.accepted ?? []) as unknown[]).map((a) => String(typeof a === 'string' ? a : (a as { address?: string })?.address ?? '').toLowerCase());
         outcome = accepted.includes(String(row.recipient).toLowerCase())
           ? { ok: true, messageId: String(info.messageId ?? ''), response: String(info.response ?? '').slice(0, 500) }

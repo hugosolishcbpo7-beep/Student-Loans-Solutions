@@ -79,6 +79,19 @@ coreRouter.get('/auth/security', authenticate(), ah(async (req, res) => res.json
 // agreements of clients assigned to them (applied when the client signs, dated that day). Own row only.
 const pngSig = z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).max(300_000)
   .refine((v) => { const b = Buffer.from(v.slice(v.indexOf(',') + 1), 'base64'); return b.length >= 67 && b.length <= 200_000 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); }, 'The signature must be a PNG image of at most 200 KB');
+/** My name as shown everywhere (agreements, emails, assignments). Login username/email is unchanged. Own account only.
+ *  An adopted signature is tied to the name, so changing the name asks the user to adopt it again. */
+coreRouter.put('/auth/profile', authenticate(), ah(async (req, res) => {
+  const p = req.principal!; const b = z.object({ display_name: z.string().trim().min(2).max(120) }).strict().parse(req.body);
+  const name = b.display_name.replace(/\s+/g, ' ');
+  res.json(await withPlatform(async (db) => {
+    const prev = (await db.query(`SELECT display_name FROM users WHERE id = $1`, [p.userId])).rows[0]?.display_name;
+    await db.query(`UPDATE users SET display_name = $2 WHERE id = $1`, [p.userId, name]);
+    if (prev !== name) await db.query(`UPDATE user_signatures SET signature_image = NULL, signature_name = NULL, initials_image = NULL, auto_sign = false WHERE user_id = $1`, [p.userId]);
+    await audit(db, { tenantId: p.homeTenantId ?? null, actorType: 'user', actorId: p.userId, action: 'account.name_changed', targetType: 'user', targetId: p.userId, detail: { from: prev, to: name } });
+    return { display_name: name, signature_reset: prev !== name };
+  }));
+}));
 /** Email signature only (no adopted signature needed): the closing block of emails sent to the agent's clients. */
 coreRouter.put('/auth/email-signature', authenticate(), ah(async (req, res) => {
   const p = req.principal!; const b = z.object({ email_signature: z.string().trim().max(600) }).strict().parse(req.body);
@@ -87,19 +100,19 @@ coreRouter.put('/auth/email-signature', authenticate(), ah(async (req, res) => {
 }));
 coreRouter.get('/auth/signature', authenticate(), ah(async (req, res) => {
   const p = req.principal!;
-  res.json(await withPlatform(async (db) => (await db.query(`SELECT signature_name, signature_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature FROM user_signatures WHERE user_id = $1`, [p.userId])).rows[0] ?? null));
+  res.json(await withPlatform(async (db) => (await db.query(`SELECT signature_name, signature_image, initials_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature FROM user_signatures WHERE user_id = $1`, [p.userId])).rows[0] ?? null));
 }));
 coreRouter.put('/auth/signature', authenticate(), ah(async (req, res) => {
   const p = req.principal!;
-  const b = z.object({ signature_name: z.string().trim().min(2).max(120), signature_image: pngSig, style: z.enum(['drawn', 'typed']), auto_sign: z.boolean(),
+  const b = z.object({ signature_name: z.string().trim().min(2).max(120), signature_image: pngSig, initials_image: pngSig.optional(), style: z.enum(['drawn', 'typed']), auto_sign: z.boolean(),
     email_signature: z.string().trim().max(600).nullable().optional() }).strict().parse(req.body);
   const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
   if (norm(b.signature_name) !== norm(p.displayName)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${p.displayName}`);
   res.json(await withPlatform(async (db) => {
-    const r = (await db.query(`INSERT INTO user_signatures (user_id, signature_name, signature_image, style, auto_sign, auto_sign_authorized_at, email_signature) VALUES ($1,$2,$3,$4,$5, CASE WHEN $5 THEN now() END, $6)
-      ON CONFLICT (user_id) DO UPDATE SET signature_name = EXCLUDED.signature_name, signature_image = EXCLUDED.signature_image, style = EXCLUDED.style, auto_sign = EXCLUDED.auto_sign,
+    const r = (await db.query(`INSERT INTO user_signatures (user_id, signature_name, signature_image, style, auto_sign, auto_sign_authorized_at, email_signature, initials_image) VALUES ($1,$2,$3,$4,$5, CASE WHEN $5 THEN now() END, $6, $7)
+      ON CONFLICT (user_id) DO UPDATE SET signature_name = EXCLUDED.signature_name, signature_image = EXCLUDED.signature_image, style = EXCLUDED.style, auto_sign = EXCLUDED.auto_sign, initials_image = coalesce(EXCLUDED.initials_image, user_signatures.initials_image),
         adopted_at = now(), auto_sign_authorized_at = CASE WHEN EXCLUDED.auto_sign THEN now() END, email_signature = coalesce($6, user_signatures.email_signature)
-      RETURNING signature_name, signature_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature`, [p.userId, b.signature_name, b.signature_image, b.style, b.auto_sign, b.email_signature ?? null])).rows[0];
+      RETURNING signature_name, signature_image, initials_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature`, [p.userId, b.signature_name, b.signature_image, b.style, b.auto_sign, b.email_signature ?? null, b.initials_image ?? null])).rows[0];
     await audit(db, { tenantId: p.homeTenantId ?? null, actorType: 'user', actorId: p.userId, action: 'account.signature.adopted', targetType: 'user', targetId: p.userId, detail: { style: b.style, auto_sign: b.auto_sign } });
     return r;
   }));

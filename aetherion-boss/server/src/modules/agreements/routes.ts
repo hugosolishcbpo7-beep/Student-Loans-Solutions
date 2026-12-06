@@ -15,7 +15,7 @@ import { loadSlfTemplateAssets } from './service.js';
 import { createDraft, publish, getLayout, layoutFields } from '../designer/service.js';
 import {
   packetInput, createPacket, sendPacket, voidPacket, countersign, packetContext, verifyEvents,
-  resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, AGREEMENT_STATUS_LABEL,
+  resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, AGREEMENT_STATUS_LABEL, resolveCopyToken, clientCopy,
 } from './service.js';
 import { kickDelivery } from '../../ops/delivery.js';
 
@@ -190,7 +190,7 @@ agreementsRouter.post('/agreements/templates', requirePerm('agreements.template'
 
 const pl = z.object({ page: z.number().int().min(1).max(500), x: z.number().min(0).max(2000), y: z.number().min(0).max(2000) });
 const defIn = z.object({
-  signature_points: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), role: z.enum(['client', 'company']), required: z.boolean(), title: z.string().trim().min(1).max(120),
+  signature_points: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), role: z.enum(['client', 'company']), kind: z.enum(['signature', 'initials']).default('signature'), required: z.boolean(), title: z.string().trim().min(1).max(120),
     note: z.string().max(200).nullable().optional(), signature_at: pl, date_at: pl.nullable() })).max(80),
   not_signed: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), page: z.number().int().min(1), title: z.string().max(120), reason: z.string().max(300) })).max(40).default([]),
   merge_fields: z.array(z.object({ key: z.string().max(90), label: z.string().trim().min(1).max(120), required: z.boolean(), placements: z.array(pl).min(1).max(30) })).max(250),
@@ -312,7 +312,7 @@ agreementsRouter.get('/agreements/packets/:id', requirePerm('agreements.read'), 
     const lead = pk.lead_id ? (await db.query(`SELECT id, first_name, last_name, email, agreement_status, agreement_status_at, agreement_packet_id FROM leads WHERE id = $1`, [pk.lead_id])).rows[0] : null;
     return {
       packet, template: { id: t.id, name: t.name, key: t.key, version: t.version, source_sha256: t.source_sha256 }, definition: def,
-      signers: signers.map(({ token_hash: _t, signature_image: _i, ...s }) => ({ ...s, has_link: !!_t })), marks, events,
+      signers: signers.map(({ token_hash: _t, signature_image: _i, initials_image: _n, copy_token_hash: _c, ...s }) => ({ ...s, has_link: !!_t, has_copy_link: !!_c })), marks, events,
       chain: await verifyEvents(db, pk.id), deliveries,
       client_record: lead ? { ...lead, agreement_status_label: lead.agreement_status ? AGREEMENT_STATUS_LABEL[lead.agreement_status] : null } : null,
     };
@@ -365,5 +365,14 @@ signRouter.post('/:token/consent', ah(async (req, res) => {
   z.object({ agree_electronic_records: z.literal(true), acknowledge_disclosures: z.literal(true) }).parse(req.body);
   res.json(await signerConsent(await tokenOf(req), ev(req)));
 }));
-signRouter.post('/:token/sign', ah(async (req, res) => res.json(await signerSign(await tokenOf(req), req.body, ev(req)))));
+signRouter.post('/:token/sign', ah(async (req, res) => { const r = await signerSign(await tokenOf(req), req.body, ev(req)); kickDelivery(); res.json(r); }));   // completion email goes out now
+/** The client's copy from the "Document Successfully Signed" email: read-only, sensitive values masked, 30 days. */
+signRouter.get('/copy/:token/document.pdf', ah(async (req, res) => {
+  const tok = await resolveCopyToken(String(req.params.token ?? ''));
+  if (!tok) throw unauthorized('This document link is invalid or has expired. Contact Student Loans Solutions for a copy.');
+  const { buf, name } = await clientCopy(tok, ev(req));
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Disposition', `inline; filename="${name.replace(/[^\w .-]/g, '')}"`);
+  res.type('application/pdf').send(buf);
+}));
 signRouter.post('/:token/decline', ah(async (req, res) => res.json(await signerDecline(await tokenOf(req), req.body, ev(req)))));

@@ -1,0 +1,10 @@
+# Caddy in front of Aetherion BOSS: free automatic HTTPS (Let's Encrypt) for your domain, HTTP→HTTPS redirect,
+# compression. Replace boss.example.com with your domain (its DNS A record must point at this server).
+#   sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+boss.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4100 {
+		health_uri /api/health
+		health_interval 15s
+	}
+}

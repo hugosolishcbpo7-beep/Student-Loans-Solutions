@@ -8,11 +8,12 @@ import crypto from 'node:crypto';
 import { getCtx, makeUser, ownerClient } from './helpers.js';
 import { decrypt } from '../server/src/sentinel/crypto.js';
 import { signingDate } from '../server/src/modules/agreements/service.js';
+import { config } from '../server/src/config.js';
 
 type Agent = Awaited<ReturnType<typeof makeUser>>['agent'];
 let ctx: Awaited<ReturnType<typeof getCtx>>; let admin: Agent;
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; });
+beforeAll(async () => { ctx = await getCtx(); admin = (await makeUser(ctx.holdingsId, 'tenant_admin')).agent; if (!config.PUBLIC_BASE_URL) Object.assign(config, { PUBLIC_BASE_URL: 'http://127.0.0.1:4100' }); });
 
 describe('Automatic agent signature and signing dates', () => {
   it('applies the assigned agent’s adopted signature when the client signs, dates everything that day, and signs the email with the agent', async () => {
@@ -46,6 +47,8 @@ describe('Automatic agent signature and signing dates', () => {
       const body = decrypt(o.body_enc, `outbox:${o.recipient}`);
       expect(body).toMatch(new RegExp(`Sincerely,\\n${me.display_name}\\nSenior Consultant \\(TEST\\)`));
       expect(body).not.toMatch(/will never ask|did not expect this message/);
+      const html = decrypt((await db.query(`SELECT body_html_enc FROM outbox_messages WHERE packet_id = $1 ORDER BY created_at DESC LIMIT 1`, [pk.id])).rows[0].body_html_enc, `outbox-html:${o.recipient}`);
+      expect(html).toContain('cid:sls-logo'); expect(html).toContain('REVIEW &amp; SIGN NOW'); expect(html).toContain(sent.signing_link);
 
       // the client sees where to sign (positions) and that the agent signs automatically; dates are today's
       const view = (await request(ctx.app).get(`/api/sign/${token}`).expect(200)).body;
@@ -66,6 +69,16 @@ describe('Automatic agent signature and signing dates', () => {
       const marks = (await db.query(`SELECT s.role, m.signed_at FROM agreement_signature_marks m JOIN agreement_signers s ON s.id = m.signer_id WHERE m.packet_id = $1`, [pk.id])).rows;
       expect(new Set(marks.map((m) => signingDate(m.signed_at)))).toEqual(new Set([signingDate()]));   // client and agent dated the same day
       expect(marks.some((m) => m.role === 'company')).toBe(true);
+      // "Document Successfully Signed": a designed email with a link to the client's own (masked) copy
+      const copyMail = (await db.query(`SELECT recipient, subject, body_enc, body_html_enc FROM outbox_messages WHERE packet_id = $1 AND subject LIKE 'Document successfully signed%'`, [pk.id])).rows[0];
+      expect(copyMail).toBeTruthy();
+      const copyText = decrypt(copyMail.body_enc, `outbox:${copyMail.recipient}`);
+      const copyToken = /\/sign\/copy\/([A-Za-z0-9_-]{30,})/.exec(copyText)![1];
+      expect(decrypt(copyMail.body_html_enc, `outbox-html:${copyMail.recipient}`)).toContain('VIEW DOCUMENT');
+      const pdf = await request(ctx.app).get(`/api/sign/copy/${copyToken}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+      expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+      await request(ctx.app).get(`/api/sign/copy/not-a-real-token-000000000000000000/document.pdf`).expect(401);
+      await request(ctx.app).get(`/api/sign/${token}`).expect(401);   // the signing link itself is spent
     } finally { await db.end(); }
   });
 
@@ -77,4 +90,15 @@ describe('Automatic agent signature and signing dates', () => {
     expect((await admin.get(`/api/crm/clients/${lead.id}/agreement-data`).expect(200)).body.agent).toMatchObject({ auto: false });
     expect((await closer.agent.get('/api/auth/signature').expect(200)).body).toBeNull();
   });
+
+  it('lets a user set the name shown everywhere; the adopted signature must then be adopted again', async () => {
+    const u = await makeUser(ctx.holdingsId, 'manager');
+    const me = (await u.agent.get('/api/auth/me').expect(200)).body.user;
+    await u.agent.put('/api/auth/signature').send({ signature_name: me.display_name, signature_image: PNG, style: 'typed', auto_sign: true }).expect(200);
+    const newName = `Renamed Agent ${crypto.randomUUID().slice(0, 4)} (TEST)`;
+    expect((await u.agent.put('/api/auth/profile').send({ display_name: newName }).expect(200)).body).toMatchObject({ display_name: newName, signature_reset: true });
+    expect((await u.agent.get('/api/auth/me').expect(200)).body.user.display_name).toBe(newName);
+    expect((await u.agent.get('/api/auth/signature').expect(200)).body).toMatchObject({ signature_image: null, auto_sign: false });
+  });
 });
+

@@ -4,13 +4,13 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 export interface Placement { page: number; x: number; y: number }
 export interface TemplateDef {
   pages: number;
-  signature_points: { id: string; role: 'client' | 'company'; required: boolean; title: string; note?: string | null; signature_at: Placement; date_at: Placement | null }[];
+  signature_points: { id: string; role: 'client' | 'company'; kind?: 'signature' | 'initials'; required: boolean; title: string; note?: string | null; signature_at: Placement; date_at: Placement | null }[];
   not_signed: { id: string; page: number; title: string; reason: string }[];
   merge_fields: { key: string; label: string; type: string; sensitive: boolean; required: boolean; placements: Placement[] }[];
   draft_schedule: { n: number; date_at: Placement; amount_at: Placement }[];
   excluded_fields: { label: string; page: number; reason: string }[];
 }
-export interface StampSig { name: string; image?: string | null; date: string }
+export interface StampSig { name: string; image?: string | null; date: string; initials?: boolean }
 
 export const maskValue = (type: string, v: string) => {
   if (!v) return v;
@@ -51,7 +51,10 @@ export async function stampAgreement(source: Uint8Array, def: TemplateDef, value
   for (const pt of def.signature_points) {
     const s = opts.signatures?.[pt.id]; if (!s) continue;
     const page = pages[pt.signature_at.page - 1];
-    if (s.image?.startsWith('data:image/png;base64,')) {
+    if (s.initials) {   // "Initial Here": the adopted initials (2:1), or the typed initials of the name
+      if (s.image?.startsWith('data:image/png;base64,')) { const png = await pdf.embedPng(Buffer.from(s.image.split(',')[1], 'base64')); const h = 18, w = Math.min(48, (png.width / png.height) * h); page.drawImage(png, { x: pt.signature_at.x, y: pt.signature_at.y - 3, width: w, height: h }); }
+      else put(pt.signature_at, s.name.split(/\s+/).map((w) => w[0] ?? '').join('').toUpperCase(), 11, sigFont, 60);
+    } else if (s.image?.startsWith('data:image/png;base64,')) {
       const png = await pdf.embedPng(Buffer.from(s.image.split(',')[1], 'base64'));
       const h = 24, w = Math.min(150, (png.width / png.height) * h);   // 4:1 signature area
       page.drawImage(png, { x: pt.signature_at.x, y: pt.signature_at.y - 3, width: w, height: h });

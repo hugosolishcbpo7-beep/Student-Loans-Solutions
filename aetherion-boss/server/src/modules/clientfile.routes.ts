@@ -159,7 +159,11 @@ clientFileRouter.get('/crm/clients/:id/file', requirePerm('crm.read'), ah(async 
       tasks: (await db.query(`SELECT * FROM tasks WHERE related_type = 'lead' AND related_id = $1 ORDER BY (status IN ('done','cancelled')), due_at NULLS LAST`, [id])).rows,
       cases: (await db.query(`SELECT c.id, c.case_number, c.title, c.status, c.updated_at, t.name type_name FROM cases c JOIN case_types t ON t.id = c.case_type_id WHERE c.lead_id = $1 ORDER BY c.updated_at DESC`, [id])).rows,
       documents: (await db.query(`SELECT id, name, category, mime, size_bytes, version, created_at FROM documents WHERE related_type = 'lead' AND related_id = $1 ORDER BY created_at DESC`, [id])).rows,
-      agreements: (await db.query(`SELECT id, title, status, created_at, completed_at FROM agreement_packets WHERE lead_id = $1 ORDER BY created_at DESC`, [id])).rows,
+      agreements: (await db.query(`SELECT p.id, p.title, p.status, p.created_at, p.sent_at, p.completed_at, p.signed_document_id IS NOT NULL has_signed, coalesce(u.display_name, (SELECT s.name FROM agreement_signers s WHERE s.packet_id = p.id AND s.role = 'company' LIMIT 1)) sent_by,
+          (SELECT count(*)::int FROM agreement_signers s WHERE s.packet_id = p.id) signers,
+          (SELECT count(*)::int FROM agreement_signers s WHERE s.packet_id = p.id AND s.signed_at IS NULL) signers_left,
+          (SELECT bool_or(s.viewed_at IS NOT NULL) FROM agreement_signers s WHERE s.packet_id = p.id AND s.role = 'client') opened
+        FROM agreement_packets p LEFT JOIN users u ON u.id = p.created_by WHERE p.lead_id = $1 ORDER BY p.created_at DESC`, [id])).rows,
       validation: {
         requested: debts.filter((d) => d.validation_status === 'requested').length,
         overdue: debts.filter((d) => d.validation_status === 'requested' && d.validation_due_on && isoDate(d.validation_due_on) < new Date().toISOString().slice(0, 10)).length,
