@@ -19,6 +19,7 @@ import { requirePerm, requireTenant } from '../auth/service.js';
 import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { encrypt, decrypt } from '../sentinel/crypto.js';
+import { resolveEffective } from './designer/service.js';
 
 export const clientFileRouter = Router();
 clientFileRouter.use('/crm', requireTenant);
@@ -47,11 +48,30 @@ async function loadLead(db: Db, id: string, lock = false) {
 const fmt = (minor: number) => `$${(minor / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** Monthly budget totals. */
+/** Monthly Budget Analysis form lines → stored budget lines (category keeps the income/expense rule). */
+export const BUDGET_FORM: Record<string, { direction: 'income' | 'expense'; category: string; label: string }> = {
+  net_income: { direction: 'income', category: 'wages', label: 'Net income' },
+  alimony: { direction: 'income', category: 'support', label: 'Alimony' },
+  child_support: { direction: 'income', category: 'support', label: 'Child support' },
+  rental_other_income: { direction: 'income', category: 'other_income', label: 'Rental / other income' },
+  social_security: { direction: 'income', category: 'benefits', label: 'Social Security' },
+  retirement_income: { direction: 'income', category: 'other_income', label: 'Retirement income' },
+  housing: { direction: 'expense', category: 'housing', label: 'Housing' },
+  transportation: { direction: 'expense', category: 'transportation', label: 'Transportation' },
+  utilities: { direction: 'expense', category: 'utilities', label: 'Utilities' },
+  groceries: { direction: 'expense', category: 'food', label: 'Groceries' },
+  medical: { direction: 'expense', category: 'medical', label: 'Medical' },
+  miscellaneous: { direction: 'expense', category: 'other_expense', label: 'Miscellaneous' },
+};
 async function budgetOf(db: Db, leadId: string) {
   const items = (await db.query(`SELECT * FROM budget_items WHERE lead_id = $1 ORDER BY direction DESC, created_at`, [leadId])).rows;
-  const income = items.filter((i) => i.direction === 'income').reduce((s, i) => s + i.amount_minor, 0);
-  const expenses = items.filter((i) => i.direction === 'expense').reduce((s, i) => s + i.amount_minor, 0);
-  return { items, income_minor: income, expenses_minor: expenses, net_minor: income - expenses };
+  const income = items.filter((i) => i.direction === 'income').reduce((s, i) => s + Number(i.amount_minor), 0);
+  const expenses = items.filter((i) => i.direction === 'expense').reduce((s, i) => s + Number(i.amount_minor), 0);
+  // Debt-to-income uses the client's current monthly payments on debts still open on the file.
+  const debtPay = Number((await db.query(`SELECT coalesce(sum(monthly_payment_minor),0)::bigint n FROM client_debts WHERE lead_id = $1 AND status NOT IN ('excluded','withdrawn','paid_off','settled')`, [leadId])).rows[0].n);
+  const form = Object.fromEntries(items.filter((i) => i.form_key).map((i) => [i.form_key, Number(i.amount_minor)]));
+  return { items, form, income_minor: income, expenses_minor: expenses, net_minor: income - expenses, debt_payments_minor: debtPay,
+    expense_pct: income > 0 ? Math.round((expenses / income) * 10000) / 100 : 0, dti_pct: income > 0 ? Math.round((debtPay / income) * 10000) / 100 : 0 };
 }
 
 /** Projected savings on a date: deposits (cleared, or still scheduled and due by then) minus every accepted settlement's amount and fee. */
@@ -213,6 +233,10 @@ const debtFields = {
   repayment_plan: z.enum(['standard', 'graduated', 'extended', 'income_driven', 'other']).nullable().optional(),
   loan_status: z.enum(['in_school', 'grace', 'in_repayment', 'deferment', 'forbearance', 'delinquent', 'default']).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  whose_debt: z.enum(['applicant', 'co_applicant', 'joint']).optional(),
+  third_party_account_last4: z.string().regex(/^\d{4}$/, 'Enter only the last 4 digits').nullable().optional(),
+  last_payment_date: date.nullable().optional(), has_summons: z.boolean().optional(),
+  poa_sent_on: date.nullable().optional(), summons_on: date.nullable().optional(), court_on: date.nullable().optional(), discovery_on: date.nullable().optional(),
 };
 const debtBody = z.object(debtFields).strict();
 const debtPatch = z.object({ ...debtFields, status: z.enum(['pending_review', 'excluded', 'in_negotiation', 'paid_off', 'withdrawn']) }).partial().strict();
@@ -294,6 +318,29 @@ clientFileRouter.post('/crm/clients/:id/budget', requirePerm('crm.write'), ah(as
     return budgetOf(db, id);
   }));
 }));
+/** Save the Monthly Budget Analysis form in one step (blank or 0 removes the line). */
+clientFileRouter.put('/crm/clients/:id/budget-form', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const id = uuid.parse(req.params.id);
+  const b = z.object({ lines: z.record(z.string(), money.nullable()).refine((l) => Object.keys(l).every((k) => k in BUDGET_FORM), 'Unknown budget line') }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    await loadLead(db, id, true);
+    const changed: string[] = [];
+    for (const [k, v] of Object.entries(b.lines)) {
+      const f = BUDGET_FORM[k];
+      const prev = (await db.query(`SELECT amount_minor FROM budget_items WHERE lead_id = $1 AND form_key = $2`, [id, k])).rows[0];
+      if (!v) { if (prev) { await db.query(`DELETE FROM budget_items WHERE lead_id = $1 AND form_key = $2`, [id, k]); changed.push(`${f.label} removed`); } continue; }
+      if (prev && Number(prev.amount_minor) === v) continue;
+      await db.query(`INSERT INTO budget_items (tenant_id, lead_id, direction, category, label, amount_minor, form_key) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (lead_id, form_key) WHERE form_key IS NOT NULL DO UPDATE SET amount_minor = EXCLUDED.amount_minor`, [p.tenantId, id, f.direction, f.category, f.label, v, k]);
+      changed.push(`${f.label} ${fmt(v)}`);
+    }
+    if (changed.length) {
+      await activity(db, p, id, 'budget', `Budget analysis saved: ${changed.join(', ')}`);
+      await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.budget.saved', targetType: 'lead', targetId: id, detail: { lines: Object.keys(b.lines) } });
+    }
+    return budgetOf(db, id);
+  }));
+}));
 clientFileRouter.delete('/crm/budget/:itemId', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const itemId = uuid.parse(req.params.itemId);
   res.json(await withTenant(p.tenantId!, async (db) => {
@@ -311,7 +358,12 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
     program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']), term_months: z.number().int().min(3).max(84),
     first_deposit_date: date, monthly_deposit_minor: money.refine((v) => v > 0, 'Deposit must be positive'), fee_bp: z.number().int().min(0).max(3500),
     debt_ids: z.array(uuid).min(1).max(100), affordability_override_reason: z.string().trim().min(10).max(500).optional(),
+    plan_key: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/).optional(), custodial_account: z.string().trim().min(1).max(80).optional(),
+    include_in_budget: z.boolean().default(false), custom_dates: z.array(date).max(84).optional(),
   }).strict().parse(req.body);
+  if (b.custom_dates && b.custom_dates.length !== b.term_months) throw badRequest(`Custom payment dates: enter exactly ${b.term_months} dates (one per payment)`);
+  if (b.custom_dates && b.custom_dates.some((d, i) => i > 0 && d <= b.custom_dates![i - 1])) throw badRequest('Custom payment dates must be in order, one per day at most');
+  if (b.custom_dates && b.custom_dates[0] !== b.first_deposit_date) throw badRequest('The first custom date must be the first deposit date');
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
     await loadLead(db, id, true);
     if (await openEnrollment(db, id)) throw conflict('This client already has an open program enrollment');
@@ -323,16 +375,51 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
     const affordable = budget.items.length > 0 && budget.net_minor >= b.monthly_deposit_minor;
     if (!affordable && !b.affordability_override_reason)
       throw new AppError(422, 'not_affordable', budget.items.length ? `The monthly deposit (${fmt(b.monthly_deposit_minor)}) exceeds the client's budget surplus (${fmt(budget.net_minor)})` : 'Complete the client budget before enrolling', { net_minor: budget.net_minor });
-    const enrolled = debts.reduce((s, d) => s + d.current_balance_minor, 0);
-    const e = (await db.query(`INSERT INTO program_enrollments (tenant_id, lead_id, program, term_months, first_deposit_date, monthly_deposit_minor, fee_bp, enrolled_debt_minor, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, [p.tenantId, id, b.program, b.term_months, b.first_deposit_date, b.monthly_deposit_minor, b.fee_bp, enrolled, p.userId])).rows[0];
-    await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor)
+    let plan: { key: string; name: string; active?: boolean } | null = null;
+    if (b.plan_key) {
+      const eff = (await resolveEffective(db, p.tenantId, 'plans', 'enrollment')).effective as { plans?: { key: string; name: string; active?: boolean }[] };
+      plan = eff.plans?.find((x) => x.key === b.plan_key) ?? null;
+      if (!plan || plan.active === false) throw badRequest('Unknown or inactive enrollment plan');
+    }
+    const enrolled = debts.reduce((s, d) => s + Number(d.current_balance_minor), 0);
+    const e = (await db.query(`INSERT INTO program_enrollments (tenant_id, lead_id, program, term_months, first_deposit_date, monthly_deposit_minor, fee_bp, enrolled_debt_minor, created_by,
+        plan_key, plan_name, custodial_account, include_in_budget, custom_dates)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`, [p.tenantId, id, b.program, b.term_months, b.first_deposit_date, b.monthly_deposit_minor, b.fee_bp, enrolled, p.userId,
+        plan?.key ?? null, plan?.name ?? null, b.custodial_account ?? null, b.include_in_budget, !!b.custom_dates])).rows[0];
+    if (b.custom_dates) await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor)
+      SELECT $1, $2, ord::int, d::date, $4 FROM unnest($3::date[]) WITH ORDINALITY AS t(d, ord)`, [p.tenantId, e.id, b.custom_dates, b.monthly_deposit_minor]);
+    else await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor)
       SELECT $1, $2, g, ($3::date + (g - 1) * interval '1 month')::date, $4 FROM generate_series(1, $5::int) g`, [p.tenantId, e.id, b.first_deposit_date, b.monthly_deposit_minor, b.term_months]);
     await db.query(`UPDATE client_debts SET status = 'enrolled', enrolled_balance_minor = current_balance_minor, updated_at = now() WHERE id = ANY($1::uuid[])`, [b.debt_ids]);
     await activity(db, p, id, 'enrollment', `Enrollment drafted: ${b.program.replace(/_/g, ' ')}, ${debts.length} debt(s) totalling ${fmt(enrolled)}, ${b.term_months} × ${fmt(b.monthly_deposit_minor)} deposits from ${b.first_deposit_date}${affordable ? '' : ` — affordability override: ${b.affordability_override_reason}`}`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.created', targetType: 'program_enrollment', targetId: e.id,
       detail: { debts: debts.length, enrolled_minor: enrolled, affordability_override: affordable ? null : b.affordability_override_reason } });
     return e;
+  }));
+}));
+/** Edit Custom Payment Dates: change the due dates of deposits that are still scheduled. Dates stay in order. */
+clientFileRouter.patch('/crm/enrollments/:eid/dates', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const b = z.object({ dates: z.array(z.object({ seq: z.number().int().min(1), due_date: date })).min(1).max(84) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    if (!['draft', 'active', 'paused'].includes(e.status)) throw conflict(`Payment dates of a ${e.status} enrollment cannot change`);
+    const deps = (await db.query(`SELECT id, seq, status, to_char(due_date, 'YYYY-MM-DD') due FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [eid])).rows;
+    const bySeq = new Map(deps.map((d) => [d.seq, d]));
+    for (const x of b.dates) {
+      const d = bySeq.get(x.seq);
+      if (!d) throw badRequest(`Payment ${x.seq} does not exist`);
+      if (d.status !== 'scheduled' && d.due !== x.due_date) throw conflict(`Payment ${x.seq} is ${d.status}; its date cannot change`);
+      d.due = x.due_date;
+    }
+    const ordered = [...bySeq.values()].sort((a, c) => a.seq - c.seq);
+    if (ordered.some((d, i) => i > 0 && d.due <= ordered[i - 1].due)) throw badRequest('Payment dates must stay in order, one per day at most');
+    for (const x of b.dates) await db.query(`UPDATE program_deposits SET due_date = $3 WHERE enrollment_id = $1 AND seq = $2 AND status = 'scheduled'`, [eid, x.seq, x.due_date]);
+    await db.query(`UPDATE program_enrollments SET custom_dates = true, first_deposit_date = (SELECT min(due_date) FROM program_deposits WHERE enrollment_id = $1) WHERE id = $1`, [eid]);
+    await activity(db, p, e.lead_id, 'enrollment', `Custom payment dates updated (${b.dates.length} payment(s))`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.dates', targetType: 'program_enrollment', targetId: eid, detail: { payments: b.dates.map((x) => x.seq) } });
+    return (await db.query(`SELECT * FROM program_deposits WHERE enrollment_id = $1 ORDER BY seq`, [eid])).rows;
   }));
 }));
 const ENROLLMENT_ACTIONS: Record<string, { from: string[]; to: string }> = {

@@ -151,10 +151,22 @@ export const tabsDoc = z.object({
   if (d.items.some((i) => i.path === '/designer' && i.hidden)) ctx.addIssue({ code: 'custom', message: 'the System Designer tab cannot be hidden' });
 });
 
+/** Enrollment base plans offered on the client file's Enrollment screen, plus the custodial accounts to choose from. */
+export const plansDoc = z.object({
+  plans: z.array(z.object({
+    key, name: z.string().min(1).max(120), program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']),
+    term_months: z.number().int().min(3).max(84), fee_pct: z.number().min(0).max(35), description: z.string().max(300).optional(), active: z.boolean().default(true),
+  })).max(50),
+  custodial_accounts: z.array(z.string().min(1).max(80)).max(20).default([]),
+}).superRefine((d, ctx) => {
+  const keys = d.plans.map((p) => p.key);
+  if (new Set(keys).size !== keys.length) ctx.addIssue({ code: 'custom', message: 'duplicate plan keys' });
+});
+
 export const DOC_SCHEMAS = {
   entity: entityDoc, form: formDoc, workflow: workflowDoc, branding: brandingDoc, navigation: navigationDoc,
   scene: sceneDoc, workspace: workspaceDoc, module: moduleDoc, dashboard: dashboardDoc, report: reportDoc,
-  layout: layoutDoc, tabs: tabsDoc,
+  layout: layoutDoc, tabs: tabsDoc, plans: plansDoc,
 } as const;
 export type ConfigKind = keyof typeof DOC_SCHEMAS;
 export const CONFIG_KINDS = Object.keys(DOC_SCHEMAS) as ConfigKind[];

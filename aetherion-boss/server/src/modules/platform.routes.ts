@@ -60,7 +60,7 @@ platformRouter.post('/designer/archive', requireTenant, requirePerm('designer.pu
 /** Presentation config (branding, navigation, 3D scene, workspace) is needed by every signed-in user to render the app;
  *  everything else (entities, forms, workflows, permissions, reports…) still requires designer.read. */
 // tabs and layout (custom-field definitions) are presentation every user needs to render their screens.
-const PUBLIC_EFFECTIVE = new Set(['branding', 'navigation', 'scene', 'workspace', 'tabs', 'layout']);
+const PUBLIC_EFFECTIVE = new Set(['branding', 'navigation', 'scene', 'workspace', 'tabs', 'layout', 'plans']);
 platformRouter.get('/designer/effective/:kind/:key', (req, res, next) => (PUBLIC_EFFECTIVE.has(req.params.kind) ? next() : requirePerm('designer.read')(req, res, next)), ah(async (req, res) => {
   const ctx: Record<string, string[]> = { user: [req.principal!.userId] };
   for (const lvl of ['business', 'department', 'team', 'role'] as const) if (typeof req.query[lvl] === 'string') ctx[lvl] = [req.query[lvl] as string];

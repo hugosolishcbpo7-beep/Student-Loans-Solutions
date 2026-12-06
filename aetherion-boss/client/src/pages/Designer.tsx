@@ -9,7 +9,7 @@ import { CustomFieldsForm } from '../components/CustomFields';
 import { NAV, applyTabs } from '../nav';
 
 const KINDS = [
-  ['layout', 'Modules & Fields'], ['tabs', 'Tabs'], ['entity', 'Data Model'], ['form', 'Forms'], ['workflow', 'Workflows'], ['module', 'Modules'], ['workspace', 'Workspaces'],
+  ['layout', 'Modules & Fields'], ['tabs', 'Tabs'], ['plans', 'Enrollment Plans'], ['entity', 'Data Model'], ['form', 'Forms'], ['workflow', 'Workflows'], ['module', 'Modules'], ['workspace', 'Workspaces'],
   ['dashboard', 'Dashboards'], ['report', 'Reports'], ['navigation', 'Navigation'], ['branding', 'Branding'], ['scene', '3D Scenes'],
 ] as const;
 type Kind = (typeof KINDS)[number][0];
@@ -17,6 +17,7 @@ type Kind = (typeof KINDS)[number][0];
 const TEMPLATES: Record<Kind, any> = {
   layout: { sections: [{ id: 'additional', title: 'Additional information', columns: 2, fields: [] }], list_columns: [] },
   tabs: { items: [] },
+  plans: { plans: [{ key: 'standard_24', name: 'Standard 24 months', program: 'debt_settlement', term_months: 24, fee_pct: 25, active: true }], custodial_accounts: [] },
   entity: { label: 'New entity', plural: 'New entities', title_field: 'name', statuses: ['open', 'closed'], fields: [{ key: 'name', label: 'Name', type: 'text', required: true, searchable: true }] },
   form: { entity: '', title: 'New form', customer_facing: false, save_and_resume: false, steps: [{ title: 'Details', fields: [] }] },
   workflow: { name: 'New workflow', enabled: true, max_retries: 1, trigger: { event: 'record.created' }, steps: [{ id: 'notify_team', type: 'notify', message: 'A record was created' }] },
@@ -39,7 +40,7 @@ export default function Designer() {
   const [err, setErr] = useState<unknown>(null); const [check, setCheck] = useState<any>(null); const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => { setSel(null); setCheck(null); setErr(null); }, [kind]);
 
-  const startNew = () => { setSel({ key: kind === 'layout' ? 'leads' : kind === 'tabs' ? 'main' : '', doc: structuredClone(TEMPLATES[kind]), scope_level: 'tenant' }); setCheck(null); setMsg(null); };
+  const startNew = () => { setSel({ key: kind === 'layout' ? 'leads' : kind === 'tabs' ? 'main' : kind === 'plans' ? 'enrollment' : '', doc: structuredClone(TEMPLATES[kind]), scope_level: 'tenant' }); setCheck(null); setMsg(null); };
   const open = (c: any) => { setSel({ key: c.key, doc: structuredClone(c.document), scope_level: c.scope_level === 'platform' ? 'tenant' : c.scope_level, scope_id: c.scope_id, id: c.id, status: c.status }); setCheck(null); setMsg(c.scope_level === 'platform' ? 'Platform default — saving creates a tenant-level override (inheritance).' : null); };
   const body = () => ({ kind, key: sel!.key, scope_level: sel!.scope_level, ...(sel!.scope_level !== 'tenant' && sel!.scope_id ? { scope_id: sel!.scope_id } : {}), document: sel!.doc });
   const validate = async () => { setErr(null); try { setCheck(await api('/designer/validate', { body: body() })); } catch (e) { setErr(e); setCheck(null); } };
@@ -66,7 +67,7 @@ export default function Designer() {
           <div className="row between"><b>{KINDS.find((k) => k[0] === kind)![1]}</b>{can('designer.write') && tenantId && <button className="btn sm btn-gold" onClick={startNew}>New</button>}</div>
           {list.data?.length === 0 && <Empty>Nothing yet.</Empty>}
           {list.data?.map((c: any) => <button key={c.id} className={`list-item ${sel?.key === c.key ? 'active' : ''}`} onClick={() => open(c)}>
-            <span>{kind === 'layout' ? (c.key === 'leads' ? 'Leads & contacts' : c.key === 'accounts' ? 'Accounts' : c.key) : kind === 'tabs' ? (c.scope_level === 'role' ? `Role: ${(roles.data ?? []).find((r: any) => r.id === c.scope_id)?.name ?? 'role'}` : 'Everyone') : c.document?.label ?? c.document?.name ?? c.document?.title ?? c.document?.product_name ?? c.key}</span>
+            <span>{kind === 'layout' ? (c.key === 'leads' ? 'Leads & contacts' : c.key === 'accounts' ? 'Accounts' : c.key) : kind === 'plans' ? 'Enrollment plans' : kind === 'tabs' ? (c.scope_level === 'role' ? `Role: ${(roles.data ?? []).find((r: any) => r.id === c.scope_id)?.name ?? 'role'}` : 'Everyone') : c.document?.label ?? c.document?.name ?? c.document?.title ?? c.document?.product_name ?? c.key}</span>
             <small>{c.key} · v{c.version}{c.latest_version > c.version ? ` (draft v${c.latest_version})` : ''} · {c.scope_level}</small>
             <Badge tone={statusTone(c.status)}>{c.status}</Badge></button>)}
         </aside>
@@ -74,13 +75,14 @@ export default function Designer() {
           {!sel ? <Empty>Select an item or create a new one.</Empty> : <>
             <div className="row wrap">
               {kind === 'layout' ? <Field label="Module"><select aria-label="Module" value={sel.key} disabled={!!sel.id} onChange={(e) => setSel({ ...sel, key: e.target.value })}><option value="leads">Leads & contacts (client file)</option><option value="accounts">Accounts</option></select></Field>
-                : kind === 'tabs' ? null
+                : kind === 'tabs' || kind === 'plans' ? null
                 : <Field label="Key (permanent identifier)"><input value={sel.key} disabled={!!sel.id && sel.status !== undefined && list.data?.some((c: any) => c.key === sel.key)} onChange={(e) => setSel({ ...sel, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} placeholder="e.g. enrollment" /></Field>}
               {kind === 'layout' ? <p className="muted small">Custom fields apply to everyone in this tenant and are enforced by the server on every save.</p>
                 : kind === 'tabs' ? <>
                   <Field label="Applies to"><select aria-label="Applies to" value={sel.scope_level === 'role' ? sel.scope_id ?? '' : ''} disabled={!!sel.id} onChange={(e) => setSel({ ...sel, scope_level: e.target.value ? 'role' : 'tenant', scope_id: e.target.value || null })}>
                     <option value="">Everyone in this tenant</option>{(roles.data ?? []).map((r: any) => <option key={r.id} value={r.id}>Role: {r.name}</option>)}</select></Field>
                   <p className="muted small">A role's settings are applied on top of the tenant's. Hiding a tab changes the menu only; permissions still decide what each person can open.</p></>
+                : kind === 'plans' ? <p className="muted small">Plans offered on every client's Enrollment screen in this tenant.</p>
                 : <Field label="Scope"><select aria-label="Scope level" value={sel.scope_level} onChange={(e) => setSel({ ...sel, scope_level: e.target.value })}>{(meta.data?.scopes ?? []).filter((s: string) => s !== 'platform').map((s: string) => <option key={s}>{s}</option>)}</select></Field>}
             </div>
             <Builder kind={kind} doc={sel.doc} setDoc={(doc) => setSel({ ...sel, doc })} fieldTypes={meta.data?.field_types ?? []} />
@@ -113,6 +115,7 @@ function Builder({ kind, doc, setDoc, fieldTypes }: { kind: Kind; doc: any; setD
   switch (kind) {
     case 'layout': return <LayoutBuilder doc={doc} up={up} />;
     case 'tabs': return <TabsBuilder doc={doc} up={up} />;
+    case 'plans': return <PlansBuilder doc={doc} up={up} />;
     case 'entity': return <EntityBuilder doc={doc} up={up} fieldTypes={fieldTypes} entities={pubEntities} />;
     case 'form': {
       const ent = pubEntities.find((e: any) => e.key === doc.entity)?.document as EntityDef | undefined;
@@ -417,5 +420,27 @@ function TabsBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
       <input aria-label="Link label" value={link.label} onChange={(e) => setLink({ ...link, label: e.target.value })} placeholder="Label" />
       <input list="tab-groups" aria-label="Link group" value={link.group} onChange={(e) => setLink({ ...link, group: e.target.value })} />
       <button className="btn sm" disabled={!link.label || link.path.length < 2 || by.has(link.path) || known.has(link.path)} onClick={() => { up({ items: [...items, { path: link.path, label: link.label, group: link.group || 'Custom', order: rows.length }] }); setLink({ path: '/records/', label: '', group: 'Custom' }); }}>Add</button></div>
+  </div>;
+}
+
+/** Enrollment Plans: the base plans offered on the client file's Enrollment screen, and the custodial accounts. */
+function PlansBuilder({ doc, up }: { doc: any; up: (p: any) => void }) {
+  const plans: any[] = doc.plans ?? [];
+  const setP = (i: number, p: any) => { const n = [...plans]; n[i] = { ...n[i], ...p }; up({ plans: n }); };
+  const accounts: string[] = doc.custodial_accounts ?? [];
+  return <div className="stack">
+    <table className="table compact"><thead><tr><th>Name</th><th>Key</th><th>Program</th><th>Payments</th><th>Fee %</th><th>Description</th><th>Active</th><th /></tr></thead>
+      <tbody>{plans.map((p, i) => <tr key={i}>
+        <td><input aria-label="Plan name" value={p.name} onChange={(e) => setP(i, { name: e.target.value })} /></td>
+        <td><input aria-label="Plan key" value={p.key} onChange={(e) => setP(i, { key: slug(e.target.value) })} /></td>
+        <td><select aria-label="Program" value={p.program} onChange={(e) => setP(i, { program: e.target.value })}><option value="debt_settlement">Debt settlement</option><option value="student_loan">Student loan</option><option value="mca_debt_resolution">MCA debt resolution</option></select></td>
+        <td><input aria-label="Number of payments" type="number" min={3} max={84} value={p.term_months} onChange={(e) => setP(i, { term_months: Number(e.target.value) })} /></td>
+        <td><input aria-label="Fee percent" type="number" min={0} max={35} step={0.5} value={p.fee_pct} onChange={(e) => setP(i, { fee_pct: Number(e.target.value) })} /></td>
+        <td><input aria-label="Description" value={p.description ?? ''} onChange={(e) => setP(i, { description: e.target.value || undefined })} /></td>
+        <td><input type="checkbox" aria-label="Active" checked={p.active !== false} onChange={(e) => setP(i, { active: e.target.checked })} /></td>
+        <td><button className="btn btn-ghost sm" aria-label="Remove plan" onClick={() => up({ plans: plans.filter((_, j) => j !== i) })}>×</button></td></tr>)}</tbody></table>
+    <button className="btn" onClick={() => { let n = plans.length + 1; while (plans.some((p) => p.key === `plan_${n}`)) n++; up({ plans: [...plans, { key: `plan_${n}`, name: `Plan ${n}`, program: 'debt_settlement', term_months: 24, fee_pct: 25, active: true }] }); }}>+ Add plan</button>
+    <Field label="Custodial accounts (comma-separated)"><input aria-label="Custodial accounts" value={accounts.join(', ')} onChange={(e) => up({ custodial_accounts: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} placeholder="e.g. NMI, Global Holdings" /></Field>
+    <p className="muted small">Choosing a plan on the Enrollment screen fills in the program, number of payments and fee %. Existing enrollments keep the plan name they were created with.</p>
   </div>;
 }
