@@ -164,7 +164,7 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
     b.draft_schedule = f.draft_schedule.filter((r: any) => r.date && r.amount).map((r: any) => ({ date: r.date, amount_minor: toMinor(r.amount) }));
     const custom = changedCustom(layout, d.data.custom ?? {}, f.custom);
     if (Object.keys(custom).length) b.custom = custom;
-    try { await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: b }); setDirty(false); d.reload(); onSaved?.(); } catch (e) { setErrs(fieldErrs(e)); throw e; }
+    try { const out = await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: b }); d.setData(out); setDirty(false); onSaved?.(); } catch (e) { setErrs(fieldErrs(e)); throw e; }
   }, 'Agreement information saved');
   return <div className="slf-pane service-info">
     <p className="slf-hint">Everything the Student Loans Solutions Service Agreement needs. Name, address, phone, email, SSN and date of birth come from the profile on the left; the payment card from the Credit Cards tab. Generate the agreement from the Docs tab.</p>

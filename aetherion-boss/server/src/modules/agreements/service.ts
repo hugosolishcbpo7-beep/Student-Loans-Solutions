@@ -158,10 +158,12 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   const values = Object.fromEntries(Object.entries(input.values).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ''));
   // Bind to the client record: name and email come from the lead (server-side), and anything supplied must match it,
   // so an agreement can never carry another client's identity.
-  let agent: string | null = null;
+  let agent: string | null = null; let agentUser: { id: string; display_name: string } | undefined; let assignedInactive = false;
   if (input.lead_id) {
     const lead = (await db.query(`SELECT first_name, last_name, email, phone, owner_user_id FROM leads WHERE id = $1`, [input.lead_id])).rows[0];
-    agent = lead?.owner_user_id ?? null;
+    // the assigned agent may be a platform-level account, so it is read through the narrow lookup (id + name only)
+    agentUser = (await db.query(`SELECT id, display_name FROM lead_assigned_agent($1)`, [input.lead_id])).rows[0];
+    agent = agentUser?.id ?? null; assignedInactive = !!lead?.owner_user_id && !agentUser;
     if (!lead) throw badRequest('Lead not found in this tenant');
     const leadName = `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim().replace(/\s+/g, ' ');
     const norm = (s?: string | null) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -182,12 +184,13 @@ export async function createPacket(db: Db, p: Principal, input: z.infer<typeof p
   // the chosen signer or the acting user signs.
   const needsAgent = def.signature_points.some((s) => s.role === 'company');
   if (input.lead_id && needsAgent) {
+    if (assignedInactive) throw new AppError(422, 'no_assigned_agent', 'The agent this client is assigned to is no longer an active user. Assign the client to an active agent first — the assigned agent signs the agreement on behalf of Student Loans Solutions');
     if (!agent) throw new AppError(422, 'no_assigned_agent', 'Assign the client to an agent first — the assigned agent signs the agreement on behalf of Student Loans Solutions');
     if (input.company_signer_user_id && input.company_signer_user_id !== agent) throw new AppError(409, 'agent_mismatch', 'The agent signature must be the agent the client is assigned to');
   }
   const companySigner = (input.lead_id && agent) || input.company_signer_user_id || p.userId;
   // The acting user (including the platform owner working inside a tenant) may always be the company signer.
-  const cu = companySigner === p.userId ? { id: p.userId, display_name: p.displayName } : (await db.query(`SELECT id, display_name FROM users WHERE id = $1`, [companySigner])).rows[0];
+  const cu = companySigner === p.userId ? { id: p.userId, display_name: p.displayName } : agentUser && companySigner === agentUser.id ? agentUser : (await db.query(`SELECT id, display_name FROM users WHERE id = $1`, [companySigner])).rows[0];
   if (!cu && def.signature_points.some((s) => s.role === 'company')) throw badRequest('Company signer must be a user of this tenant');
   const masked = Object.fromEntries(Object.entries(values).map(([k, v]) => { const f = def.merge_fields.find((x) => x.key === k)!; return [k, f.sensitive ? maskValue(f.type, String(v)) : v]; }));
   const payload = { values, draft_schedule: input.draft_schedule };

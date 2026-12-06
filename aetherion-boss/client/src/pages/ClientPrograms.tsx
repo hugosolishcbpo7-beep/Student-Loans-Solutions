@@ -1,6 +1,6 @@
 /** Client file: Monthly Budget Analysis, Debts (system fields, column chooser, export) and the Enrollment Plan screen
  *  (base plans, program snapshot, debts to enroll, custom payment dates). The server validates every change. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, money } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, Field, useLoad } from '../components/ui';
@@ -35,6 +35,9 @@ export function BudgetAnalysis({ leadId, file, run }: { leadId: string; file: an
   const INCOME = [...INCOME_LINES, ...custom.filter((c) => c.direction === 'income').map((c) => [c.key, c.label, c.help ?? ''] as [string, string, string])];
   const EXPENSE = [...EXPENSE_LINES, ...custom.filter((c) => c.direction !== 'income').map((c) => [c.key, c.label, c.help ?? ''] as [string, string, string])];
   const KEYS = [...FORM_KEYS, ...custom.map((c) => c.key)];
+  // After saving, the form keeps what was typed until the saved figures arrive, so it never flashes the old values.
+  const savedRef = useRef(false);
+  useEffect(() => { if (savedRef.current) { savedRef.current = false; setDirty(false); } }, [b.form]);
   useEffect(() => { if (!dirty) setV(Object.fromEntries([...FORM_KEYS, ...(b.custom_lines ?? []).map((c: any) => c.key)].map((k) => [k, dollars(b.form?.[k])]))); }, [b.form, b.custom_lines, dirty]);
   const other = b.items.filter((i: any) => !i.form_key || !KEYS.includes(i.form_key));
   const otherIncome = other.filter((i: any) => i.direction === 'income').reduce((s: number, i: any) => s + Number(i.amount_minor), 0);
@@ -44,8 +47,8 @@ export function BudgetAnalysis({ leadId, file, run }: { leadId: string; file: an
   const debtPay = Number(b.debt_payments_minor ?? 0); const cash = income - expenses;
   const program = file.enrollment && ['draft', 'active', 'paused'].includes(file.enrollment.status) && file.enrollment.include_in_budget ? Number(file.enrollment.monthly_deposit_minor) : 0;
   const bad = KEYS.filter((k) => Number.isNaN(toMinor(v[k])));
-  const save = () => run(async () => { await api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(KEYS.map((k) => [k, toMinor(v[k]) || null])) } }); setDirty(false); }, 'Budget saved');
-  const clear = () => { if (window.confirm('Clear every line of the budget form? Other budget lines are kept.')) run(async () => { await api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(KEYS.map((k) => [k, null])) } }); setDirty(false); }, 'Budget form cleared'); };
+  const save = () => run(async () => { await api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(KEYS.map((k) => [k, toMinor(v[k]) || null])) } }); savedRef.current = true; }, 'Budget saved');
+  const clear = () => { if (window.confirm('Clear every line of the budget form? Other budget lines are kept.')) run(async () => { await api(`/crm/clients/${leadId}/budget-form`, { method: 'PUT', body: { lines: Object.fromEntries(KEYS.map((k) => [k, null])) } }); savedRef.current = true; setV(Object.fromEntries(KEYS.map((k) => [k, '']))); }, 'Budget form cleared'); };
   const exportCsv = () => downloadCsv(`budget-${file.client.client_no ?? leadId}.csv`, [['Section', 'Line', 'Monthly amount'],
     ...INCOME.map(([k, l]) => ['Income', l, ((toMinor(v[k]) || 0) / 100).toFixed(2)]), ...EXPENSE.map(([k, l]) => ['Expense', l, ((toMinor(v[k]) || 0) / 100).toFixed(2)]),
     ...other.map((i: any) => [i.direction === 'income' ? 'Income' : 'Expense', i.label, (Number(i.amount_minor) / 100).toFixed(2)]),
@@ -337,9 +340,9 @@ function LoanCalculator({ leadId, run, onCalculated }: { leadId: string; run: Ru
   const amt = (k: string) => (String(f[k]).trim() === '' ? null : toMinor(f[k]));
   const bad = ['annual_income', 'spouse_agi', 'spouse_federal_debt'].some((k) => Number.isNaN(amt(k)));
   const calculate = () => run(async () => {
-    await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: { annual_income_minor: amt('annual_income'), tax_filing_status: f.tax_filing_status || null, spouse_agi_minor: amt('spouse_agi'),
+    const out = await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: { annual_income_minor: amt('annual_income'), tax_filing_status: f.tax_filing_status || null, spouse_agi_minor: amt('spouse_agi'),
       family_size: f.family_size === '' ? null : Number(f.family_size), spouse_federal_debt_minor: amt('spouse_federal_debt'), residence_state: f.residence_state || null } });
-    setDirty(false); si.reload();
+    si.setData(out); setDirty(false);
     onCalculated(await api(`/crm/clients/${leadId}/loan-programs/calculate`, { body: {} }));
   }, 'Calculated and saved');
   const readFile = (file?: File) => { if (!file) return; setMsg('');

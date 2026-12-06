@@ -12,6 +12,7 @@ import { stampAgreement, type TemplateDef } from './pdf.js';
 import { PDFDocument } from 'pdf-lib';
 import { agreementFieldCatalog, agreementValues } from '../clientservice.routes.js';
 import { loadSlfTemplateAssets } from './service.js';
+import { createDraft, publish, getLayout, layoutFields } from '../designer/service.js';
 import {
   packetInput, createPacket, sendPacket, voidPacket, countersign, packetContext, verifyEvents,
   resolveSignerToken, signerView, signerPreviewPdf, signerConsent, signerSign, signerDecline, AGREEMENT_STATUS_LABEL,
@@ -62,6 +63,88 @@ agreementsRouter.post('/agreements/templates/:id/approve', requirePerm('agreemen
 // ───────────── template builder (upload a PDF, place CRM fields, signatures and dates on its pages) ─────────────
 agreementsRouter.get('/agreements/field-catalog', requirePerm('agreements.read'), ah(async (req, res) => {
   res.json(await withTenant(req.principal!.tenantId!, (db) => agreementFieldCatalog(db, req.principal!.tenantId!)));
+}));
+
+/** New custom field, named by staff while tagging an agreement: it is added to the client profile (System Designer layout
+ *  of the client file or Agreement Info, published at once — the same change System Designer makes), so the value is
+ *  collected on the client record, then placed on the template like any other CRM field. Never required on the record
+ *  itself (that would block saving existing clients); "Required before sending" is set per template. */
+const CF_TYPES = ['text', 'long_text', 'number', 'currency', 'percentage', 'date', 'boolean', 'dropdown', 'email', 'phone'] as const;
+const customFieldIn = z.object({
+  label: z.string().trim().min(1).max(80),
+  module: z.enum(['leads', 'service_info']),
+  type: z.enum(CF_TYPES).default('text'),
+  section: z.string().trim().min(1).max(80).default('Agreement fields'),
+  options: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
+  help: z.string().trim().max(200).optional(),
+}).strict();
+agreementsRouter.post('/agreements/field-catalog/custom', requirePerm('agreements.template', 'designer.write', 'designer.publish'), ah(async (req, res) => {
+  const p = req.principal!; const b = customFieldIn.parse(req.body);
+  if (b.type === 'dropdown' && !b.options?.length) throw badRequest('Add the dropdown choices');
+  const out = await withTenant(p.tenantId!, async (db) => {
+    const cur = await getLayout(db, p.tenantId!, b.module);
+    const doc: any = cur ? structuredClone(cur) : { sections: [], list_columns: [] };
+    const taken = new Set(layoutFields(doc).map((f: any) => f.key));
+    if (layoutFields(doc).some((f: any) => f.label.trim().toLowerCase() === b.label.toLowerCase())) throw new AppError(409, 'field_exists', `A field named “${b.label}” already exists in this tab — pick it from the list`);
+    const base = slug(b.label).slice(0, 40); let key = base; let n = 2; while (taken.has(key)) key = `${base}_${n++}`;
+    let sec = doc.sections.find((s: any) => s.title.trim().toLowerCase() === b.section.toLowerCase());
+    if (!sec) {
+      if (doc.sections.length >= 20) throw badRequest('This tab already has 20 sections; choose an existing one');
+      const ids = new Set(doc.sections.map((s: any) => s.id)); let id = slug(b.section).slice(0, 40); let i = 2; while (ids.has(id)) id = `${slug(b.section).slice(0, 40)}_${i++}`;
+      sec = { id, title: b.section, columns: 2, fields: [] }; doc.sections.push(sec);
+    }
+    sec.fields.push({ key, label: b.label, type: b.type, required: false, ...(b.type === 'dropdown' ? { options: b.options } : {}), ...(b.help ? { help: b.help } : {}) });
+    const d = await createDraft(db, p, { kind: 'layout', key: b.module, scope_level: 'tenant', document: doc, note: `Field “${b.label}” added from the agreement template builder` });
+    await publish(db, p, d.id, { acknowledge_warnings: true });
+    return { key: `cf_${b.module}_${key}`, label: b.label, type: 'text', sensitive: false, group: b.module === 'leads' ? 'Custom — client' : 'Custom — agreement info', section: sec.title };
+  });
+  res.status(201).json(out);
+}));
+
+/** Rename / move to another section / delete a custom field from the template builder. Deleting removes the field from the
+ *  client profile (values already saved stay in the record's history, like System Designer). A field placed on an approved
+ *  template cannot be deleted — that agreement must keep filling it; start a new version without it first. */
+const cfKey = (k: string) => { const m = /^cf_(leads|service_info)_([a-z][a-z0-9_]*)$/.exec(k); if (!m) throw badRequest('Only custom fields can be changed here; built-in CRM fields are part of the system'); return { module: m[1] as 'leads' | 'service_info', key: m[2] }; };
+const editLayout = async (db: any, p: any, module: 'leads' | 'service_info', note: string, fn: (doc: any) => void) => {
+  const cur = await getLayout(db, p.tenantId!, module); if (!cur) throw notFound('Field not found');
+  const doc: any = structuredClone(cur); fn(doc);
+  doc.sections = doc.sections.filter((s: any) => s.fields.length || doc.sections.length === 1);
+  const keys = new Set(layoutFields(doc).map((f: any) => f.key)); doc.list_columns = (doc.list_columns ?? []).filter((k: string) => keys.has(k));
+  const d = await createDraft(db, p, { kind: 'layout', key: module, scope_level: 'tenant', document: doc, note });
+  await publish(db, p, d.id, { acknowledge_warnings: true });
+};
+agreementsRouter.patch('/agreements/field-catalog/custom/:key', requirePerm('agreements.template', 'designer.write', 'designer.publish'), ah(async (req, res) => {
+  const p = req.principal!; const { module, key } = cfKey(req.params.key);
+  const b = z.object({ label: z.string().trim().min(1).max(80).optional(), section: z.string().trim().min(1).max(80).optional() }).strict().parse(req.body);
+  await withTenant(p.tenantId!, (db) => editLayout(db, p, module, `Field “${key}” changed from the agreement template builder`, (doc) => {
+    const si = doc.sections.findIndex((s: any) => s.fields.some((f: any) => f.key === key)); if (si < 0) throw notFound('Field not found');
+    const fi = doc.sections[si].fields.findIndex((f: any) => f.key === key); const f = doc.sections[si].fields[fi];
+    if (b.label) {
+      if (layoutFields(doc).some((x: any) => x.key !== key && x.label.trim().toLowerCase() === b.label!.toLowerCase())) throw new AppError(409, 'field_exists', `A field named “${b.label}” already exists in this tab`);
+      f.label = b.label;
+    }
+    if (b.section && b.section.toLowerCase() !== doc.sections[si].title.trim().toLowerCase()) {
+      doc.sections[si].fields.splice(fi, 1);
+      let to = doc.sections.find((s: any) => s.title.trim().toLowerCase() === b.section!.toLowerCase());
+      if (!to) { if (doc.sections.length >= 20) throw badRequest('This tab already has 20 sections'); const ids = new Set(doc.sections.map((s: any) => s.id)); let id = slug(b.section).slice(0, 40); let i = 2; while (ids.has(id)) id = `${slug(b.section).slice(0, 40)}_${i++}`; to = { id, title: b.section, columns: 2, fields: [] }; doc.sections.push(to); }
+      to.fields.push(f);
+    }
+  }));
+  res.json({ ok: true });
+}));
+agreementsRouter.delete('/agreements/field-catalog/custom/:key', requirePerm('agreements.template', 'designer.write', 'designer.publish'), ah(async (req, res) => {
+  const p = req.principal!; const { module, key } = cfKey(req.params.key);
+  await withTenant(p.tenantId!, async (db) => {
+    const used = (await db.query(`SELECT name, version FROM agreement_templates WHERE status = 'approved' AND definition->'merge_fields' @> $1::jsonb`, [JSON.stringify([{ key: req.params.key }])])).rows;
+    if (used.length) throw new AppError(409, 'field_in_use', `This field is on an approved agreement (${used.map((u) => `${u.name} v${u.version}`).join(', ')}). Start a new version without it, approve that, then delete the field.`);
+    await editLayout(db, p, module, `Field “${key}” deleted from the agreement template builder`, (doc) => {
+      const before = layoutFields(doc).length;
+      for (const s of doc.sections) s.fields = s.fields.filter((f: any) => f.key !== key);
+      if (layoutFields(doc).length === before) throw notFound('Field not found');
+    });
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'agreements.custom_field.deleted', targetType: 'layout', targetId: `${module}.${key}` });
+  });
+  res.json({ ok: true });
 }));
 
 const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 't_$1').slice(0, 50) || 'agreement';

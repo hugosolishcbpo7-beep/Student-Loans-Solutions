@@ -19,7 +19,7 @@ type MergeField = { key: string; label: string; required: boolean; placements: P
 type Sig = { id: string; role: 'client' | 'company'; required: boolean; title: string; note?: string | null; signature_at: Pl; date_at: Pl | null };
 type Draft = { n: number; date_at: Pl; amount_at: Pl };
 type Def = { pages: number; merge_fields: MergeField[]; signature_points: Sig[]; draft_schedule: Draft[]; not_signed: any[]; excluded_fields: any[] };
-type CatalogItem = { key: string; label: string; type: string; sensitive: boolean; group: string };
+type CatalogItem = { key: string; label: string; type: string; sensitive: boolean; group: string; custom?: boolean; section?: string };
 type Tool = { kind: 'field'; key: string } | { kind: 'sig'; role: 'client' | 'company' } | { kind: 'date'; id: string } | { kind: 'draft'; n: number; part: 'date_at' | 'amount_at' } | null;
 type Sel = { kind: 'field'; key: string; i: number } | { kind: 'sig'; id: string; part: 'signature_at' | 'date_at' } | { kind: 'draft'; n: number; part: 'date_at' | 'amount_at' } | null;
 
@@ -45,16 +45,27 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
   const [q, setQ] = useState(''); const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState(''); const [dirty, setDirty] = useState(false); const [saved, setSaved] = useState(false);
   const [preview, setPreview] = useState<string | null>(null); const [previewLead, setPreviewLead] = useState('');
   const editable = t.data?.status === 'draft' && can('agreements.template');
+  const canFields = can('agreements.template') && can('designer.write') && can('designer.publish');
+  const [cfOpen, setCfOpen] = useState(false); const [cfEdit, setCfEdit] = useState<CatalogItem | null>(null);
 
   useEffect(() => {
     if (!t.data || dirty) return;   // live updates never overwrite unsaved placements
     const d = t.data.definition as Def;
     setDef({ pages: d.pages, merge_fields: d.merge_fields ?? [], signature_points: d.signature_points ?? [], draft_schedule: d.draft_schedule ?? [], not_signed: d.not_signed ?? [], excluded_fields: d.excluded_fields ?? [] });
     setMeta({ name: t.data.name, language: t.data.language ?? 'en', doc_type: t.data.doc_type ?? 'service_agreement', disclosures: (t.data.disclosures ?? []).join('\n') });
+  }, [t.data, dirty]);
+  // Unsaved placements: the browser asks before the page is closed or reloaded.
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
+  // The template's PDF never changes, so it is loaded once: saves and live updates never re-draw the pages.
+  useEffect(() => {
     let live = true;
     fetchBytes(`/agreements/templates/${templateId}/source.pdf`).then((buf) => pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise).then((d2) => { if (live) setDoc(d2); }).catch(setErr);
     return () => { live = false; };
-  }, [t.data, templateId]);
+  }, [templateId]);
 
   const change = (fn: (d: Def) => Def) => { setDef((d) => (d ? fn(structuredClone(d)) : d)); setDirty(true); setMsg(''); };
   const cat = useMemo(() => new Map((catalog.data ?? []).map((c) => [c.key, c])), [catalog.data]);
@@ -104,7 +115,7 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
     disclosures: meta!.disclosures.split('\n').map((x) => x.trim()).filter(Boolean),
     definition: { merge_fields: def!.merge_fields.map(({ key, label, required, placements }) => ({ key, label, required, placements })), signature_points: def!.signature_points,
       draft_schedule: def!.draft_schedule, not_signed: def!.not_signed, excluded_fields: def!.excluded_fields } });
-  const save = async () => { setErr(null); try { await api(`/agreements/templates/${templateId}`, { method: 'PUT', body: body() }); setDirty(false); setSaved(true); setMsg('Saved'); } catch (e) { setErr(e); throw e; } };
+  const save = async () => { setErr(null); try { const out = await api(`/agreements/templates/${templateId}`, { method: 'PUT', body: body() }); t.setData(out); setDirty(false); setSaved(true); setMsg('Saved'); } catch (e) { setErr(e); throw e; } };
   const showPreview = async (withLead: boolean) => {
     setErr(null);
     try {
@@ -115,6 +126,17 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
   const approve = async () => {
     if (!window.confirm('Approve this template? It becomes the version used for new agreements, older approved versions of it are retired, and it can no longer be edited.')) return;
     try { if (dirty) await save(); await api(`/agreements/templates/${templateId}/approve`, { body: {} }); onClose(true); } catch (e) { setErr(e); }
+  };
+
+  const deleteCustom = async (c: CatalogItem) => {
+    if (!window.confirm(`Delete the field “${c.label}” from the client profile${placedCount(c.key) ? ' and remove its tags from this template' : ''}? Values already saved for clients are kept in their history.`)) return;
+    setErr(null);
+    try {
+      await api(`/agreements/field-catalog/custom/${c.key}`, { method: 'DELETE' });
+      if (placedCount(c.key) && editable) { change((d) => { d.merge_fields = d.merge_fields.filter((f) => f.key !== c.key); return d; }); if (sel?.kind === 'field' && sel.key === c.key) setSel(null); }
+      if (tool?.kind === 'field' && tool.key === c.key) setTool(null);
+      catalog.reload(); setMsg(`Field “${c.label}” deleted${placedCount(c.key) && editable ? ' — Save to keep the template change' : ''}`);
+    } catch (e) { setErr(e); }
   };
 
   if (!t.data || !def || !meta) return <div className="tb"><p className="muted">Loading template…</p><ErrorNote error={err ?? t.error} /></div>;
@@ -159,10 +181,15 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
         <h4>CRM fields</h4>
         <input type="search" aria-label="Search fields" placeholder="Search fields…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="tb-fields">{groups.map((g) => { const items = (catalog.data ?? []).filter((c) => c.group === g && (!q || c.label.toLowerCase().includes(q.toLowerCase()))); if (!items.length) return null;
-          return <div key={g}><small className="tb-group">{g}</small>{items.map((c) => <button key={c.key} className={`tb-field ${tool?.kind === 'field' && tool.key === c.key ? 'on' : ''} ${placedCount(c.key) ? 'placed' : ''}`} disabled={!editable}
+          return <div key={g}><small className="tb-group">{g}</small>{items.map((c) => <div key={c.key} className="tb-field-row"><button className={`tb-field ${tool?.kind === 'field' && tool.key === c.key ? 'on' : ''} ${placedCount(c.key) ? 'placed' : ''}`} disabled={!editable}
             onClick={() => setTool({ kind: 'field', key: c.key })} title={c.sensitive ? 'Sensitive: masked on the review copy, full on the signed agreement' : undefined}>
-            <span>{c.label}</span>{c.sensitive && <Badge tone="warn">sensitive</Badge>}{placedCount(c.key) > 0 && <Badge tone="ok">{placedCount(c.key)}</Badge>}</button>)}</div>; })}</div>
-        <small className="muted">Add more fields in System Designer → Modules &amp; Fields; they appear here under “Custom”.</small>
+            <span>{c.label}</span>{c.sensitive && <Badge tone="warn">sensitive</Badge>}{placedCount(c.key) > 0 && <Badge tone="ok">{placedCount(c.key)}</Badge>}
+</button>
+            {c.custom && canFields && <span className="tb-cf-actions">
+              <button className="btn-link" aria-label={`Rename or move ${c.label}`} title="Rename or move to another section" onClick={() => setCfEdit(c)}>✎</button>
+              <button className="btn-link" aria-label={`Delete ${c.label}`} title="Delete this field from the client profile" onClick={() => deleteCustom(c)}>×</button></span>}</div>)}</div>; })}</div>
+        {canFields && <button className="btn sm" onClick={() => setCfOpen(true)}>+ New custom field</button>}
+        <small className="muted">Name any field you need: it is added to the client profile (client file or Agreement Info) so agents collect it, and you place it here. ✎ renames or moves it, × deletes it. All fields can also be managed in System Designer → Modules &amp; Fields.</small>
       </aside>
 
       <main className="tb-canvas">
@@ -209,7 +236,46 @@ export default function TemplateBuilder({ templateId, onClose }: { templateId: s
         </ul>
       </aside>
     </div>
+    {cfOpen && <CustomFieldForm sections={sectionsOf(catalog.data ?? [])} onClose={() => setCfOpen(false)} onCreated={(c) => { setCfOpen(false); catalog.reload(); setMsg(`Field “${c.label}” added to the client profile (${c.group.replace('Custom — ', '')} → ${c.section})${editable ? ' — click on the page where it goes' : ''}`); if (editable) setTool({ kind: 'field', key: c.key }); }} />}
+    {cfEdit && <CustomFieldForm field={cfEdit} sections={sectionsOf(catalog.data ?? [])} onClose={() => setCfEdit(null)} onCreated={(c) => { setCfEdit(null); catalog.reload(); if (editable && def.merge_fields.some((f) => f.key === c.key)) change((d) => { const f = d.merge_fields.find((x) => x.key === c.key); if (f && f.label === cfEdit.label) f.label = c.label; return d; }); setMsg(`Field “${c.label}” updated`); }} />}
     {preview && <div className="pdf-modal" role="dialog" aria-modal="true" aria-label="Template preview"><div className="row between"><b>Preview</b><button className="btn" onClick={() => { URL.revokeObjectURL(preview); setPreview(null); }}>Close</button></div><iframe title="Template preview" src={preview} /></div>}
+  </div>;
+}
+
+const sectionsOf = (cat: CatalogItem[]) => ({
+  leads: [...new Set(cat.filter((c) => c.custom && c.key.startsWith('cf_leads_')).map((c) => c.section!))],
+  service_info: [...new Set(cat.filter((c) => c.custom && c.key.startsWith('cf_service_info_')).map((c) => c.section!))],
+});
+const CF_TYPES: [string, string][] = [['text', 'Text'], ['long_text', 'Long text'], ['number', 'Number'], ['currency', 'Money ($)'], ['percentage', 'Percentage'], ['date', 'Date'], ['boolean', 'Yes / No'], ['dropdown', 'Dropdown'], ['email', 'Email'], ['phone', 'Phone']];
+
+/** Name a new custom field (or rename / move an existing one). New fields go to the client profile so they are collected. */
+function CustomFieldForm({ field, sections, onClose, onCreated }: { field?: CatalogItem; sections: { leads: string[]; service_info: string[] }; onClose: () => void; onCreated: (c: CatalogItem) => void }) {
+  const editMod = field ? (field.key.startsWith('cf_leads_') ? 'leads' : 'service_info') : null;
+  const [label, setLabel] = useState(field?.label ?? ''); const [module, setModule] = useState<'leads' | 'service_info'>(editMod ?? 'service_info');
+  const [type, setType] = useState('text'); const [options, setOptions] = useState(''); const [help, setHelp] = useState('');
+  const [section, setSection] = useState(field?.section ?? ''); const [newSection, setNewSection] = useState('');
+  const [err, setErr] = useState<unknown>(null); const [busy, setBusy] = useState(false);
+  const list = sections[module]; const sec = section === '__new' ? newSection.trim() : section || (list[0] ?? 'Agreement fields');
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(null); setBusy(true);
+    try {
+      if (field) { await api(`/agreements/field-catalog/custom/${field.key}`, { method: 'PATCH', body: { label: label.trim(), section: sec } }); onCreated({ ...field, label: label.trim(), section: sec }); }
+      else onCreated(await api<CatalogItem>('/agreements/field-catalog/custom', { body: { label: label.trim(), module, type, section: sec, ...(type === 'dropdown' ? { options: options.split(',').map((x) => x.trim()).filter(Boolean) } : {}), ...(help.trim() ? { help: help.trim() } : {}) } }));
+    } catch (e2) { setErr(e2); } finally { setBusy(false); }
+  };
+  return <div className="pdf-modal tb-cf-modal" role="dialog" aria-modal="true" aria-label={field ? 'Edit custom field' : 'New custom field'}>
+    <form className="form-grid one" onSubmit={submit}>
+      <b>{field ? 'Rename or move field' : 'New custom field'}</b>
+      <Field label="Field name"><input aria-label="Field name" autoFocus required maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Nombre del cónyuge, Vehicle VIN, Campaign code" /></Field>
+      <Field label="Collected on"><select aria-label="Collected on" disabled={!!field} value={module} onChange={(e) => { setModule(e.target.value as 'leads' | 'service_info'); setSection(''); }}><option value="service_info">Client file → Agreement Info</option><option value="leads">Client file → contact / Additional Information</option></select></Field>
+      {!field && <Field label="Type"><select aria-label="Field type" value={type} onChange={(e) => setType(e.target.value)}>{CF_TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>}
+      {type === 'dropdown' && !field && <Field label="Choices (comma separated)"><input aria-label="Choices" required value={options} onChange={(e) => setOptions(e.target.value)} placeholder="Option A, Option B" /></Field>}
+      <Field label="Section"><select aria-label="Section" value={section || (list[0] ?? '__new')} onChange={(e) => setSection(e.target.value)}>{list.map((x) => <option key={x} value={x}>{x}</option>)}<option value="__new">+ New section…</option></select></Field>
+      {(section === '__new' || (!section && !list.length)) && <Field label="New section name"><input aria-label="New section name" value={newSection} onChange={(e) => { setNewSection(e.target.value); setSection('__new'); }} placeholder="Agreement fields" /></Field>}
+      {!field && <Field label="Help text for agents (optional)"><input aria-label="Help text" maxLength={200} value={help} onChange={(e) => setHelp(e.target.value)} /></Field>}
+      <ErrorNote error={err} />
+      <div className="row"><button className="btn btn-gold" disabled={busy || !label.trim() || !sec}>{field ? 'Save' : 'Create field'}</button><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button></div>
+    </form>
   </div>;
 }
 

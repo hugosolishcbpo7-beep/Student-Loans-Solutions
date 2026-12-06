@@ -7,7 +7,7 @@ import { useLayout, CustomFieldsPanel } from '../components/CustomFields';
 import { PaymentCards, Emails, ServiceInfo, AgreementFromCrm } from './ClientService';
 import { BudgetAnalysis, DebtsBoard, EnrollmentPlan, LoanPrograms, ClientSnapshot } from './ClientPrograms';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { api, download, money, when } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, statusTone, useLoad } from '../components/ui';
@@ -43,20 +43,25 @@ type View = 'history' | 'calls' | 'emails' | 'notes' | 'emarketing' | 'sms' | 'd
   | 'validation' | 'budget' | 'program' | 'settlements' | 'applications';
 const TABS: [View, string][] = [['history', 'History'], ['calls', 'Calls'], ['emails', 'Emails'], ['notes', 'Notes'], ['emarketing', 'E-Marketing'], ['sms', 'SMS'], ['docs', 'Docs'], ['service', 'Agreement Info'],
   ['events', 'Events'], ['tasks', 'Tasks'], ['loan_programs', 'Loan Programs'], ['cards', 'Credit Cards'], ['bank', 'Bank Accounts'], ['debts', 'Debts'], ['loans', 'Loans'], ['lenders', 'Lenders'], ['servicing', 'Servicing'], ['alerts', 'Alerts']];
+const VIEWS = new Set<View>([...TABS.map(([k]) => k), 'validation', 'budget', 'program', 'settlements', 'applications']);
 const EVENT_KINDS = ['profile', 'status_change', 'system', 'debt', 'budget', 'enrollment', 'settlement', 'alert', 'document'];
 
 export default function ClientFile() {
   const { id = '' } = useParams(); const nav = useNavigate(); const { can } = useApp();
   const f = useLoad(() => api(`/crm/clients/${id}/file`), [id]);
   const favs = useLoad(() => api('/crm/favorites').catch(() => []), [id]);
-  const [view, setView] = useState<View>('history'); const [q, setQ] = useState('');
+  // The open tab is part of the address (?tab=docs), so a reload or an app update never moves you to another tab.
+  const [params, setParams] = useSearchParams();
+  const view: View = VIEWS.has(params.get('tab') as View) ? (params.get('tab') as View) : 'history';
+  const setView = (v: View) => setParams((p) => { const n = new URLSearchParams(p); if (v === 'history') n.delete('tab'); else n.set('tab', v); return n; }, { replace: true });
+  const [q, setQ] = useState('');
   const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
   const [alerting, setAlerting] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   const leadLayout = useLayout('leads');
   const [tick, setTick] = useState(0);
   const run: Run = async (fn, ok) => { setErr(null); setMsg(''); try { await fn(); if (ok) setMsg(ok); f.reload(); favs.reload(); setTick((t) => t + 1); } catch (e) { setErr(e); } };
-  useEffect(() => { setView('history'); setQ(''); }, [id]);
+  useEffect(() => { setQ(''); }, [id]);
   if (f.error) return <div><ErrorNote error={f.error} /><Link to="/crm">← Back to Contacts</Link></div>;
   if (!f.data) return <p className="muted">Loading client dashboard…</p>;
   const { client: c } = f.data; const dv = c.file_type === 'debt_validation';
@@ -147,7 +152,7 @@ function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view:
     case 'calls': return <Activity title="Calls with this client." items={file.history} kinds={['call']} q={q} leadId={leadId} composer="call" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'emails': return <><Emails leadId={leadId} client={c} run={run} />
       <Activity title="Email activity on this file (sent emails and logged email notes)." items={file.history} kinds={['email']} q={q} leadId={leadId} composer="email" onChange={() => run(async () => undefined)} onError={onError} /></>;
-    case 'service': return <ServiceInfo key={tick} leadId={leadId} run={run} />;
+    case 'service': return <ServiceInfo leadId={leadId} run={run} />;
     case 'loan_programs': return <LoanPrograms leadId={leadId} run={run} refreshKey={tick} />;
     case 'notes': return <Activity title="Notes and meetings." items={file.history} kinds={['note', 'meeting']} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'sms': return <><SmsComposer leadId={leadId} phone={c.phone} run={run} />

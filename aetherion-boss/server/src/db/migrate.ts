@@ -35,7 +35,7 @@ export async function migrate(log = console.log): Promise<string[]> {
       REVOKE INSERT, UPDATE, DELETE ON audit_log FROM aetherion_app;
       REVOKE ALL ON schema_migrations FROM aetherion_app;
       GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO aetherion_app;
-      GRANT EXECUTE ON FUNCTION audit_append(uuid,text,text,text,text,text,jsonb), audit_verify() TO aetherion_app;
+      GRANT EXECUTE ON FUNCTION audit_append(uuid,text,text,text,text,text,jsonb), audit_verify(), lead_assigned_agent(uuid) TO aetherion_app;
     `);
   } finally {
     await client.end();

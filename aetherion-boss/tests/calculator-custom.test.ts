@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { getCtx, makeUser, publishConfig, ownerClient } from './helpers.js';
+import { getCtx, makeUser, publishConfig, ownerClient, OWNER } from './helpers.js';
 import { estimatePlans } from '../server/src/modules/finance/repayment.js';
 import { parseNslds } from '../server/src/modules/finance/nslds.js';
 
@@ -133,5 +133,18 @@ describe('FSA login and the agent signature', () => {
     expect(d.signers.find((x: any) => x.role === 'company').user_id).toBe(mgrId);
     await admin.patch(`/api/crm/leads/${lead}`).send({ owner_user_id: null }).expect(200);
     expect((await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name } }).expect(422)).body.error.code).toBe('no_assigned_agent');
+
+    // assigned to the platform owner (an account outside the company's own users): a company admin can still send it,
+    // and the platform owner is the agent who signs
+    const db = await ownerClient();
+    try {
+      const owner = (await db.query(`SELECT id, display_name FROM users WHERE lower(email) = lower($1)`, [OWNER.email])).rows[0];
+      await db.query(`UPDATE leads SET owner_user_id = $2 WHERE id = $1`, [lead, owner.id]);
+      const ag2 = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
+      expect(ag2.agent.name).toBe(owner.display_name);
+      expect(ag2.missing_required.map((m: any) => m.key)).not.toContain('assigned_agent');
+      const pk2 = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead, values: vals, client: { name: vals.client_full_name } }).expect(201)).body;
+      expect((await admin.get(`/api/agreements/packets/${pk2.id}`).expect(200)).body.signers.find((x: any) => x.role === 'company').user_id).toBe(owner.id);
+    } finally { await db.end(); }
   });
 });

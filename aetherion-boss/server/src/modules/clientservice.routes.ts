@@ -294,10 +294,10 @@ export async function agreementFieldCatalog(db: Db, tenantId: string) {
     { key: 'spouse_federal_debt', label: 'Spouse federal student loan debt ($)', type: 'currency', sensitive: false },
     { key: 'residence_state', label: 'State of residence', type: 'text', sensitive: false },
   ].map((f) => ({ ...f, group: 'Paperwork & household' }));
-  const custom: typeof base = [];
+  const custom: (typeof base[number] & { custom?: boolean; section?: string })[] = [];
   for (const [mod, title] of [['leads', 'Custom — client'], ['service_info', 'Custom — agreement info']] as const) {
     const lay = await getLayout(db, tenantId, mod);
-    for (const f of lay ? layoutFields(lay) : []) custom.push({ key: `cf_${mod}_${f.key}`, label: f.label, type: 'text', sensitive: false, group: title });
+    for (const s of lay?.sections ?? []) for (const f of s.fields) custom.push({ key: `cf_${mod}_${f.key}`, label: f.label, type: 'text', sensitive: false, group: title, custom: true, section: s.title });
   }
   return [...base, ...extra, ...custom];
 }
@@ -307,7 +307,8 @@ export async function agreementValues(db: Db, leadId: string, full: boolean) {
   const l = await leadOr404(db, leadId);
   const si = (await db.query(`SELECT * FROM client_service_info WHERE lead_id = $1`, [leadId])).rows[0] ?? {};
   const card = (await db.query(`SELECT * FROM client_payment_cards WHERE lead_id = $1 AND removed_at IS NULL ORDER BY is_primary DESC, created_at LIMIT 1`, [leadId])).rows[0];
-  const owner = l.owner_user_id ? (await db.query(`SELECT display_name FROM users WHERE id = $1`, [l.owner_user_id])).rows[0]?.display_name : null;
+  // the assigned agent may be a platform-level account: read through the narrow lookup (id + name of the active assignee only)
+  const owner: string | null = l.owner_user_id ? (await db.query(`SELECT display_name FROM lead_assigned_agent($1)`, [leadId])).rows[0]?.display_name ?? null : null;
   const loans = (await db.query(`SELECT count(*)::int n, coalesce(sum(current_balance_minor),0)::bigint total FROM client_debts WHERE lead_id = $1 AND kind = 'student_loan_federal' AND status NOT IN ('withdrawn','paid_off')`, [leadId])).rows[0];
   const caseNo = (await db.query(`SELECT case_number FROM cases WHERE lead_id = $1 ORDER BY created_at DESC LIMIT 1`, [leadId])).rows[0]?.case_number;
   const name = `${l.first_name ?? ''} ${l.last_name ?? ''}`.trim().replace(/\s+/g, ' ');
@@ -370,7 +371,7 @@ clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read
     const ready = readiness(def, vals, drafts);
     // the agent the client is assigned to signs on behalf of Student Loans Solutions
     const agentSigns = def.signature_points.some((s) => s.role === 'company');
-    if (agentSigns && !lead.owner_user_id) ready.missing_required.push({ key: 'assigned_agent', label: 'Assigned agent (signs on behalf of Student Loans Solutions)', required: true });
+    if (agentSigns && !values.representative_name) ready.missing_required.push({ key: 'assigned_agent', label: lead.owner_user_id ? 'Assigned agent (the current one is not an active user — reassign the client)' : 'Assigned agent (signs on behalf of Student Loans Solutions)', required: true });
     return { template: { id: t.id, name: t.name, version: t.version, language: t.language },
       fields: def.merge_fields.map((f) => ({ key: f.key, label: f.label, required: f.required, sensitive: f.sensitive, value: vals[f.key] ?? '' })),
       agent: agentSigns ? { name: values.representative_name || null, signs: def.signature_points.filter((s) => s.role === 'company').map((s) => `page ${s.signature_at.page}`) } : null,

@@ -38,7 +38,10 @@ export default function Agreements() {
   }, [leadParam, templates.data, creating]);
   const [pdf, setPdf] = useState<string | null>(null); const [err, setErr] = useState<unknown>(null);
   const showPdf = (path: string) => pdfBlobUrl(path).then(setPdf).catch(setErr);
-  const [building, setBuilding] = useState<string | null>(null); const [uploading, setUploading] = useState(false); const [showRetired, setShowRetired] = useState(false);
+  // The open template is part of the address, so a page reload (or an app update) reopens the builder where you were.
+  const building = params.get('builder');
+  const setBuilding = (id: string | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('builder', id); else n.delete('builder'); return n; });
+  const [uploading, setUploading] = useState(false); const [showRetired, setShowRetired] = useState(false);
   const act = async (fn: () => Promise<any>) => { setErr(null); try { await fn(); templates.reload(); } catch (e) { setErr(e); } };
   const newVersion = (t: any) => act(async () => { const n = await api('/agreements/templates', { body: { name: t.name, language: t.language ?? 'en', doc_type: t.doc_type ?? 'service_agreement', from_template_id: t.id } }); setBuilding(n.id); });
   if (building) return <Suspense fallback={<p className="muted">Loading the template builder…</p>}><TemplateBuilder templateId={building} onClose={() => { setBuilding(null); templates.reload(); }} /></Suspense>;

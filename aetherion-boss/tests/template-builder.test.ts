@@ -74,4 +74,40 @@ describe('Agreement template builder', () => {
     await admin.post(`/api/agreements/templates/${v2.id}/retire`).send({}).expect(200);
     await admin.delete(`/api/agreements/templates/${v2.id}`).expect(200);
   });
+
+  it('names new custom fields while tagging: added to the client profile, placed, renamed, moved and deleted', async () => {
+    const tag = crypto.randomUUID().slice(0, 6);
+    const label = `Nombre del cónyuge ${tag} (TEST)`;
+    expect((await agent.post('/api/agreements/field-catalog/custom').send({ label, module: 'service_info' })).status).toBe(403);
+    expect((await admin.post('/api/agreements/field-catalog/custom').send({ label: `Pick ${tag}`, module: 'service_info', type: 'dropdown' }).expect(400)).body.error.message).toMatch(/choices/);
+    const cf = (await admin.post('/api/agreements/field-catalog/custom').send({ label, module: 'service_info', type: 'text', section: `Contrato ${tag}` }).expect(201)).body;
+    expect(cf).toMatchObject({ label, group: 'Custom — agreement info', section: `Contrato ${tag}` });
+    expect(cf.key).toMatch(/^cf_service_info_nombre_del_conyuge_/);
+    expect((await admin.post('/api/agreements/field-catalog/custom').send({ label, module: 'service_info' }).expect(409)).body.error.code).toBe('field_exists');
+    expect((await admin.get('/api/agreements/field-catalog').expect(200)).body.find((f: any) => f.key === cf.key)).toMatchObject({ custom: true });
+    // it is on the client profile now: the record accepts it (and the layout every screen reads has it)
+    const plain = cf.key.replace('cf_service_info_', '');
+    const layout = (await admin.get('/api/designer/effective/layout/service_info').expect(200)).body.effective;
+    expect(layout.sections.find((s: any) => s.title === `Contrato ${tag}`).fields.map((f: any) => f.key)).toContain(plain);
+    const lead = (await admin.post('/api/crm/leads').send({ first_name: 'Cf', last_name: `Test ${tag} (TEST)` }).expect(201)).body.lead.id;
+    await admin.put(`/api/crm/clients/${lead}/service-info`).send({ custom: { [plain]: 'Ana Prueba (TEST)' } }).expect(200);
+
+    // rename and move to another section
+    await admin.patch(`/api/agreements/field-catalog/custom/${cf.key}`).send({ label: `${label} 2`, section: `Otra sección ${tag}` }).expect(200);
+    expect((await admin.get('/api/agreements/field-catalog').expect(200)).body.find((f: any) => f.key === cf.key)).toMatchObject({ label: `${label} 2`, section: `Otra sección ${tag}` });
+    expect((await admin.patch('/api/agreements/field-catalog/custom/client_ssn').send({ label: 'x' }).expect(400)).body.error.message).toMatch(/built-in/);
+
+    // placed on an approved agreement → cannot be deleted until a version without it is approved
+    const t = (await admin.post('/api/agreements/templates').send({ name: `Cf template ${tag} (TEST)`, pdf_base64: await pdf(1) }).expect(201)).body;
+    await admin.put(`/api/agreements/templates/${t.id}`).send({ definition: { merge_fields: [{ key: cf.key, label: 'Cónyuge', required: true, placements: [{ page: 1, x: 100, y: 500 }] }],
+      signature_points: [{ id: 'client_sig_1', role: 'client', required: true, title: 'Firma', signature_at: { page: 1, x: 100, y: 120 }, date_at: null }], draft_schedule: [] } }).expect(200);
+    await admin.post(`/api/agreements/templates/${t.id}/approve`).send({}).expect(200);
+    const data = (await admin.get(`/api/crm/clients/${lead}/agreement-data?template_id=${t.id}`).expect(200)).body;
+    expect(data.fields.find((f: any) => f.key === cf.key).value).toBe('Ana Prueba (TEST)');   // filled from the client profile
+    expect((await admin.delete(`/api/agreements/field-catalog/custom/${cf.key}`).expect(409)).body.error.code).toBe('field_in_use');
+    await admin.post(`/api/agreements/templates/${t.id}/retire`).send({}).expect(200);
+    await admin.delete(`/api/agreements/field-catalog/custom/${cf.key}`).expect(200);
+    expect((await admin.get('/api/agreements/field-catalog').expect(200)).body.find((f: any) => f.key === cf.key)).toBeUndefined();
+  });
 });
+

@@ -1,4 +1,4 @@
-import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Component, StrictMode, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import '@fontsource/cinzel/500.css'; import '@fontsource/cinzel/700.css';
@@ -205,9 +205,22 @@ function useDisabledHints() {
   }, []);
 }
 
+/** A screen that fails to render shows a message with a Reload button instead of a blank page; the rest of the app
+ *  (sidebar, top bar) stays usable and moving to another page clears it. */
+class ScreenBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidUpdate(prev: { resetKey: string }) { if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null }); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <div className="panel" role="alert"><h3>This screen could not be shown</h3><p className="muted">Nothing was lost — saved work is on the server. Reload to continue.</p>
+      <button className="btn btn-gold" onClick={() => window.location.reload()}>Reload</button></div>;
+  }
+}
+
 function Shell() {
   useEscapeClosesDialogs();
-  const app = useApp(); const nav = useNavigate();
+  const app = useApp(); const nav = useNavigate(); const loc = useLocation();
   const { me, tenantId, setTenantId, can, quality, setQuality, reducedMotion, setReducedMotion, branding, logout } = app;
   const [tabs, setTabs] = useState<TabSetting[] | undefined>();
   useEffect(() => {
@@ -248,7 +261,7 @@ function Shell() {
         </div>
         <CommandPalette entries={NAV.flatMap((g) => g.items.filter((i) => (!i.perm || can(i.perm)) && (!i.tenant || tenantId)).map((i) => ({ to: i.to, label: i.label, group: g.group })))} />
         <main className="content" key={tenantId ?? 'platform'}>
-          <Suspense fallback={<div className="loading"><Glyph3D kind="emblem" size={96} /></div>}>
+          <ScreenBoundary resetKey={loc.pathname}><Suspense fallback={<div className="loading"><Glyph3D kind="emblem" size={96} /></div>}>
             <Routes>
               <Route path="/" element={<MissionControl />} />
               <Route path="/tenants" element={<Tenants />} />
@@ -282,7 +295,7 @@ function Shell() {
               <Route path="/portal-inbox" element={<PortalInbox />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
-          </Suspense>
+          </Suspense></ScreenBoundary>
         </main>
       </div>
     </div>
