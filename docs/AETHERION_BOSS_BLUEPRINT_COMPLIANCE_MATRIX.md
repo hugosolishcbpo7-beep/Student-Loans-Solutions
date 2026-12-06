@@ -48,8 +48,8 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | BP-5.1a | Revenue/expense records, double-entry ledger | `finance/service.ts` | `ledger_accounts`, `journal_entries`, `journal_lines`, `payments`, `payment_events` (001) | `finance-sentinel.test.ts` | VERIFIED | Balanced postings, idempotency, payment state machine. |
 | BP-5.1b | Invoices, credit notes, receipts, AR/AP | — | — | — | NOT IMPLEMENTED | |
 | BP-5.1c | Fees and settlements (debt programs) | `crmops.routes.ts` billing, `clientfile.routes.ts` | `settlement_offers` (009, 011, 012) | `crm-modules.test.ts` | VERIFIED | Earned → eligible → recorded → verified (four-eyes) → collected → reconciled through payments + ledger. |
-| BP-5.1d | Tax classification, intercompany, cost attribution, auditor access, exports | auditor role | — | — | PARTIAL | Auditor read-only role only. |
-| BP-5.2 | Legal-entity / profitability / consolidated reporting | entity books (`/portfolio/entities/:id/books`), consolidated view (`/portfolio/consolidated`) | 016 | `portfolio.test.ts` (8 tests) | PARTIAL | Built: each entity's own book and trial balance; derived consolidated view per currency (no conversion), intercompany listed and not eliminated. Not built: business/vertical/campaign profitability, consolidation/elimination rules (need accounting design). |
+| BP-5.1d | Tax classification, intercompany, cost attribution, auditor access, exports | entity-scoped finance access (`entity_access_grants`, `entityScope`/`assertCanPost`), intercompany flag on payments, brand attribution of journal entries | 016, 017 | `portfolio-access.test.ts` (4 tests), `portfolio.test.ts` | PARTIAL | Built: auditors/accountants limited to granted entities (read or post; enforced on every read and posting path; never the general book); intercompany marking; cost/revenue attribution to brand. Not built: tax classification by jurisdiction, financial exports. Known gap: Mission Control dashboards still show tenant-wide payment counts to scoped users. |
+| BP-5.2 | Legal-entity / profitability / consolidated reporting | entity books, consolidated view, profitability (`/portfolio/profitability`) | 016, 017 | `portfolio.test.ts`, `portfolio-access.test.ts` (4 tests) | PARTIAL | Built: each entity's own book; derived consolidated view per currency (no conversion; intercompany listed, not eliminated); profitability by entity × brand × vertical with margin and period. Not built: campaign-level profitability (payments are not linked to campaigns), consolidation/elimination rules (need accounting design). |
 | BP-5.3 | Currency integrity | single-currency guard in `createPayment` | `ledger_accounts.currency` | `hardening.test.ts` | PARTIAL | Mixing currencies refused (verified); multi-currency books and FX records not built. |
 | BP-5.4 | Separate fund flows per entity | payments carry their legal entity (explicit or from the brand); postings go only to that entity's book; DB refuses cross-book journal lines | 016 | `portfolio.test.ts` (8 tests) | PARTIAL | Built: entity attribution, per-book currency, intercompany flag. Not built: merchant accounts per entity (no payment provider connected). |
 | BP-6.2 | Provider-independent Payment Core | internal payments + ledger | 001 | `finance-sentinel.test.ts` | PARTIAL | Registry, provider configuration, orchestration not built. |
@@ -63,7 +63,7 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | ID | Requirement | Implementation | Tables / migrations | Tests | Status | Evidence / remaining |
 |---|---|---|---|---|---|---|
 | BP-7.1 | CRM & customer accounts | `business.routes.ts`, `clientfile.routes.ts`, `crmops.routes.ts`, `intake.routes.ts`; `CRM.tsx`, `ClientFile.tsx` | 001, 007, 009–013 | `cases-crm`, `client-file`, `crm-modules`, `intake`, `business` | PARTIAL | Leads, client files, accounts, cases, activities, assignment, consent, audit verified. No opportunity entity. |
-| BP-7.2 | Multi-company portfolio management | Portfolio page (entities, brands → entity, ownership, books, consolidated) | 016 | `portfolio.test.ts` (8 tests), `isolation.test.ts` | PARTIAL | Built: see BP-2.1/2.2/5.2. Not built: delegated access across entities, projects, accountant/auditor entity-scoped access. |
+| BP-7.2 | Multi-company portfolio management | Portfolio page (entities, brands → entity, ownership, finance access, books, profitability, consolidated) | 016, 017 | `portfolio.test.ts`, `portfolio-access.test.ts` (4 tests), `isolation.test.ts` | PARTIAL | Built: see BP-2.1/2.2/5.1d/5.2, including delegated entity-scoped finance access. Not built: projects; delegated access for non-finance modules. |
 | BP-7.3 | BPO client & campaign management | `workforce.routes.ts` | 005 | `workforce-bpo.test.ts` | PARTIAL | See BP-3. |
 | BP-7.4a | Templates, versioned, hashed source | `agreements/service.ts` `importTemplate` | `agreement_templates` (004) | `agreements.test.ts` | VERIFIED | Source SHA-256 verified; 25-page PDF. |
 | BP-7.4b | Packets, frozen content, encrypted values | `createPacket` | `agreement_packets` | `agreements.test.ts` | VERIFIED | Snapshot hash; values encrypted and masked. |
@@ -206,3 +206,11 @@ agreements kept). All entities below are TEST data created through the Portfolio
 | Entity books | Subsidiary: revenue $499.00, trial balance balanced; parent: $0. |
 | Consolidated view | USD: 2 books, revenue $499.00; per-entity rows separate; basis text states nothing is merged or converted. |
 | Defect found and fixed | Relationship form defaulted to the UTC date (showed "future" in the evening); now uses the local date. |
+
+## Appendix G — Entity-scoped finance access and profitability: UI run (2026-12-05)
+
+Migration 017 applied to the existing test database (journal entries are immutable and were not modified; older payment
+postings are attributed to their brand through the payment). On the Portfolio page: the new "Finance access" tab granted
+read access on "TEST Student Loan Services LLC" to a bench user with a recorded purpose, listed it, then revoked it (kept
+under "Revoked grants"). The "Profitability" tab showed the TEST payment as "Not attributed to a brand" (it was recorded
+against the entity only), $499.00 revenue, 100 % margin, with the basis text stating that currencies are never converted.

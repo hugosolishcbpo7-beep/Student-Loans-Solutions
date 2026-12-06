@@ -12,7 +12,7 @@ import { createDraft, publish, rollback, archive, validateDoc, dependencyCheck, 
 import { runTriggered } from './designer/workflows.js';
 import { TOOLS, requestSunStudio, syncAgentsFromSunStudio, SunStudioUnavailable } from './sunstudio/bridge.js';
 import { sunStudioHealth, sunStudioComponents, publicSettings, updateGatewaySettings, bossProcessMetrics, chronosQuery, chronosWrite } from './sunstudio/gateway.js';
-import { balances, postEntry, reverseEntry, createPayment, transitionPayment, reconciliation, TRANSITIONS, APPROVAL_REQUIRED } from './finance/service.js';
+import { balances, postEntry, reverseEntry, createPayment, transitionPayment, reconciliation, TRANSITIONS, APPROVAL_REQUIRED, entityScope, type EntityScope } from './finance/service.js';
 import { hasPerm } from '../auth/permissions.js';
 
 export const platformRouter = Router();
@@ -252,30 +252,54 @@ platformRouter.post('/sunstudio/memory/write', requireTenant, requirePerm('ai.us
 platformRouter.get('/sunstudio/tools', (_req, res) => res.json(Object.entries(TOOLS).map(([k, t]) => ({ tool: k, description: t.description, permission: t.permission, mode: t.mode }))));
 
 // ═════════ FINANCE ═════════
+// Entity-scoped users (active entity_access_grants) only see their granted books; the general book is outside their
+// scope. Posting checks live in the finance service so every path (Finance page, CRM fees, approvals) is covered.
+const scopeIds = (s: EntityScope) => (s ? [...s.read] : null);
+
 /** ?entity=<legal entity id> for that entity's own book; omitted = the tenant's general book. */
 platformRouter.get('/finance/accounts', requireTenant, requirePerm('finance.read'), ah(async (req, res) => {
   const entity = req.query.entity ? z.string().uuid().parse(req.query.entity) : null;
-  res.json(await withTenant(req.principal!.tenantId!, (db) => balances(db, req.principal!.tenantId!, entity)));
+  const p = req.principal!;
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const s = await entityScope(db, p.userId);
+    if (s && (!entity || !s.read.has(entity))) throw new AppError(403, 'entity_scope', 'Your finance access does not include this book');
+    return balances(db, p.tenantId!, entity);
+  }));
 }));
 platformRouter.get('/finance/entries', requireTenant, requirePerm('finance.read'), ah(async (req, res) => {
-  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
+  const p = req.principal!;
+  res.json(await withTenant(p.tenantId!, async (db) => (await db.query(
     `SELECT e.*, (SELECT json_agg(json_build_object('code', a.code, 'name', a.name, 'debit_minor', l.debit_minor, 'credit_minor', l.credit_minor)) FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id WHERE l.entry_id = e.id) lines,
             EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of = e.id) reversed
-       FROM journal_entries e ORDER BY e.posted_at DESC LIMIT 200`)).rows));
+       FROM journal_entries e WHERE ($1::uuid[] IS NULL OR e.legal_entity_id = ANY($1::uuid[])) ORDER BY e.posted_at DESC LIMIT 200`, [scopeIds(await entityScope(db, p.userId))])).rows));
 }));
 platformRouter.post('/finance/entries', requireTenant, requirePerm('finance.post'), ah(async (req, res) => {
   const b = z.object({ memo: z.string().min(1).max(300), period: z.string().regex(/^\d{4}-\d{2}$/).optional(), idempotency_key: z.string().max(120).optional(),
+    legal_entity_id: z.string().uuid().nullish(), business_id: z.string().uuid().nullish(),
     lines: z.array(z.object({ account_code: z.string(), debit_minor: z.number().int().min(0).optional(), credit_minor: z.number().int().min(0).optional() })).min(2) }).parse(req.body);
   const p = req.principal!;
-  const r = await withTenant(p.tenantId!, (db) => postEntry(db, p.tenantId!, { type: 'user', id: p.userId, userId: p.userId }, b));
+  const r = await withTenant(p.tenantId!, async (db) => {
+    let entityId = b.legal_entity_id ?? null;
+    if (b.business_id) {   // the brand decides the book; an explicit entity must agree with it
+      const biz = (await db.query(`SELECT legal_entity_id FROM businesses WHERE id = $1`, [b.business_id])).rows[0];
+      if (!biz) throw badRequest('Business not found in this tenant');
+      if (entityId && biz.legal_entity_id && biz.legal_entity_id !== entityId) throw new AppError(409, 'entity_mismatch', 'This business is operated by a different legal entity than the one selected');
+      entityId = entityId ?? biz.legal_entity_id ?? null;
+    }
+    if (entityId && !(await db.query(`SELECT 1 FROM legal_entities WHERE id = $1`, [entityId])).rowCount) throw badRequest('Legal entity not found in this tenant');
+    return postEntry(db, p.tenantId!, { type: 'user', id: p.userId, userId: p.userId },
+      { memo: b.memo, period: b.period, idempotency_key: b.idempotency_key, lines: b.lines, entity_id: entityId, business_id: b.business_id ?? null });
+  });
   res.status(r.replayed ? 200 : 201).json(r);
 }));
 platformRouter.post('/finance/entries/:id/reverse', requireTenant, requirePerm('finance.approve'), ah(async (req, res) => {
   res.status(201).json(await withTenant(req.principal!.tenantId!, (db) => reverseEntry(db, req.principal!, req.params.id)));
 }));
 platformRouter.get('/finance/payments', requireTenant, requirePerm('finance.read'), ah(async (req, res) => {
-  res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
-    `SELECT p.*, (SELECT json_agg(e ORDER BY e.created_at) FROM payment_events e WHERE e.payment_id = p.id) events FROM payments p ORDER BY p.created_at DESC LIMIT 200`)).rows
+  const pr = req.principal!;
+  res.json(await withTenant(pr.tenantId!, async (db) => (await db.query(
+    `SELECT p.*, (SELECT json_agg(e ORDER BY e.created_at) FROM payment_events e WHERE e.payment_id = p.id) events FROM payments p
+      WHERE ($1::uuid[] IS NULL OR p.legal_entity_id = ANY($1::uuid[])) ORDER BY p.created_at DESC LIMIT 200`, [scopeIds(await entityScope(db, pr.userId))])).rows
     .map((p) => ({ ...p, allowed_transitions: TRANSITIONS[p.state], approval_required: TRANSITIONS[p.state].filter((s) => APPROVAL_REQUIRED.has(s)) }))));
 }));
 platformRouter.post('/finance/payments', requireTenant, requirePerm('finance.post'), ah(async (req, res) => {
@@ -291,7 +315,13 @@ platformRouter.post('/finance/payments/:id/transition', requireTenant, requirePe
   const r = await withTenant(p.tenantId!, (db) => transitionPayment(db, { tenantId: p.tenantId!, type: 'user', id: p.userId, perms: p.permissions }, req.params.id, b.to, { note: b.note }));
   res.status('pending_approval' in r ? 202 : 200).json(r);
 }));
-platformRouter.get('/finance/reconciliation', requireTenant, requirePerm('finance.read'), ah(async (req, res) => res.json(await withTenant(req.principal!.tenantId!, (db) => reconciliation(db, req.principal!.tenantId!)))));
+platformRouter.get('/finance/reconciliation', requireTenant, requirePerm('finance.read'), ah(async (req, res) => {
+  const p = req.principal!;
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    if (await entityScope(db, p.userId)) throw new AppError(403, 'entity_scope', 'Tenant-wide reconciliation needs unrestricted finance access; use each entity\'s books instead');
+    return reconciliation(db, p.tenantId!);
+  }));
+}));
 
 // ═════════ SENTINEL ═════════
 platformRouter.get('/sentinel/audit', requirePerm('sentinel.read'), ah(async (req, res) => {

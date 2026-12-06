@@ -11,7 +11,7 @@ const FORMS: [string, string][] = [['llc', 'LLC'], ['corporation', 'Corporation'
   ['sole_proprietorship', 'Sole proprietorship'], ['nonprofit', 'Nonprofit'], ['trust', 'Trust'], ['other', 'Other']];
 const formLabel = (f: string) => FORMS.find(([k]) => k === f)?.[1] ?? f;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const TABS = [['entities', 'Legal entities'], ['brands', 'Brands → entity'], ['ownership', 'Ownership'], ['books', 'Entity books'], ['consolidated', 'Consolidated view']] as const;
+const TABS = [['entities', 'Legal entities'], ['brands', 'Brands → entity'], ['ownership', 'Ownership'], ['access', 'Finance access'], ['books', 'Entity books'], ['profitability', 'Profitability'], ['consolidated', 'Consolidated view']] as const;
 type Tab = typeof TABS[number][0];
 /** Today's date where the user is (not UTC): an evening entry must not land on tomorrow's date. */
 const localToday = () => new Date().toLocaleDateString('en-CA');
@@ -32,7 +32,9 @@ export default function Portfolio() {
       {tab === 'entities' && <Entities list={list} run={run} />}
       {tab === 'brands' && <Brands entities={list} run={run} />}
       {tab === 'ownership' && <Ownership entities={list} run={run} />}
+      {tab === 'access' && (can('users.manage') ? <Access entities={list} run={run} /> : <Empty>Managing finance access needs the users.manage permission.</Empty>)}
       {tab === 'books' && (can('finance.read') ? <Books entities={list} /> : <Empty>Viewing books needs the finance.read permission.</Empty>)}
+      {tab === 'profitability' && (can('finance.read') ? <Profitability /> : <Empty>Profitability needs the finance.read permission.</Empty>)}
       {tab === 'consolidated' && (can('finance.read') ? <Consolidated /> : <Empty>The consolidated view needs the finance.read permission.</Empty>)}
     </div>
   );
@@ -124,6 +126,55 @@ function Ownership({ entities, run }: { entities: any[]; run: Run }) {
           <td>{String(r.effective_from).slice(0, 10)}</td><td>{r.effective_to ? String(r.effective_to).slice(0, 10) : <Badge tone={r.active ? 'ok' : 'muted'}>{r.active ? 'current' : 'future'}</Badge>}</td>
           <td>{!r.effective_to && <button className="btn sm btn-ghost" onClick={() => end(r.id)}>End</button>}</td></tr>)}</tbody></table>}
     </Panel>
+  );
+}
+
+function Access({ entities, run }: { entities: any[]; run: Run }) {
+  const grants = useLoad<any[]>(() => api('/portfolio/access'));
+  const users = useLoad<any[]>(() => api('/tenant/users'));
+  const [f, setF] = useState({ user_id: '', legal_entity_id: '', access: 'read', purpose: '' });
+  const add = () => run(async () => { await api('/portfolio/access', { body: f }); setF({ ...f, user_id: '', purpose: '' }); grants.reload(); }, 'Access granted. That user now sees only the entities granted to them.');
+  const revoke = (id: string) => run(async () => { await api(`/portfolio/access/${id}/revoke`, { body: {} }); grants.reload(); }, 'Access revoked (kept in history)');
+  const active = (grants.data ?? []).filter((g) => !g.revoked_at); const past = (grants.data ?? []).filter((g) => g.revoked_at);
+  return (
+    <Panel title="Finance access by legal entity">
+      <p className="muted small">For accountants, auditors or entity staff. Once a user has any grant, their finance access is limited to the granted entities' books (never the unassigned general book). "Read" allows viewing; "Post" also allows recording payments and entries — their role must still allow it. Users without grants keep the access their role gives them.</p>
+      <div className="form-grid">
+        <Field label="User"><select value={f.user_id} onChange={(e) => setF({ ...f, user_id: e.target.value })}><option value="">—</option>{(users.data ?? []).filter((u) => u.status === 'active').map((u) => <option key={u.id} value={u.id}>{u.display_name} · {u.email}</option>)}</select></Field>
+        <Field label="Legal entity"><select value={f.legal_entity_id} onChange={(e) => setF({ ...f, legal_entity_id: e.target.value })}><option value="">—</option>{entities.map((e) => <option key={e.id} value={e.id}>{e.legal_name}</option>)}</select></Field>
+        <Field label="Access"><select value={f.access} onChange={(e) => setF({ ...f, access: e.target.value })}><option value="read">Read</option><option value="post">Post</option></select></Field>
+        <Field label="Purpose (recorded)"><input value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })} placeholder="e.g. External CPA — 2026 year-end" /></Field>
+        <div><button className="btn btn-gold" disabled={!f.user_id || !f.legal_entity_id || f.purpose.trim().length < 3} onClick={add}>Grant access</button></div>
+      </div>
+      {active.length === 0 ? <Empty>No entity-scoped users.</Empty> : <table className="table"><thead><tr><th>User</th><th>Entity</th><th>Access</th><th>Purpose</th><th>Granted</th><th /></tr></thead>
+        <tbody>{active.map((g) => <tr key={g.id}><td>{g.user_name}<br /><small className="muted">{g.user_email}</small></td><td>{g.entity_name}</td><td><Badge tone={g.access === 'post' ? 'warn' : 'cyan'}>{g.access}</Badge></td><td>{g.purpose}</td>
+          <td><small>{when(g.granted_at)} by {g.granted_by_name}</small></td><td><button className="btn sm btn-ghost" onClick={() => revoke(g.id)}>Revoke</button></td></tr>)}</tbody></table>}
+      {past.length > 0 && <details><summary>Revoked grants ({past.length})</summary><table className="table compact"><tbody>{past.map((g) => <tr key={g.id}><td>{g.user_name}</td><td>{g.entity_name}</td><td>{g.access}</td><td><small>revoked {when(g.revoked_at)} by {g.revoked_by_name}</small></td></tr>)}</tbody></table></details>}
+    </Panel>
+  );
+}
+
+function Profitability() {
+  const [from, setFrom] = useState(''); const [to, setTo] = useState('');
+  const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
+  const p = useLoad<any>(() => api(`/portfolio/profitability${q ? `?${q}` : ''}`), [q]);
+  const pct = (v: number | null) => (v == null ? '—' : `${v} %`);
+  return (
+    <>
+      <Panel title="Profitability by entity and brand" actions={<div className="row"><input type="date" aria-label="From" value={from} onChange={(e) => setFrom(e.target.value)} /><input type="date" aria-label="To" value={to} onChange={(e) => setTo(e.target.value)} /></div>}>
+        <ErrorNote error={p.error} />
+        {!p.data ? <p className="muted">Loading…</p> : <>
+          <p className="note small">{p.data.basis}</p>
+          {p.data.lines.length === 0 ? <Empty>No revenue or expenses in this period.</Empty> : <table className="table"><thead><tr><th>Legal entity</th><th>Brand</th><th>Vertical</th><th className="num">Revenue</th><th className="num">Expenses</th><th className="num">Net</th><th className="num">Margin</th></tr></thead>
+            <tbody>{p.data.lines.map((l: any, i: number) => <tr key={i}><td>{l.entity_name}</td><td>{l.business_name}</td><td>{l.vertical}</td>
+              <td className="num">{money(l.revenue_minor, l.currency)}</td><td className="num">{money(l.expenses_minor, l.currency)}</td><td className="num">{money(l.net_minor, l.currency)}</td><td className="num">{pct(l.margin_pct)}</td></tr>)}</tbody></table>}
+        </>}
+      </Panel>
+      {p.data?.by_vertical?.length > 0 && <Panel title="By vertical">
+        <table className="table"><thead><tr><th>Vertical</th><th>Currency</th><th className="num">Revenue</th><th className="num">Expenses</th><th className="num">Net</th><th className="num">Margin</th></tr></thead>
+          <tbody>{p.data.by_vertical.map((v: any) => <tr key={`${v.vertical}|${v.currency}`}><td>{v.vertical}</td><td>{v.currency}</td><td className="num">{money(v.revenue_minor, v.currency)}</td><td className="num">{money(v.expenses_minor, v.currency)}</td><td className="num">{money(v.net_minor, v.currency)}</td><td className="num">{pct(v.margin_pct)}</td></tr>)}</tbody></table>
+      </Panel>}
+    </>
   );
 }
 

@@ -34,9 +34,25 @@ export async function ensureChart(db: Db, tenantId: string, entityId: string | n
 
 export interface LineIn { account_code: string; debit_minor?: number; credit_minor?: number }
 
+/** Entity-scoped finance access. null = unrestricted (no active grants: the role's permissions apply tenant-wide).
+ *  Otherwise the user may read only the granted entities' books and post only where access = 'post'; the
+ *  unattributed general book is out of scope for restricted users. */
+export type EntityScope = { read: Set<string>; post: Set<string> } | null;
+export async function entityScope(db: Db, userId: string): Promise<EntityScope> {
+  const rows = (await db.query(`SELECT legal_entity_id, access FROM entity_access_grants WHERE user_id = $1 AND revoked_at IS NULL`, [userId])).rows;
+  if (!rows.length) return null;
+  return { read: new Set(rows.map((r) => r.legal_entity_id)), post: new Set(rows.filter((r) => r.access === 'post').map((r) => r.legal_entity_id)) };
+}
+export async function assertCanPost(db: Db, userId: string, entityId: string | null) {
+  const s = await entityScope(db, userId);
+  if (s && (!entityId || !s.post.has(entityId)))
+    throw new AppError(403, 'entity_scope', entityId ? 'Your finance access does not allow posting in this legal entity\'s books' : 'Your finance access is limited to specific legal entities; the general book is outside it');
+}
+
 export async function postEntry(db: Db, tenantId: string, actor: { type: 'user' | 'system' | 'agent'; id: string; userId?: string | null },
-  input: { memo: string; period?: string; lines: LineIn[]; idempotency_key?: string; reversal_of?: string; approval_id?: string; entity_id?: string | null }) {
+  input: { memo: string; period?: string; lines: LineIn[]; idempotency_key?: string; reversal_of?: string; approval_id?: string; entity_id?: string | null; business_id?: string | null }) {
   const entityId = input.entity_id ?? null;
+  if (actor.type === 'user' && actor.userId) await assertCanPost(db, actor.userId, entityId);
   if (input.idempotency_key) {
     const ex = await db.query(`SELECT id FROM journal_entries WHERE tenant_id = $1 AND idempotency_key = $2`, [tenantId, input.idempotency_key]);
     if (ex.rowCount) return { id: ex.rows[0].id as string, replayed: true };
@@ -48,8 +64,8 @@ export async function postEntry(db: Db, tenantId: string, actor: { type: 'user' 
   await ensureChart(db, tenantId, entityId);
   const period = input.period ?? new Date().toISOString().slice(0, 7);
   const e = await db.query(
-    `INSERT INTO journal_entries (tenant_id, legal_entity_id, memo, period, reversal_of, idempotency_key, approval_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-    [tenantId, entityId, input.memo, period, input.reversal_of ?? null, input.idempotency_key ?? null, input.approval_id ?? null, actor.userId ?? null]);
+    `INSERT INTO journal_entries (tenant_id, legal_entity_id, business_id, memo, period, reversal_of, idempotency_key, approval_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    [tenantId, entityId, input.business_id ?? null, input.memo, period, input.reversal_of ?? null, input.idempotency_key ?? null, input.approval_id ?? null, actor.userId ?? null]);
   for (const l of input.lines) {
     const acc = await db.query(`SELECT id FROM ledger_accounts WHERE tenant_id = $1 AND legal_entity_id IS NOT DISTINCT FROM $3 AND code = $2`, [tenantId, l.account_code, entityId]);
     if (!acc.rowCount) throw badRequest(`Unknown account ${l.account_code}`);
@@ -64,11 +80,11 @@ export async function postEntry(db: Db, tenantId: string, actor: { type: 'user' 
 
 export async function reverseEntry(db: Db, p: Principal, entryId: string, approvalId?: string) {
   const lines = await db.query(
-    `SELECT a.code, jl.debit_minor, jl.credit_minor, je.memo, je.legal_entity_id FROM journal_lines jl JOIN ledger_accounts a ON a.id = jl.account_id
+    `SELECT a.code, jl.debit_minor, jl.credit_minor, je.memo, je.legal_entity_id, je.business_id FROM journal_lines jl JOIN ledger_accounts a ON a.id = jl.account_id
       JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.entry_id = $1`, [entryId]);
   if (!lines.rowCount) throw notFound('Journal entry not found');
   return postEntry(db, p.tenantId!, { type: 'user', id: p.userId, userId: p.userId }, {
-    memo: `Reversal of: ${lines.rows[0].memo}`, reversal_of: entryId, approval_id: approvalId, idempotency_key: `reversal:${entryId}`, entity_id: lines.rows[0].legal_entity_id,
+    memo: `Reversal of: ${lines.rows[0].memo}`, reversal_of: entryId, approval_id: approvalId, idempotency_key: `reversal:${entryId}`, entity_id: lines.rows[0].legal_entity_id, business_id: lines.rows[0].business_id,
     lines: lines.rows.map((l) => ({ account_code: l.code, debit_minor: l.credit_minor, credit_minor: l.debit_minor })),
   });
 }
@@ -117,6 +133,7 @@ export async function createPayment(db: Db, p: Principal, input: PaymentIn) {
     if (entityId && biz.legal_entity_id && biz.legal_entity_id !== entityId) throw new AppError(409, 'entity_mismatch', 'This business is operated by a different legal entity than the one selected');
     entityId = entityId ?? biz.legal_entity_id ?? null;
   }
+  await assertCanPost(db, p.userId, entityId);   // entity-scoped users: only their granted books, never the general book
   if (entityId) {
     const ent = (await db.query(`SELECT status FROM legal_entities WHERE id = $1`, [entityId])).rows[0];
     if (!ent) throw badRequest('Legal entity not found in this tenant');
@@ -149,6 +166,7 @@ export async function transitionPayment(db: Db, actor: { tenantId: string; type:
   const pay = (await db.query(`SELECT * FROM payments WHERE id = $1 FOR UPDATE`, [paymentId])).rows[0];
   if (!pay) throw notFound('Payment not found');
   if (!TRANSITIONS[pay.state]?.includes(to)) throw new AppError(422, 'invalid_transition', `Cannot move payment from ${pay.state} to ${to}`);
+  if (actor.type === 'user') await assertCanPost(db, actor.id, pay.legal_entity_id);
   if (APPROVAL_REQUIRED.has(to)) {
     let approved = false;
     if (opts.approvalId) {
@@ -169,7 +187,7 @@ export async function transitionPayment(db: Db, actor: { tenantId: string; type:
     [actor.tenantId, paymentId, pay.state, to, actor.type, actor.id, opts.approvalId ?? null, opts.note ?? null]);
   // Ledger recognition of internal records (idempotent per payment+state)
   const amt = Number(pay.amount_minor); const actorRef = { type: actor.type, id: actor.id, userId: actor.type === 'user' ? actor.id : null } as const;
-  const post = (memo: string, dr: string, cr: string) => postEntry(db, actor.tenantId, actorRef, { memo: `${memo} — ${pay.reference}`, idempotency_key: `payment:${paymentId}:${to}`, approval_id: opts.approvalId, entity_id: pay.legal_entity_id,
+  const post = (memo: string, dr: string, cr: string) => postEntry(db, actor.tenantId, actorRef, { memo: `${memo} — ${pay.reference}`, idempotency_key: `payment:${paymentId}:${to}`, approval_id: opts.approvalId, entity_id: pay.legal_entity_id, business_id: pay.business_id,
     lines: [{ account_code: dr, debit_minor: amt }, { account_code: cr, credit_minor: amt }] });
   if (pay.direction === 'inbound' && to === 'captured') await post('Payment captured', '1100', '4000');
   if (pay.direction === 'inbound' && to === 'settled') await post('Payment settled', '1000', '1100');

@@ -19,7 +19,7 @@ import { requirePerm, requireTenant } from '../auth/service.js';
 import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
 import { encrypt, decrypt } from '../sentinel/crypto.js';
-import { balances, ensureChart } from './finance/service.js';
+import { balances, ensureChart, entityScope } from './finance/service.js';
 
 export const portfolioRouter = Router();
 portfolioRouter.use('/portfolio', requireTenant);
@@ -54,8 +54,48 @@ async function entityOr404(db: Db, id: string) {
 portfolioRouter.get('/portfolio/entity-options', ah(async (req, res) => {
   const p = P(req);
   if (!['finance.read', 'finance.post', 'tenant.manage'].some((x) => hasPerm(p.permissions, x as Permission))) throw forbidden('Missing permission: finance.read');
-  res.json(await withTenant(p.tenantId, async (db) => (await db.query(
-    `SELECT id, legal_name, trim(functional_currency) functional_currency, status FROM legal_entities ORDER BY legal_name`)).rows));
+  res.json(await withTenant(p.tenantId, async (db) => {
+    const s = await entityScope(db, p.userId);
+    return (await db.query(`SELECT id, legal_name, trim(functional_currency) functional_currency, status FROM legal_entities
+      WHERE ($1::uuid[] IS NULL OR id = ANY($1::uuid[])) ORDER BY legal_name`, [s ? [...s.read] : null])).rows
+      .map((e) => ({ ...e, can_post: hasPerm(p.permissions, 'finance.post') && (!s || s.post.has(e.id)) }));   // role AND grant scope
+  }));
+}));
+
+// ───────────── entity-scoped finance access (accountants, auditors, entity staff) ─────────────
+portfolioRouter.get('/portfolio/access', requirePerm('tenant.manage'), ah(async (req, res) => {
+  res.json(await withTenant(P(req).tenantId, async (db) => (await db.query(
+    `SELECT g.*, u.display_name user_name, u.email user_email, e.legal_name entity_name, gb.display_name granted_by_name, rb.display_name revoked_by_name
+       FROM entity_access_grants g JOIN users u ON u.id = g.user_id JOIN legal_entities e ON e.id = g.legal_entity_id
+       LEFT JOIN users gb ON gb.id = g.granted_by LEFT JOIN users rb ON rb.id = g.revoked_by
+      ORDER BY g.revoked_at NULLS FIRST, u.display_name, e.legal_name`)).rows));
+}));
+
+portfolioRouter.post('/portfolio/access', requirePerm('tenant.manage'), ah(async (req, res) => {
+  const b = z.object({ user_id: uuid, legal_entity_id: uuid, access: z.enum(['read', 'post']), purpose: z.string().trim().min(3).max(300) }).strict().parse(req.body); const p = P(req);
+  res.status(201).json(await withTenant(p.tenantId, async (db) => {
+    const u = (await db.query(`SELECT id, display_name FROM users WHERE id = $1 AND tenant_id = $2 AND status = 'active'`, [b.user_id, p.tenantId])).rows[0];
+    if (!u) throw notFound('Active user not found in this tenant');
+    if (u.id === p.userId) throw badRequest('You cannot change your own finance access');
+    const e = await entityOr404(db, b.legal_entity_id);
+    if ((await db.query(`SELECT 1 FROM entity_access_grants WHERE user_id = $1 AND legal_entity_id = $2 AND revoked_at IS NULL`, [b.user_id, b.legal_entity_id])).rowCount)
+      throw new AppError(409, 'duplicate', 'This user already has access to this entity; revoke it first to change it');
+    const g = (await db.query(`INSERT INTO entity_access_grants (tenant_id, user_id, legal_entity_id, access, purpose, granted_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [p.tenantId, b.user_id, b.legal_entity_id, b.access, b.purpose, p.userId])).rows[0];
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'portfolio.access.granted', targetType: 'entity_access_grant', targetId: g.id,
+      detail: { user: u.display_name, entity: e.legal_name, access: b.access, purpose: b.purpose } });
+    return g;
+  }));
+}));
+
+portfolioRouter.post('/portfolio/access/:id/revoke', requirePerm('tenant.manage'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id); const p = P(req);
+  res.json(await withTenant(p.tenantId, async (db) => {
+    const g = (await db.query(`UPDATE entity_access_grants SET revoked_at = now(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING *`, [id, p.userId])).rows[0];
+    if (!g) throw notFound('Active grant not found');
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'portfolio.access.revoked', targetType: 'entity_access_grant', targetId: id });
+    return g;
+  }));
 }));
 
 // ───────────── legal entities ─────────────
@@ -198,6 +238,8 @@ portfolioRouter.get('/portfolio/entities/:id/books', requirePerm('finance.read')
   const id = uuid.parse(req.params.id); const p = P(req);
   res.json(await withTenant(p.tenantId, async (db) => {
     const e = await entityOr404(db, id);
+    const s = await entityScope(db, p.userId);
+    if (s && !s.read.has(id)) throw new AppError(403, 'entity_scope', 'Your finance access does not include this entity');
     const accounts = await balances(db, p.tenantId, id);
     const tb = accounts.reduce((s, a) => ({ d: s.d + Number(a.debit_minor), c: s.c + Number(a.credit_minor) }), { d: 0, c: 0 });
     return { entity: shape(e), currency: e.functional_currency.trim(), accounts, totals: summarize(accounts), trial_balance: { debits_minor: tb.d, credits_minor: tb.c, balanced: tb.d === tb.c } };
@@ -209,10 +251,11 @@ portfolioRouter.get('/portfolio/entities/:id/books', requirePerm('finance.read')
 portfolioRouter.get('/portfolio/consolidated', requirePerm('finance.read'), ah(async (req, res) => {
   const p = P(req);
   res.json(await withTenant(p.tenantId, async (db) => {
-    const entities = (await db.query(`SELECT * FROM legal_entities ORDER BY legal_name`)).rows;
+    const s = await entityScope(db, p.userId); const allowed = s ? [...s.read] : null;
+    const entities = (await db.query(`SELECT * FROM legal_entities WHERE ($1::uuid[] IS NULL OR id = ANY($1::uuid[])) ORDER BY legal_name`, [allowed])).rows;
     const books = [] as { legal_entity_id: string | null; name: string; currency: string; totals: ReturnType<typeof summarize> }[];
     for (const e of entities) books.push({ legal_entity_id: e.id, name: e.legal_name, currency: e.functional_currency.trim(), totals: summarize(await balances(db, p.tenantId, e.id)) });
-    const general = await balances(db, p.tenantId, null);
+    const general = s ? [] : await balances(db, p.tenantId, null);   // the general book is outside an entity-scoped user's access
     if (general.some((a) => Number(a.debit_minor) || Number(a.credit_minor)))
       books.push({ legal_entity_id: null, name: 'General book (not attributed to a legal entity)', currency: (general[0]?.currency ?? 'USD').trim(), totals: summarize(general) });
     const byCurrency: Record<string, ReturnType<typeof summarize> & { books: number }> = {};
@@ -224,13 +267,52 @@ portfolioRouter.get('/portfolio/consolidated', requirePerm('finance.read'), ah(a
     const intercompany = (await db.query(
       `SELECT p.id, p.reference, p.direction, p.amount_minor, p.currency, p.state, p.created_at, fe.legal_name entity_name, ce.legal_name counterparty_entity_name
          FROM payments p LEFT JOIN legal_entities fe ON fe.id = p.legal_entity_id JOIN legal_entities ce ON ce.id = p.counterparty_entity_id
-        WHERE p.counterparty_entity_id IS NOT NULL ORDER BY p.created_at DESC LIMIT 500`)).rows;
+        WHERE p.counterparty_entity_id IS NOT NULL AND ($1::uuid[] IS NULL OR p.legal_entity_id = ANY($1::uuid[])) ORDER BY p.created_at DESC LIMIT 500`, [allowed])).rows;
     const icTotals: Record<string, number> = {};
     for (const x of intercompany) icTotals[x.currency] = (icTotals[x.currency] ?? 0) + Number(x.amount_minor);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'portfolio.consolidated.viewed', targetType: 'tenant', targetId: p.tenantId });
     return {
       basis: 'Derived view. Each entity keeps its own book; nothing is merged, transferred or rewritten. Amounts are grouped by currency and never converted. Intercompany payments are shown separately and are not eliminated.',
       books, by_currency: byCurrency, intercompany: { payments: intercompany, totals_by_currency: icTotals, eliminated: false },
+    };
+  }));
+}));
+
+/** Profitability by legal entity × brand × vertical, from the ledger's revenue and expense accounts only. Brand: the
+ *  entry's own brand or, for older payment postings, the payment's brand. Per currency; never converted. */
+portfolioRouter.get('/portfolio/profitability', requirePerm('finance.read'), ah(async (req, res) => {
+  const p = P(req); const q = z.object({ from: isoDate.optional(), to: isoDate.optional() }).parse(req.query);
+  if (q.from && q.to && q.from > q.to) throw badRequest('The start date must be on or before the end date');
+  res.json(await withTenant(p.tenantId, async (db) => {
+    const s = await entityScope(db, p.userId);
+    const rows = (await db.query(
+      `SELECT je.legal_entity_id, e.legal_name entity_name, coalesce(je.business_id, pay.business_id) business_id, b.name business_name, b.vertical, trim(a.currency) currency,
+              sum(CASE WHEN a.type = 'revenue' THEN jl.credit_minor - jl.debit_minor ELSE 0 END)::bigint revenue_minor,
+              sum(CASE WHEN a.type = 'expense' THEN jl.debit_minor - jl.credit_minor ELSE 0 END)::bigint expenses_minor
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN ledger_accounts a ON a.id = jl.account_id
+         LEFT JOIN payments pay ON je.business_id IS NULL AND je.idempotency_key LIKE 'payment:%' AND split_part(je.idempotency_key, ':', 2) = pay.id::text
+         LEFT JOIN legal_entities e ON e.id = je.legal_entity_id
+         LEFT JOIN businesses b ON b.id = coalesce(je.business_id, pay.business_id)
+        WHERE a.type IN ('revenue','expense')
+          AND ($1::uuid[] IS NULL OR je.legal_entity_id = ANY($1::uuid[]))
+          AND ($2::date IS NULL OR je.posted_at >= $2::date) AND ($3::date IS NULL OR je.posted_at < $3::date + 1)
+        GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 2 NULLS LAST, 4 NULLS LAST`, [s ? [...s.read] : null, q.from ?? null, q.to ?? null])).rows;
+    const margin = (rev: number, net: number) => (rev > 0 ? Math.round((net / rev) * 1000) / 10 : null);
+    const lines = rows.map((r) => {
+      const rev = Number(r.revenue_minor), exp = Number(r.expenses_minor), net = rev - exp;
+      return { legal_entity_id: r.legal_entity_id, entity_name: r.entity_name ?? 'General book (not attributed to a legal entity)', business_id: r.business_id,
+        business_name: r.business_name ?? 'Not attributed to a brand', vertical: r.vertical ?? '—', currency: r.currency,
+        revenue_minor: rev, expenses_minor: exp, net_minor: net, margin_pct: margin(rev, net) };
+    });
+    const byVertical: Record<string, { vertical: string; currency: string; revenue_minor: number; expenses_minor: number; net_minor: number; margin_pct: number | null }> = {};
+    for (const l of lines) {
+      const k = `${l.vertical}|${l.currency}`;
+      const v = (byVertical[k] ??= { vertical: l.vertical, currency: l.currency, revenue_minor: 0, expenses_minor: 0, net_minor: 0, margin_pct: null });
+      v.revenue_minor += l.revenue_minor; v.expenses_minor += l.expenses_minor; v.net_minor += l.net_minor; v.margin_pct = margin(v.revenue_minor, v.net_minor);
+    }
+    return {
+      basis: 'From the ledger (revenue and expense accounts). Grouped by legal entity, brand, vertical and currency; amounts are never converted between currencies. Campaign-level attribution is not recorded yet.',
+      period: { from: q.from ?? null, to: q.to ?? null }, lines, by_vertical: Object.values(byVertical),
     };
   }));
 }));

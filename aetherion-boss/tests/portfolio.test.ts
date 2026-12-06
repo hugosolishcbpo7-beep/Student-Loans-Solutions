@@ -56,7 +56,8 @@ describe('Legal entities', () => {
     await staff.get('/api/portfolio/entity-options').expect(403);                                         // staff: no finance permission
     const auditor = (await makeUser(ctx.holdingsId, 'auditor')).agent;                                     // finance.read only
     const opts = (await auditor.get('/api/portfolio/entity-options').expect(200)).body;
-    expect(opts.find((x: any) => x.id === e.id)).toEqual({ id: e.id, legal_name: e.legal_name, functional_currency: 'USD', status: 'active' });
+    expect(opts.find((x: any) => x.id === e.id)).toEqual({ id: e.id, legal_name: e.legal_name, functional_currency: 'USD', status: 'active', can_post: false });   // auditor role cannot post
+    expect((await admin.get('/api/portfolio/entity-options').expect(200)).body.find((x: any) => x.id === e.id).can_post).toBe(true);
     expect(JSON.stringify(opts)).not.toMatch(/7654321|REG-1|tax/);
     await auditor.get('/api/portfolio/entities').expect(403);                                              // full configuration stays tenant.manage
   });
