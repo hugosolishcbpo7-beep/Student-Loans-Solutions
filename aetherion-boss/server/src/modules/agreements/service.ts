@@ -405,9 +405,10 @@ export async function signerSign(tok: { signerId: string; packetId: string; tena
       [me.id, b.signature_name.trim(), b.signature_image ?? null, JSON.stringify({ sign_ip: ev.ip, sign_ua: ev.ua.slice(0, 200), intent: 'I intend to sign' }), b.initials_image ?? null]);
     await db.query(`UPDATE agreement_packets SET status = 'partially_signed' WHERE id = $1 AND status IN ('sent','viewed')`, [pk.id]);
     await autoApplyAgentSignature(db, tok.tenantId, tok.packetId);
-    const r = await finalizeIfComplete(db, tok.packetId);
+    const { copyToken, ...r } = await finalizeIfComplete(db, tok.packetId) as Record<string, unknown> & { copyToken?: string };
     await syncLeadAgreement(db, tok.packetId);
-    return r;
+    // the signer (and only the signer) gets their private copy link right away, to download it on the completed page
+    return { ...r, ...(copyToken ? { copy_path: `/sign/copy/${copyToken}` } : {}) };
   });
 }
 
@@ -486,9 +487,9 @@ export async function countersign(db: Db, p: Principal, packetId: string, body: 
   if (!account || norm(b.signature_name) !== norm(account.display_name)) throw new AppError(400, 'name_mismatch', `Type your full name exactly as it appears on your account: ${account?.display_name ?? ''}`);
   await applyMarks(db, pk.tenant_id, packetId, me, b.points, `user:${p.userId}`, {});
   await db.query(`UPDATE agreement_signers SET status = 'signed', signed_at = now(), consented_at = coalesce(consented_at, now()), signature_name = $2, signature_image = $3, initials_image = $4 WHERE id = $1`, [me.id, b.signature_name.trim(), b.signature_image ?? null, b.initials_image ?? null]);
-  const r = await finalizeIfComplete(db, packetId);
+  const { copyToken: _clientOnly, ...r } = await finalizeIfComplete(db, packetId) as Record<string, unknown> & { copyToken?: string };
   await syncLeadAgreement(db, packetId);
-  return r;
+  return r;   // the client's copy link goes to the client by email, never to the agent
 }
 
 /** The signed agreement: values (dated the day the client signed), every signature / initials with its date, and the
@@ -532,19 +533,20 @@ async function finalizeIfComplete(db: Db, packetId: string) {
   await appendEvent(db, pk.tenant_id, pk.id, { type: 'packet.completed', actor: 'system', detail: { signed_document_id: doc.id }, documentSha256: doc.sha256 });
   if (pk.lead_id) await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type) VALUES ($1,'lead',$2,'system',$3,'system')`, [pk.tenant_id, pk.lead_id, `Agreement signed: ${pk.title}`]);
   await audit(db, { tenantId: pk.tenant_id, actorType: 'system', actorId: 'agreement-center', action: 'agreements.packet.completed', targetType: 'agreement_packet', targetId: pk.id, detail: { signed_sha256: doc.sha256 } });
-  await sendSignedCopy(db, packetId, dated);
-  return { status: 'completed', signed_sha256: doc.sha256 };
+  const copyToken = await sendSignedCopy(db, packetId, dated);
+  return { status: 'completed', signed_sha256: doc.sha256, copyToken };
 }
 
 /** "Document Successfully Signed": the client gets an email (company logo, View Document button) with a read-only link
  *  to their copy, valid COPY_TTL_DAYS days. The link is a separate token (hash stored), never the signing link. */
-async function sendSignedCopy(db: Db, packetId: string, dated: string) {
+async function sendSignedCopy(db: Db, packetId: string, dated: string): Promise<string | undefined> {
   const { pk, t, signers } = await packetContext(db, packetId);
   const client = signers.find((s) => s.role === 'client');
-  if (!client?.email) return;
+  if (!client) return undefined;
   const agent = signers.find((s) => s.role === 'company');
   const token = randomToken(32);
   await db.query(`UPDATE agreement_signers SET copy_token_hash = $2, copy_token_expires_at = now() + make_interval(days => $3) WHERE id = $1`, [client.id, sha256(token), COPY_TTL_DAYS]);
+  if (!client.email) { await appendEvent(db, pk.tenant_id, packetId, { type: 'copy.issued', actor: 'system', signerId: client.id, detail: { expires_days: COPY_TTL_DAYS, delivery: 'none', link: false }, documentSha256: t.source_sha256 }); return token; }
   const base = config.PUBLIC_BASE_URL?.replace(/\/$/, '');
   const link = base ? `${base}/sign/copy/${token}` : null;
   const emailSig = agent ? (await db.query(`SELECT email_signature FROM packet_agent_signature($1)`, [packetId])).rows[0]?.email_signature : null;
@@ -554,6 +556,7 @@ async function sendSignedCopy(db: Db, packetId: string, dated: string) {
   await db.query(`INSERT INTO outbox_messages (tenant_id, channel, recipient, subject, body_enc, body_html_enc, delivery_status, packet_id, lead_id) VALUES ($1,'email',$2,$3,$4,$5,$6,$7,$8)`,
     [pk.tenant_id, client.email, mail.subject, encrypt(mail.text, `outbox:${client.email}`), encrypt(mail.html, `outbox-html:${client.email}`), delivery, packetId, pk.lead_id]);
   await appendEvent(db, pk.tenant_id, packetId, { type: 'copy.issued', actor: 'system', signerId: client.id, detail: { expires_days: COPY_TTL_DAYS, delivery, link: !!link }, documentSha256: t.source_sha256 });
+  return token;
 }
 
 /** The client's copy (from the "Document Successfully Signed" email): read-only, masked sensitive values. */

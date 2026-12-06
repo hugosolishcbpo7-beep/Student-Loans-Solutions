@@ -78,6 +78,7 @@ export default function Sign() {
     return <Shell><h1>Signature Package Completed</h1>
       <p>Your signature package was successfully signed{done?.status === 'completed' || d.packet.status === 'completed' ? ' & completed' : ''}. Your document will be effective on <b>{when}</b>.</p>
       <p>Thank you for signing with {d.sender.company}! {done?.status === 'completed' || d.packet.status === 'completed' ? 'The signed document has been emailed to you for your records.' : 'Your agent will countersign, then the signed document will be emailed to you for your records.'} Please contact <b>{d.sender.name}</b> ({d.sender.contact}) if you have any questions or concerns.</p>
+      {done?.copy_path && <p><a className="btn sign-finish-btn" href={`/api${done.copy_path}/document.pdf`} target="_blank" rel="noopener noreferrer">⭳ Download your signed copy</a>{' '}<a className="btn-link" href={done.copy_path} target="_blank" rel="noopener noreferrer">View it</a></p>}
       <p className="muted small">Keep the Notice of Cancellation page: you may cancel within 3 business days (5 in Alaska).</p></Shell>;
   }
 
@@ -88,10 +89,9 @@ export default function Sign() {
     <div className="sign-party"><span className="sign-avatar">{initialsBadge(d.sender.name)}</span><div><b>{d.sender.name}</b><br /><span className="muted">{d.sender.company}</span></div></div>
     <p className="sign-doc-title"><b>{d.packet.title}</b></p>
     {d.signer.expires_at && <p className="sign-expires">🗓 <i>This document expires on {d.signer.expires_at}</i></p>}
-    <details className="disclosures" open><summary><b>Important disclosures</b></summary><ul>{d.disclosures.map((x: string) => <li key={x}>{x}</li>)}</ul></details>
     <div className="sign-consent">
       <label className="check block"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> <i>{d.consent_text}</i></label>
-      <label className="check block"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> <i>I have read the disclosures above, including the arbitration clause, class action waiver and limitation of liability.</i></label>
+      <label className="check block"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> <i>I will review the entire agreement before I sign, including its disclosures, the arbitration clause, class action waiver and limitation of liability.</i></label>
     </div>
     <button className="btn sign-begin" disabled={!agree || !ack} onClick={consent}>Begin Signing ›</button>
     <ErrorNote error={err} />

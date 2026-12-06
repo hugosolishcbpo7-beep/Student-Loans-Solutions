@@ -59,6 +59,10 @@ describe('Automatic agent signature and signing dates', () => {
       await request(ctx.app).post(`/api/sign/${token}/consent`).send({ agree_electronic_records: true, acknowledge_disclosures: true }).expect(200);
       const done = (await request(ctx.app).post(`/api/sign/${token}/sign`).send({ intent: true, signature_name: name, signature_image: PNG, points: view.points.map((p: any) => p.id) }).expect(200)).body;
       expect(done.status).toBe('completed');   // no countersign step: the agent's signature was applied with the client's
+      expect(done.copyToken).toBeUndefined();
+      expect(done.copy_path).toMatch(/^\/sign\/copy\/[A-Za-z0-9_-]{30,}$/);   // download right away on the completed page
+      const now = await request(ctx.app).get(`/api${done.copy_path}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+      expect((now.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
 
       const d = (await admin.get(`/api/agreements/packets/${pk.id}`).expect(200)).body;
       const company = d.signers.find((x: any) => x.role === 'company');
@@ -74,6 +78,7 @@ describe('Automatic agent signature and signing dates', () => {
       expect(copyMail).toBeTruthy();
       const copyText = decrypt(copyMail.body_enc, `outbox:${copyMail.recipient}`);
       const copyToken = /\/sign\/copy\/([A-Za-z0-9_-]{30,})/.exec(copyText)![1];
+      expect(`/sign/copy/${copyToken}`).toBe(done.copy_path);
       expect(decrypt(copyMail.body_html_enc, `outbox-html:${copyMail.recipient}`)).toContain('VIEW DOCUMENT');
       const pdf = await request(ctx.app).get(`/api/sign/copy/${copyToken}/document.pdf`).buffer(true).parse((r, cb) => { const b: Buffer[] = []; r.on('data', (c: Buffer) => b.push(c)); r.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
       expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
