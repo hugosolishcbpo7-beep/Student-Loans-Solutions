@@ -22,9 +22,9 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | Status | Count |
 |---|---|
 | VERIFIED | 15 |
-| IMPLEMENTED | 2 |
+| IMPLEMENTED | 3 |
 | PARTIAL | 25 |
-| NOT IMPLEMENTED | 6 |
+| NOT IMPLEMENTED | 5 |
 | BLOCKED | 3 |
 | **Total requirements tracked** | **51** |
 
@@ -46,7 +46,7 @@ No requirement is marked PRODUCTION-VERIFIED: nothing from this branch has been 
 | ID | Requirement | Implementation | Tables / migrations | Tests | Status | Evidence / remaining |
 |---|---|---|---|---|---|---|
 | BP-5.1a | Revenue/expense records, double-entry ledger | `finance/service.ts` | `ledger_accounts`, `journal_entries`, `journal_lines`, `payments`, `payment_events` (001) | `finance-sentinel.test.ts` | VERIFIED | Balanced postings, idempotency, payment state machine. |
-| BP-5.1b | Invoices, credit notes, receipts, AR/AP | — | — | — | NOT IMPLEMENTED | |
+| BP-5.1b | Invoices, credit notes, receipts, AR/AP | `invoices.routes.ts` (drafts, issue, void, credit notes/vendor credits, receipts/bill payments, aging); invoice-linked payments in `finance/service.ts`; Invoices & Bills page | `invoices`, `invoice_lines`, `invoice_counters`, `payments.invoice_id` (018) | `invoices.test.ts` (5 tests) | IMPLEMENTED | Per legal entity and currency; gap-free numbering per entity; accrual postings (AR/revenue/sales tax, expense/AP); issued documents locked by the database; voids by reversal only; receipts never recognise revenue twice; refunds of invoice-linked payments refused in favour of credit notes; entity-scoped access applies. Not built: invoice PDFs and emailing, jurisdiction tax rules (tax is a per-line rate). VERIFIED when CI passes. |
 | BP-5.1c | Fees and settlements (debt programs) | `crmops.routes.ts` billing, `clientfile.routes.ts` | `settlement_offers` (009, 011, 012) | `crm-modules.test.ts` | VERIFIED | Earned → eligible → recorded → verified (four-eyes) → collected → reconciled through payments + ledger. |
 | BP-5.1d | Tax classification, intercompany, cost attribution, auditor access, exports | entity-scoped finance access (`entity_access_grants`, `entityScope`/`assertCanPost`), intercompany flag on payments, brand attribution of journal entries | 016, 017 | `portfolio-access.test.ts` (4 tests), `portfolio.test.ts` | PARTIAL | Built: auditors/accountants limited to granted entities (read or post; enforced on every read and posting path; never the general book); intercompany marking; cost/revenue attribution to brand. Not built: tax classification by jurisdiction, financial exports. Known gap: Mission Control dashboards still show tenant-wide payment counts to scoped users. |
 | BP-5.2 | Legal-entity / profitability / consolidated reporting | entity books, consolidated view, profitability (`/portfolio/profitability`) | 016, 017 | `portfolio.test.ts`, `portfolio-access.test.ts` (4 tests) | PARTIAL | Built: each entity's own book; derived consolidated view per currency (no conversion; intercompany listed, not eliminated); profitability by entity × brand × vertical with margin and period. Not built: campaign-level profitability (payments are not linked to campaigns), consolidation/elimination rules (need accounting design). |
@@ -214,3 +214,11 @@ postings are attributed to their brand through the payment). On the Portfolio pa
 read access on "TEST Student Loan Services LLC" to a bench user with a recorded purpose, listed it, then revoked it (kept
 under "Revoked grants"). The "Profitability" tab showed the TEST payment as "Not attributed to a brand" (it was recorded
 against the entity only), $499.00 revenue, 100 % margin, with the basis text stating that currencies are never converted.
+
+## Appendix H — Invoices and AR/AP: UI run (2026-12-05)
+
+On the Invoices & Bills page, in the book of "TEST Student Loan Services LLC" (TEST data): a customer invoice with two lines
+(one at 7.25 % tax) previewed $559.00 + $36.18 = $595.18 and was issued as INV-000001; a $200.00 receipt left $395.18 open;
+a $20.00 credit note was issued as CN-000001, leaving $375.18 open. The entity's book then showed AR $1,074.18, revenue
+$1,038.00 and sales tax payable $36.18 (including an earlier $499.00 TEST payment) — matching a hand calculation; the
+receipt correctly posts only when it settles. Tenant reconciliation: balanced, no missing postings. Aging: $375.18 current.

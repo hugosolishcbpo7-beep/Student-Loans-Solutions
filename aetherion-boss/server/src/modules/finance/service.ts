@@ -11,7 +11,7 @@ import type { Principal } from '../../auth/service.js';
 
 export const DEFAULT_CHART = [
   ['1000', 'Cash (internal record)', 'asset'], ['1100', 'Accounts Receivable', 'asset'],
-  ['2000', 'Accounts Payable', 'liability'], ['2100', 'Payouts Payable', 'liability'],
+  ['2000', 'Accounts Payable', 'liability'], ['2100', 'Payouts Payable', 'liability'], ['2200', 'Sales Tax Payable', 'liability'],
   ['3000', "Owner's Equity", 'equity'], ['4000', 'Revenue', 'revenue'],
   ['5000', 'Operating Expenses', 'expense'], ['5100', 'Commissions Expense', 'expense'], ['5200', 'Refunds & Chargebacks', 'expense'],
 ] as const;
@@ -120,11 +120,40 @@ export interface PaymentIn {
   legal_entity_id?: string | null; business_id?: string | null;
   /** Intercompany: the other legal entity of this tenant on the other side of the payment. */
   counterparty_entity_id?: string | null;
+  /** Receipt / bill payment: the issued invoice this payment settles (entity, currency and direction follow it). */
+  invoice_id?: string | null;
 }
+
+/** Open amount of an issued invoice: total − issued credit notes − payments received/paid − payments still in progress. */
+export async function invoiceOpenAmount(db: Db, invoiceId: string) {
+  const r = (await db.query(
+    `SELECT i.total_minor
+            - coalesce((SELECT sum(c.total_minor) FROM invoices c WHERE c.original_invoice_id = i.id AND c.status = 'issued'), 0)
+            - coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id AND p.state = ANY($2::text[])), 0) AS open_minor
+       FROM invoices i WHERE i.id = $1`, [invoiceId, [...INVOICE_PAID_STATES, ...INVOICE_PENDING_STATES]])).rows[0];
+  return Number(r?.open_minor ?? 0);
+}
+
+/** Payment states that count as money received/paid against an invoice (a chargeback re-opens the amount). */
+export const INVOICE_PAID_STATES = ['captured', 'settled', 'paid_out', 'disputed', 'reconciled'];
+/** States still in progress: they reserve part of the open balance so it cannot be collected twice. */
+const INVOICE_PENDING_STATES = ['initiated', 'authorized'];
 
 export async function createPayment(db: Db, p: Principal, input: PaymentIn) {
   const ex = await db.query(`SELECT * FROM payments WHERE tenant_id = $1 AND idempotency_key = $2`, [p.tenantId, input.idempotency_key]);
   if (ex.rowCount) return { payment: ex.rows[0], replayed: true };
+  if (input.invoice_id) {
+    // A receipt or bill payment follows its invoice: same book, currency and brand; the right direction; within the open balance.
+    const inv = (await db.query(`SELECT * FROM invoices WHERE id = $1 FOR UPDATE`, [input.invoice_id])).rows[0];
+    if (!inv) throw badRequest('Invoice not found in this tenant');
+    if (inv.status !== 'issued' || inv.kind !== 'invoice') throw new AppError(409, 'invoice_not_open', 'Payments can only be recorded against an issued invoice');
+    const dir = inv.direction === 'receivable' ? 'inbound' : 'outbound';
+    if (input.direction !== dir) throw badRequest(`A payment against this ${inv.direction === 'receivable' ? 'customer invoice' : 'supplier bill'} must be ${dir}`);
+    if (input.legal_entity_id && input.legal_entity_id !== inv.legal_entity_id) throw new AppError(409, 'entity_mismatch', 'The payment must be recorded in the invoice\'s legal entity');
+    const open = await invoiceOpenAmount(db, inv.id);
+    if (input.amount_minor > open) throw new AppError(422, 'exceeds_balance', `The amount exceeds the open balance of this invoice (${(open / 100).toFixed(2)} ${inv.currency.trim()})`);
+    input = { ...input, legal_entity_id: inv.legal_entity_id, business_id: input.business_id ?? inv.business_id, counterparty_entity_id: null };
+  }
   // Which legal entity's books: explicit, or the operating entity of the business. Never inferred from names.
   let entityId = input.legal_entity_id ?? null;
   if (input.business_id) {
@@ -151,9 +180,9 @@ export async function createPayment(db: Db, p: Principal, input: PaymentIn) {
   if (books.length && books.some((c) => c !== cur))
     throw new AppError(422, 'currency_not_supported', `${bookCurrency ? 'This legal entity keeps its books' : 'This ledger keeps its books'} in ${books.join('/')}. A ${cur} payment cannot be posted into ${books.join('/')} accounts — record it in ${books[0]} or use an entity whose books are in ${cur}.`);
   const r = await db.query(
-    `INSERT INTO payments (tenant_id, reference, direction, amount_minor, currency, counterparty, state, idempotency_key, created_by, legal_entity_id, business_id, counterparty_entity_id)
-     VALUES ($1,$2,$3,$4,$5,$6,'initiated',$7,$8,$9,$10,$11) RETURNING *`,
-    [p.tenantId, input.reference, input.direction, input.amount_minor, cur, input.counterparty, input.idempotency_key, p.userId, entityId, input.business_id ?? null, input.counterparty_entity_id ?? null]);
+    `INSERT INTO payments (tenant_id, reference, direction, amount_minor, currency, counterparty, state, idempotency_key, created_by, legal_entity_id, business_id, counterparty_entity_id, invoice_id)
+     VALUES ($1,$2,$3,$4,$5,$6,'initiated',$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [p.tenantId, input.reference, input.direction, input.amount_minor, cur, input.counterparty, input.idempotency_key, p.userId, entityId, input.business_id ?? null, input.counterparty_entity_id ?? null, input.invoice_id ?? null]);
   await db.query(`INSERT INTO payment_events (tenant_id, payment_id, from_state, to_state, actor_type, actor_id, note) VALUES ($1,$2,NULL,'initiated','user',$3,'recorded')`, [p.tenantId, r.rows[0].id, p.userId]);
   await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'finance.payment.initiated', targetType: 'payment', targetId: r.rows[0].id, detail: { amount_minor: input.amount_minor, currency: input.currency } });
   bus.publish({ tenantId: p.tenantId, type: 'payment.event', payload: { state: 'initiated', amount_minor: input.amount_minor } });
@@ -166,6 +195,7 @@ export async function transitionPayment(db: Db, actor: { tenantId: string; type:
   const pay = (await db.query(`SELECT * FROM payments WHERE id = $1 FOR UPDATE`, [paymentId])).rows[0];
   if (!pay) throw notFound('Payment not found');
   if (!TRANSITIONS[pay.state]?.includes(to)) throw new AppError(422, 'invalid_transition', `Cannot move payment from ${pay.state} to ${to}`);
+  if (pay.invoice_id && to === 'refunded') throw new AppError(409, 'use_credit_note', 'This payment settles an invoice: issue a credit note against the invoice instead of refunding the payment');
   if (actor.type === 'user') await assertCanPost(db, actor.id, pay.legal_entity_id);
   if (APPROVAL_REQUIRED.has(to)) {
     let approved = false;
@@ -189,12 +219,22 @@ export async function transitionPayment(db: Db, actor: { tenantId: string; type:
   const amt = Number(pay.amount_minor); const actorRef = { type: actor.type, id: actor.id, userId: actor.type === 'user' ? actor.id : null } as const;
   const post = (memo: string, dr: string, cr: string) => postEntry(db, actor.tenantId, actorRef, { memo: `${memo} — ${pay.reference}`, idempotency_key: `payment:${paymentId}:${to}`, approval_id: opts.approvalId, entity_id: pay.legal_entity_id, business_id: pay.business_id,
     lines: [{ account_code: dr, debit_minor: amt }, { account_code: cr, credit_minor: amt }] });
-  if (pay.direction === 'inbound' && to === 'captured') await post('Payment captured', '1100', '4000');
-  if (pay.direction === 'inbound' && to === 'settled') await post('Payment settled', '1000', '1100');
-  if (pay.direction === 'inbound' && to === 'refunded') await post('Refund recorded', '5200', pay.state === 'captured' ? '1100' : '1000');
-  if (pay.direction === 'inbound' && to === 'chargeback') await post('Chargeback recorded', '5200', '1000');
-  if (pay.direction === 'outbound' && to === 'captured') await post('Payable recognised', '5000', '2100');
-  if (pay.direction === 'outbound' && to === 'paid_out') await post('Payout recorded', '2100', '1000');
+  if (pay.invoice_id) {
+    // Invoice-linked: revenue/expense was recognised when the invoice was issued; payments only move AR/AP and cash.
+    if (pay.direction === 'inbound' && to === 'settled') await post('Invoice receipt settled', '1000', '1100');
+    // Cash was booked only if the receipt settled; a chargeback before settlement simply re-opens the invoice.
+    if (pay.direction === 'inbound' && to === 'chargeback' && (await db.query(`SELECT 1 FROM payment_events WHERE payment_id = $1 AND to_state = 'settled'`, [paymentId])).rowCount)
+      await post('Invoice receipt charged back (amount re-opened)', '1100', '1000');
+    if (pay.direction === 'outbound' && to === 'captured') await post('Bill payment approved', '2000', '2100');
+    if (pay.direction === 'outbound' && to === 'paid_out') await post('Bill payment paid out', '2100', '1000');
+  } else {
+    if (pay.direction === 'inbound' && to === 'captured') await post('Payment captured', '1100', '4000');
+    if (pay.direction === 'inbound' && to === 'settled') await post('Payment settled', '1000', '1100');
+    if (pay.direction === 'inbound' && to === 'refunded') await post('Refund recorded', '5200', pay.state === 'captured' ? '1100' : '1000');
+    if (pay.direction === 'inbound' && to === 'chargeback') await post('Chargeback recorded', '5200', '1000');
+    if (pay.direction === 'outbound' && to === 'captured') await post('Payable recognised', '5000', '2100');
+    if (pay.direction === 'outbound' && to === 'paid_out') await post('Payout recorded', '2100', '1000');
+  }
   await audit(db, { tenantId: actor.tenantId, actorType: actor.type, actorId: actor.id, action: 'finance.payment.transition', targetType: 'payment', targetId: paymentId, detail: { from: pay.state, to, approval_id: opts.approvalId } });
   bus.publish({ tenantId: actor.tenantId, type: 'payment.event', payload: { state: to, amount_minor: amt } });
   return { state: to };
@@ -203,9 +243,13 @@ export async function transitionPayment(db: Db, actor: { tenantId: string; type:
 /** Reconciliation: every payment state that should have a ledger posting must have exactly that posting. */
 export async function reconciliation(db: Db, tenantId: string) {
   const expected: Record<string, string[]> = { inbound: ['captured', 'settled', 'refunded', 'chargeback'], outbound: ['captured', 'paid_out'] };
-  const ev = await db.query(`SELECT pe.payment_id, pe.to_state, p.direction, p.reference, p.amount_minor FROM payment_events pe JOIN payments p ON p.id = pe.payment_id WHERE pe.tenant_id = $1`, [tenantId]);
+  const expectedInvoice: Record<string, string[]> = { inbound: ['settled', 'chargeback'], outbound: ['captured', 'paid_out'] };   // see transitionPayment
+  const ev = await db.query(`SELECT pe.payment_id, pe.to_state, p.direction, p.reference, p.amount_minor, p.invoice_id FROM payment_events pe JOIN payments p ON p.id = pe.payment_id WHERE pe.tenant_id = $1`, [tenantId]);
   const keys = new Set((await db.query(`SELECT idempotency_key FROM journal_entries WHERE tenant_id = $1 AND idempotency_key LIKE 'payment:%'`, [tenantId])).rows.map((r) => r.idempotency_key));
-  const missing = ev.rows.filter((e) => expected[e.direction].includes(e.to_state) && !keys.has(`payment:${e.payment_id}:${e.to_state}`));
+  const settled = new Set(ev.rows.filter((e) => e.to_state === 'settled').map((e) => e.payment_id));
+  const missing = ev.rows.filter((e) => (e.invoice_id ? expectedInvoice : expected)[e.direction].includes(e.to_state)
+    && !(e.invoice_id && e.to_state === 'chargeback' && !settled.has(e.payment_id))   // invoice chargeback before settlement posts nothing
+    && !keys.has(`payment:${e.payment_id}:${e.to_state}`));
   const tb = await db.query(`SELECT coalesce(sum(debit_minor),0)::bigint d, coalesce(sum(credit_minor),0)::bigint c FROM journal_lines WHERE tenant_id = $1`, [tenantId]);
   // Each book must balance on its own (a balanced total could hide offsetting errors between entities).
   const perBook = (await db.query(

@@ -23,6 +23,7 @@ const Finance = lazy(() => import('./pages/Finance'));
 const Sentinel = lazy(() => import('./pages/Sentinel'));
 const Tenants = lazy(() => import('./pages/Tenants'));
 const Portfolio = lazy(() => import('./pages/Portfolio'));
+const Invoices = lazy(() => import('./pages/Invoices'));
 const Documents = lazy(() => import('./pages/Documents'));
 const Approvals = lazy(() => import('./pages/Approvals'));
 const Agreements = lazy(() => import('./pages/Agreements'));
@@ -52,7 +53,7 @@ const PortalInbox = lazy(() => P().then((m) => ({ default: m.PortalInbox })));
 
 const NAV: { group: string; items: { to: string; label: string; perm?: string; tenant?: boolean }[] }[] = [
   { group: 'Command', items: [{ to: '/', label: 'Mission Control' }, { to: '/my', label: 'My Workspace', perm: 'portal.employee', tenant: true }, { to: '/tenants', label: 'Tenants & Businesses' }, { to: '/portfolio', label: 'Portfolio & Entities', perm: 'tenant.manage', tenant: true },{ to: '/approvals', label: 'Approvals', tenant: true }] },
-  { group: 'Business', items: [{ to: '/crm', label: 'CRM', perm: 'crm.read', tenant: true }, { to: '/cases', label: 'Applications & Cases', perm: 'cases.read', tenant: true }, { to: '/marketing', label: 'Marketing', perm: 'crm.read', tenant: true }, { to: '/tasks', label: 'Tasks', perm: 'tasks.read', tenant: true }, { to: '/portal-inbox', label: 'Client Portal Inbox', perm: 'portal.manage', tenant: true }, { to: '/agreements', label: 'Agreement Center', perm: 'agreements.read', tenant: true }, { to: '/documents', label: 'Documents', perm: 'docs.read', tenant: true }, { to: '/finance', label: 'Finance', perm: 'finance.read', tenant: true }] },
+  { group: 'Business', items: [{ to: '/crm', label: 'CRM', perm: 'crm.read', tenant: true }, { to: '/cases', label: 'Applications & Cases', perm: 'cases.read', tenant: true }, { to: '/marketing', label: 'Marketing', perm: 'crm.read', tenant: true }, { to: '/tasks', label: 'Tasks', perm: 'tasks.read', tenant: true }, { to: '/portal-inbox', label: 'Client Portal Inbox', perm: 'portal.manage', tenant: true }, { to: '/agreements', label: 'Agreement Center', perm: 'agreements.read', tenant: true }, { to: '/documents', label: 'Documents', perm: 'docs.read', tenant: true }, { to: '/finance', label: 'Finance', perm: 'finance.read', tenant: true }, { to: '/invoices', label: 'Invoices & Bills', perm: 'finance.read', tenant: true }] },
   { group: 'Operations', items: [{ to: '/workforce', label: 'Workforce Assurance', perm: 'workforce.read', tenant: true }, { to: '/bpo', label: 'BPO Operations', perm: 'bpo.read', tenant: true }, { to: '/academy', label: 'MCA Academy', perm: 'academy.learn', tenant: true }] },
   { group: 'Platform', items: [{ to: '/designer', label: 'System Designer', perm: 'designer.read' }, { to: '/sun-studio', label: 'Sun Studio' }, { to: '/sentinel', label: 'Sentinel', perm: 'sentinel.read' }] },
 ];
@@ -250,6 +251,7 @@ function Shell() {
               <Route path="/" element={<MissionControl />} />
               <Route path="/tenants" element={<Tenants />} />
               <Route path="/portfolio" element={<Portfolio />} />
+              <Route path="/invoices" element={<Invoices />} />
               <Route path="/crm" element={<CRM />} />
               <Route path="/crm/clients/:id" element={<ClientFile />} />
               <Route path="/crm/portfolio/:view" element={<CRMPortfolio />} />

@@ -15,6 +15,7 @@ import { clientFileRouter } from './modules/clientfile.routes.js';
 import { crmOpsRouter } from './modules/crmops.routes.js';
 import { intakePublicRouter, intakeAdminRouter } from './modules/intake.routes.js';
 import { portfolioRouter } from './modules/portfolio.routes.js';
+import { invoicesRouter } from './modules/invoices.routes.js';
 import { academyRouter, certificateRouter } from './modules/academy.routes.js';
 import { portalRouter, portalPublicRouter } from './modules/portal.routes.js';
 import { opsRouter } from './ops/routes.js';
@@ -68,6 +69,7 @@ export function buildApp() {
   authed.use(crmOpsRouter);
   authed.use(intakeAdminRouter);
   authed.use(portfolioRouter);
+  authed.use(invoicesRouter);
   authed.use(academyRouter);
   authed.use(portalRouter);
   authed.use(bpoClientRouter);
