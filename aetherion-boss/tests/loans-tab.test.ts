@@ -93,6 +93,27 @@ describe('Loans tab', () => {
     await staff.get(`/api/crm/clients/${lead}/loan-programs/schedule?plan=nope`).expect(400);
   });
 
+  it('Enrollment: a student-loan service plan needs no debts or budget; each payment can have its own date and amount, charged to a card', async () => {
+    const lead = await newLead();
+    await admin.patch(`/api/crm/clients/${lead}/profile`).send({ file_type: 'student_loan' }).expect(200);
+    const card = (await admin.post(`/api/crm/clients/${lead}/payment-cards`).send({ funding: 'credit', name_on_card: 'TEST PERSON', card_number: '4111111111111111', exp_month: 12, exp_year: 2030,
+      billing_line1: '1 Test St', billing_city: 'San Diego', billing_state: 'CA', billing_postal_code: '92101' }).expect(201)).body;
+    const today = new Date().toISOString().slice(0, 10);
+    const plus = (n: number) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    // debt settlement still needs debts
+    expect((await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'debt_settlement', term_months: 2, first_deposit_date: today, monthly_deposit_minor: 10_000, fee_bp: 2500 })).status).toBe(400);
+    const e = (await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', term_months: 3, first_deposit_date: today, monthly_deposit_minor: 30_000, fee_bp: 0,
+      custom_dates: [today, plus(20), plus(50)], custom_amounts: [30_000, 20_000, 19_900], payment_card_id: card.id }).expect(201)).body;
+    expect(e).toMatchObject({ program: 'student_loan', term_months: 3 });
+    const file = (await admin.get(`/api/crm/clients/${lead}/file`).expect(200)).body;
+    expect(file.enrollment).toMatchObject({ payment_card_id: card.id });
+    expect(file.deposits.map((d: any) => [String(d.due_date).slice(0, 10), Number(d.amount_minor)])).toEqual([[today, 30_000], [plus(20), 20_000], [plus(50), 19_900]]);
+    // the agreement's draft schedule follows these payments
+    const ag = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
+    expect(ag.draft_schedule.map((r: any) => r.amount)).toEqual(['300.00', '200.00', '199.00']);
+    expect((await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', term_months: 2, first_deposit_date: today, monthly_deposit_minor: 100, fee_bp: 0, custom_amounts: [1] })).status).toBe(400);
+  });
+
   it('only the super admin customizes the tables and the loan fields, for everyone', async () => {
     const doc = { columns: [{ key: 'school', label: 'School', order: 0 }, { key: 'canceled', hidden: true, order: 10 }], titles: { heading: 'Federal Loans' }, options: { consolidation_type: ['L-Direct Unsubsidized Loans', 'Other'] } };
     expect((await admin.post('/api/designer/configs').send({ kind: 'grid', key: 'loans', scope_level: 'tenant', document: doc })).status).toBe(403);

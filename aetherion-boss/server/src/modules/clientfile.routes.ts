@@ -399,10 +399,18 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
   const b = z.object({
     program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']), term_months: z.number().int().min(1).max(84),   // 1 = paid in full
     first_deposit_date: date, monthly_deposit_minor: money.refine((v) => v > 0, 'Deposit must be positive'), fee_bp: z.number().int().min(0).max(3500),
-    debt_ids: z.array(uuid).min(1).max(100), affordability_override_reason: z.string().trim().min(10).max(500).optional(),
+    // debts are optional: a student-loan service plan is the client's payments to us, not deposits for enrolled debts
+    debt_ids: z.array(uuid).max(100).default([]), affordability_override_reason: z.string().trim().min(10).max(500).optional(),
     plan_key: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/).optional(), custodial_account: z.string().trim().min(1).max(80).optional(),
     include_in_budget: z.boolean().default(false), custom_dates: z.array(date).max(84).optional(),
+    /** a different amount for each payment (same order as the dates); otherwise every payment is monthly_deposit_minor */
+    custom_amounts: z.array(z.number().int().min(1).max(100_000_000)).max(84).optional(),
+    /** the card or bank account the payments are drawn from (Credit Cards / Bank Accounts tabs) */
+    payment_card_id: uuid.optional(), payment_bank_id: uuid.optional(),
   }).strict().parse(req.body);
+  if (b.custom_amounts && b.custom_amounts.length !== b.term_months) throw badRequest(`Payment amounts: enter exactly ${b.term_months} amounts (one per payment)`);
+  if (b.payment_card_id && b.payment_bank_id) throw badRequest('Choose a card or a bank account, not both');
+  if (b.program !== 'student_loan' && !b.debt_ids.length) throw badRequest('Choose at least one debt to enroll');
   if (b.custom_dates && b.custom_dates.length !== b.term_months) throw badRequest(`Custom payment dates: enter exactly ${b.term_months} dates (one per payment)`);
   if (b.custom_dates && b.custom_dates.some((d, i) => i > 0 && d <= b.custom_dates![i - 1])) throw badRequest('Custom payment dates must be in order, one per day at most');
   if (b.custom_dates && b.custom_dates[0] !== b.first_deposit_date) throw badRequest('The first custom date must be the first deposit date');
@@ -414,7 +422,8 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
     const bad = debts.filter((d) => d.status !== 'pending_review');
     if (bad.length) throw conflict(`Only debts pending review can be enrolled (${bad.map((d) => d.creditor_name).join(', ')})`);
     const budget = await budgetOf(db, id);
-    const affordable = budget.items.length > 0 && budget.net_minor >= b.monthly_deposit_minor;
+    // the budget test applies to savings deposits (debt settlement / MCA); a student-loan service plan is not blocked by it
+    const affordable = b.program === 'student_loan' || (budget.items.length > 0 && budget.net_minor >= b.monthly_deposit_minor);
     if (!affordable && !b.affordability_override_reason)
       throw new AppError(422, 'not_affordable', budget.items.length ? `The monthly deposit (${fmt(b.monthly_deposit_minor)}) exceeds the client's budget surplus (${fmt(budget.net_minor)})` : 'Complete the client budget before enrolling', { net_minor: budget.net_minor });
     let plan: { key: string; name: string; active?: boolean } | null = null;
@@ -432,7 +441,15 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
       SELECT $1, $2, ord::int, d::date, $4 FROM unnest($3::date[]) WITH ORDINALITY AS t(d, ord)`, [p.tenantId, e.id, b.custom_dates, b.monthly_deposit_minor]);
     else await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor)
       SELECT $1, $2, g, ($3::date + (g - 1) * interval '1 month')::date, $4 FROM generate_series(1, $5::int) g`, [p.tenantId, e.id, b.first_deposit_date, b.monthly_deposit_minor, b.term_months]);
-    await db.query(`UPDATE client_debts SET status = 'enrolled', enrolled_balance_minor = current_balance_minor, updated_at = now() WHERE id = ANY($1::uuid[])`, [b.debt_ids]);
+    if (b.custom_amounts) await db.query(`UPDATE program_deposits d SET amount_minor = a.amt FROM unnest($2::bigint[]) WITH ORDINALITY AS a(amt, ord) WHERE d.enrollment_id = $1 AND d.seq = a.ord`, [e.id, b.custom_amounts]);
+    if (b.payment_card_id || b.payment_bank_id) {
+      const ok = b.payment_card_id
+        ? (await db.query(`SELECT 1 FROM client_payment_cards WHERE id = $1 AND lead_id = $2 AND removed_at IS NULL`, [b.payment_card_id, id])).rowCount
+        : (await db.query(`SELECT 1 FROM client_bank_accounts WHERE id = $1 AND lead_id = $2 AND removed_at IS NULL`, [b.payment_bank_id, id])).rowCount;
+      if (!ok) throw badRequest('That card or bank account is not on this client\'s file');
+      await db.query(`UPDATE program_enrollments SET payment_card_id = $2, payment_bank_id = $3 WHERE id = $1`, [e.id, b.payment_card_id ?? null, b.payment_bank_id ?? null]);
+    }
+    if (b.debt_ids.length) await db.query(`UPDATE client_debts SET status = 'enrolled', enrolled_balance_minor = current_balance_minor, updated_at = now() WHERE id = ANY($1::uuid[])`, [b.debt_ids]);
     await activity(db, p, id, 'enrollment', `Enrollment drafted: ${b.program.replace(/_/g, ' ')}, ${debts.length} debt(s) totalling ${fmt(enrolled)}, ${b.term_months} × ${fmt(b.monthly_deposit_minor)} deposits from ${b.first_deposit_date}${affordable ? '' : ` — affordability override: ${b.affordability_override_reason}`}`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.created', targetType: 'program_enrollment', targetId: e.id,
       detail: { debts: debts.length, enrolled_minor: enrolled, affordability_override: affordable ? null : b.affordability_override_reason } });

@@ -67,14 +67,15 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     const stored = await withPlatform(async (db) => (await db.query(`SELECT count(*)::int n FROM agreement_signers WHERE token_hash = $1`, [token])).rows[0].n);
     expect(stored).toBe(0);                       // only the hash is stored
   });
-  it('signer views the packet: masked values, disclosures, 11 client signature points, view event recorded', async () => {
+  it('signer views the packet: complete values, disclosures, 11 client signature points, view event recorded', async () => {
     const v = await request(ctx.app).get(`/api/sign/${token}`);
     expect(v.status).toBe(200);
     expect(v.body.points.length).toBe(11);
     // every client signature is required (no optional signature fields): the client signs each one
     expect(v.body.points.filter((p: any) => !p.required).map((p: any) => p.id)).toEqual([]);
     expect(v.body.points.find((p: any) => p.id === 'card_authorization')).toMatchObject({ required: true, title: 'Credit Card Authorization — client signature' });
-    expect(JSON.stringify(v.body)).not.toContain(SSN);
+    // the summary shows exactly what the document prints: the complete SSN (owner decision 2026-12-06)
+    expect(v.body.values.find((x: any) => x.label === 'Client SSN').value).toBe(SSN);
     expect(v.body.disclosures.join(' ')).toMatch(/not affiliated with the U\.S\. Department of Education/);
     expect(v.body.not_signed[0].id).toBe('notice_of_cancellation');
     const pdf = await request(ctx.app).get(`/api/sign/${token}/document.pdf`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); });

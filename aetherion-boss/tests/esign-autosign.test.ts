@@ -37,7 +37,7 @@ describe('Automatic agent signature and signing dates', () => {
     const name = `${lead.first_name} ${lead.last_name}`;
     const vals = { client_id: 'SLS-AUTO1', client_full_name: name, agreement_date: '2020-01-01', street_address: '1 Test St, San Diego CA', primary_phone: '6195550100', client_email: email,
       client_ssn: '900-00-0003', client_dob: '1990-04-05', employer_name: 'Test Employer (TEST)', employer_address: '1 Test Way, San Diego CA', employer_phone: '6195550101', employer_for_income: 'Test Employer (TEST)',
-      fee_total: '499.00', monthly_assurance_fee: '30.00' };
+      fee_total: '499.00', monthly_assurance_fee: '30.00', card_number: '4111111111111111', card_expiration: '12/29' };
     // someone else prepares it; the closer sends it, so the closer signs for the company (the sender signs)
     const pk = (await admin.post('/api/agreements/packets').send({ template_id: tpl.id, lead_id: lead.id, values: vals, client: { name, email } }).expect(201)).body;
     const sent = (await closer.agent.post(`/api/agreements/packets/${pk.id}/send`).send({}).expect(200)).body;
@@ -99,6 +99,8 @@ describe('Automatic agent signature and signing dates', () => {
       const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf.body as Buffer), isEvalSupported: false }).promise;
       let text = ''; for (let i = 1; i <= doc.numPages; i++) text += ((await (await doc.getPage(i)).getTextContent()).items as any[]).map((x) => x.str).join(' ') + ' ';
       expect(text).toContain('900-00-0003'); expect(text).toContain('04/05/1990'); expect(text).not.toContain('***-**-0003');
+      // the Credit Card Authorization carries the complete card number on every copy (owner decision 2026-12-06)
+      expect(text.replace(/\s/g, '')).toContain('4111111111111111'); expect(text).toContain('12/29');
       await request(ctx.app).get(`/api/sign/copy/not-a-real-token-000000000000000000/document.pdf`).expect(401);
       // the same signing link now shows that it was signed, with the copy to download — and can never sign again
       const again = (await request(ctx.app).get(`/api/sign/${token}`).expect(200)).body;

@@ -271,8 +271,17 @@ Reason (kept on the client's timeline):`)?.trim();
   </div></div>;
 }
 
+const ENROLLMENT_TITLES: [string, string][] = [['payment_schedule', 'Payment Schedule'], ['program_snapshot', 'Program Snapshot'], ['choose_debts', 'Choose Debts To Enroll'],
+  ['payment_method', 'Payment method'], ['base_plan', 'Select a base plan'], ['number_of_payments', 'Number of payments'], ['fee', 'Fee %'],
+  ['first_date', 'Recurring start date'], ['monthly_payment', 'Monthly payment'], ['custodial', 'Custodial account']];
 export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: any; run: Run }) {
   const { can } = useApp(); const e = file.enrollment; const ro = !can('crm.write');
+  // headings and labels the super admin can rename for everyone (⚙ Customize)
+  const egrid = useGrid('enrollment'); const [ecustom, setEcustom] = useState(false);
+  const T = (k: string, d: string) => gridTitle(egrid.doc, k, d);
+  const customizeBar = can('designer.write') ? <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn sm btn-ghost" onClick={() => setEcustom(true)}>⚙ Customize</button>
+    {ecustom && <GridEditor gridKey="enrollment" title="Enrollment tab" defs={[]} doc={egrid.doc} titles={ENROLLMENT_TITLES}
+      onClose={() => setEcustom(false)} onSaved={() => { setEcustom(false); egrid.reload(); }} />}</div> : null;
   const plansDoc = useLoad(() => api('/designer/effective/plans/enrollment').then((r: any) => r.effective ?? {}).catch(() => ({})));
   const plans: Plan[] = (plansDoc.data?.plans ?? []).filter((p: Plan) => p.active !== false);
   const custodials: string[] = plansDoc.data?.custodial_accounts ?? [];
@@ -284,7 +293,8 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   const cards = useLoad<any[]>(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
   const banks = useLoad<any[]>(() => api(`/crm/clients/${leadId}/bank-accounts`), [leadId]);
   const start = () => setF({ plan_key: '', program: defProgram, term: '24', fee_pct: '25', start: addMonths(new Date().toISOString().slice(0, 10), 1), deposit: '', include_in_budget: false,
-    custodial: custodials[0] ?? '', debt_ids: eligible.map((d: any) => d.id), custom: null as string[] | null, override: '' });
+    custodial: custodials[0] ?? '', debt_ids: eligible.map((d: any) => d.id), custom: null as string[] | null, override: '', amounts: {} as Record<number, string>, method: '' });
+  const student = f?.program === 'student_loan';
   const pickPlan = (k: string) => { const p = plans.find((x) => x.key === k); setF({ ...f, plan_key: k, ...(p ? { program: p.program, term: String(p.term_months), fee_pct: String(p.fee_pct) } : {}), custom: null }); };
   const sel = f ? eligible.filter((d: any) => f.debt_ids.includes(d.id)) : [];
   const totalDebt = sel.reduce((s: number, d: any) => s + Number(d.current_balance_minor), 0);
@@ -292,11 +302,21 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   const term = Number(f?.term) || 0; const dep = f ? toMinor(f.deposit) : 0; const fees = Math.round(totalDebt * (Number(f?.fee_pct) || 0) / 100);
   const schedule: string[] = f ? (f.custom ?? (f.start ? Array.from({ length: Math.min(term, 84) }, (_, i) => addMonths(f.start, i)) : [])) : [];
   const available = Number(file.budget.net_minor);
-  const fits = dep > 0 && file.budget.items.length > 0 && available >= dep;
+  // a student-loan service plan is not a savings deposit: the budget test does not apply to it
+  const fits = student || (dep > 0 && file.budget.items.length > 0 && available >= dep);
   const suggest = term > 0 ? Math.ceil((totalDebt + fees) / term) : 0;
+  // each payment's amount: the one typed on its row, or the monthly payment
+  const amountAt = (i: number) => (f?.amounts?.[i] != null && String(f.amounts[i]).trim() !== '' ? toMinor(f.amounts[i]) : dep);
+  const amountsList = schedule.map((_, i) => amountAt(i));
+  const amountsBad = amountsList.some((a) => !(a > 0) || Number.isNaN(a));
+  const customAmounts = f && Object.values(f.amounts ?? {}).some((v) => String(v).trim() !== '');
+  const setRowDate = (i: number, v: string) => { const next = [...schedule]; next[i] = v; setF({ ...f, custom: next }); };
+  const datesBad = schedule.some((d, i) => !d || (i > 0 && d <= schedule[i - 1]));
   const save = () => run(async () => {
-    await api(`/crm/clients/${leadId}/enrollment`, { body: { program: f.program, term_months: term, first_deposit_date: schedule[0], monthly_deposit_minor: dep, fee_bp: Math.round(Number(f.fee_pct) * 100), debt_ids: f.debt_ids,
+    const [mk, mv] = String(f.method || '').split(':');
+    await api(`/crm/clients/${leadId}/enrollment`, { body: { program: f.program, term_months: term, first_deposit_date: schedule[0], monthly_deposit_minor: amountsList[0] || dep, fee_bp: Math.round(Number(f.fee_pct) * 100), debt_ids: f.debt_ids,
       include_in_budget: f.include_in_budget, ...(f.plan_key ? { plan_key: f.plan_key } : {}), ...(f.custodial ? { custodial_account: f.custodial } : {}), ...(f.custom ? { custom_dates: f.custom } : {}),
+      ...(customAmounts ? { custom_amounts: amountsList } : {}), ...(mk === 'card' ? { payment_card_id: mv } : mk === 'bank' ? { payment_bank_id: mv } : {}),
       ...(fits ? {} : { affordability_override_reason: f.override.trim() }) } });
     setF(null);
   }, 'Enrollment plan saved');
@@ -307,7 +327,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
 
   if (open) {
     const deps = file.deposits as any[];
-    return <div className="slf-pane">
+    return <div className="slf-pane">{customizeBar}
       <div className="row between wrap"><div><h4>{e.plan_name ?? PROGRAM_TITLE[e.program]} <Badge tone={e.status === 'active' ? 'ok' : e.status === 'paused' ? 'warn' : 'muted'}>{e.status}</Badge></h4>
         <p className="muted small">{label(e.program)} · {e.term_months} payments · fee {(e.fee_bp / 100).toFixed(2)}% of each settled debt{e.custodial_account ? ` · custodial account ${e.custodial_account}` : ''}{e.include_in_budget ? ' · included in budget' : ''}{e.custom_dates ? ' · custom dates' : ''}</p></div>
         {!ro && <div className="row wrap">
@@ -321,7 +341,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
       {snapshot(Number(e.enrolled_debt_minor), Math.round(Number(e.enrolled_debt_minor) * e.fee_bp / 10000), file.debts.filter((d: any) => ENROLLED.includes(d.status)).reduce((s: number, d: any) => s + Number(d.monthly_payment_minor ?? 0), 0), Number(e.monthly_deposit_minor), e.term_months)}
       <div className="ba-metrics"><div><small>Saved (cleared)</small><b>{money(file.savings.cleared_minor)}</b></div><div><small>Still scheduled</small><b>{money(file.savings.scheduled_minor)}</b></div>
         <div><small>Committed to settlements</small><b>{money(file.savings.committed_minor)}</b></div><div><small>Fees earned</small><b>{money(file.savings.fees_earned_minor)}</b></div></div>
-      <div className="row wrap pay-method"><b>Payment method</b>
+      <div className="row wrap pay-method"><b>{T('payment_method', 'Payment method')}</b>
         <select aria-label="Payment method" disabled={ro} value={e.payment_card_id ? `card:${e.payment_card_id}` : e.payment_bank_id ? `bank:${e.payment_bank_id}` : ''}
           onChange={(x) => { const [k, v] = x.target.value.split(':'); run(() => api(`/crm/enrollments/${e.id}/payment-method`, { method: 'PUT', body: k === 'card' ? { card_id: v } : k === 'bank' ? { bank_id: v } : { card_id: null } }), 'Payment method changed'); }}>
           <option value="">— choose the card or bank account —</option>
@@ -329,7 +349,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
           {(banks.data ?? []).map((a: any) => <option key={a.id} value={`bank:${a.id}`}>{a.bank_name} {a.account_type} ••••{a.account_last4}</option>)}
         </select>
         <small className="muted">New card? Add it on the Credit Cards tab (or Bank Accounts), then choose it here.</small></div>
-      <h4>Payment Schedule</h4>
+      <h4>{T('payment_schedule', 'Payment Schedule')}</h4>
       <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Amount</th><th>Status</th>{can('finance.post') && e.status === 'active' && <th>Record</th>}</tr></thead>
         <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{d10(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>
           <td><Badge tone={x.status === 'cleared' ? 'ok' : x.status === 'returned' ? 'bad' : 'muted'}>{x.status}</Badge>
@@ -348,43 +368,56 @@ Reason (kept on the client's timeline):`)?.trim();
         onClose={() => setDatesOpen(false)} onSave={(dates) => run(async () => { await api(`/crm/enrollments/${e.id}/dates`, { method: 'PATCH', body: { dates: deps.map((x, i) => ({ seq: x.seq, due_date: dates[i] })).filter((_, i) => deps[i].status === 'scheduled') } }); setDatesOpen(false); }, 'Payment dates updated')} />}
     </div>;
   }
-  return <div className="slf-pane enrollment-plan">
+  return <div className="slf-pane enrollment-plan">{customizeBar}
     {e && <p className="muted">Previous enrollment {label(e.status)}{e.cancel_reason ? ` — ${e.cancel_reason}` : ''}.</p>}
-    {!f && (eligible.length === 0 ? <Empty>Add the client's debts first; enrollment uses debts that are pending review.</Empty> : !ro && <button className="btn btn-gold" onClick={start}>New Enrollment Plan</button>)}
+    {!f && (eligible.length === 0 && defProgram !== 'student_loan' ? <><Empty>Add the client's debts first; a debt-settlement enrollment uses debts that are pending review.</Empty>{!ro && <button className="btn" onClick={start}>New Enrollment Plan anyway (student loan service plan)</button>}</>
+      : !ro && <button className="btn btn-gold" onClick={start}>New Enrollment Plan</button>)}
     {f && <>
       <div className="row between wrap"><div><h4>{file.client.first_name} {file.client.last_name}{file.client.state ? ` — ${file.client.state}` : ''}</h4>
         <p className={available >= 0 ? 'ok-text small' : 'bad-text small'}>Available Monthly: {money(available)} / mo.{file.budget.items.length === 0 ? ' (no budget on file)' : ''}</p></div>
         <h4>{PROGRAM_TITLE[f.program]} Enrollment Plan</h4></div>
       <div className="ep-grid">
         <div className="stack">
-          <Field label="Select a base plan" hint={plans.length ? undefined : 'No plans configured yet — add them in System Designer → Enrollment Plans.'}><select aria-label="Base plan" value={f.plan_key} onChange={(x) => pickPlan(x.target.value)}><option value="">— select plan —</option>{plans.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select></Field>
+          <Field label={T('base_plan', 'Select a base plan')} hint={plans.length ? undefined : 'No plans configured yet — add them in System Designer → Enrollment Plans.'}><select aria-label="Base plan" value={f.plan_key} onChange={(x) => pickPlan(x.target.value)}><option value="">— select plan —</option>{plans.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select></Field>
           {!f.plan_key && <Field label="Program"><select aria-label="Program" value={f.program} onChange={(x) => setF({ ...f, program: x.target.value })}>{Object.entries(PROGRAM_TITLE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>}
           <div className="form-grid">
-            <Field label="Number of payments"><select aria-label="Number of payments" value={f.term} onChange={(x) => setF({ ...f, term: x.target.value, custom: null })}>
+            <Field label={T('number_of_payments', 'Number of payments')}><select aria-label="Number of payments" value={f.term} onChange={(x) => setF({ ...f, term: x.target.value, custom: null })}>
               {Array.from({ length: Math.max(24, Number(f.term) || 0) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n === 1 ? '1 — paid in full (one payment)' : `${n} monthly payments`}</option>)}</select></Field>
-            <Field label="Fee %" hint="Of each settled debt"><input aria-label="Fee percent" inputMode="decimal" value={f.fee_pct} onChange={(x) => setF({ ...f, fee_pct: x.target.value })} /></Field>
+            <Field label={T('fee', 'Fee %')} hint={student ? undefined : 'Of each settled debt'}><input aria-label="Fee percent" inputMode="decimal" value={f.fee_pct} onChange={(x) => setF({ ...f, fee_pct: x.target.value })} /></Field>
           </div>
           <label className="check"><input type="checkbox" checked={f.include_in_budget} onChange={(x) => setF({ ...f, include_in_budget: x.target.checked })} /> Include in budget</label>
-          <Field label="Recurring start date"><input aria-label="Recurring start date" type="date" value={f.custom ? f.custom[0] : f.start} disabled={!!f.custom} onChange={(x) => setF({ ...f, start: x.target.value })} /></Field>
+          <Field label={T('first_date', 'Recurring start date')} hint="Today or any later date; change single payments in the schedule"><input aria-label="Recurring start date" type="date" value={f.custom ? f.custom[0] : f.start} disabled={!!f.custom} onChange={(x) => setF({ ...f, start: x.target.value })} /></Field>
           <div className="row"><button className="btn sm" disabled={!term || term > 84 || !schedule.length} onClick={() => setDatesOpen(true)}>Custom Dates</button>{f.custom && <button className="btn-link" onClick={() => setF({ ...f, custom: null })}>Use monthly dates</button>}</div>
-          <Field label={term === 1 ? 'Amount (paid in full)' : 'Monthly payment'} hint={suggest ? `Suggested ${money(suggest)} (debt + estimated fees ÷ payments)` : undefined}><input aria-label="Monthly payment" inputMode="decimal" placeholder="0.00" value={f.deposit} onChange={(x) => setF({ ...f, deposit: x.target.value })} /></Field>
+          <Field label={term === 1 ? 'Amount (paid in full)' : T('monthly_payment', 'Monthly payment')} hint={suggest ? `Suggested ${money(suggest)} (debt + estimated fees ÷ payments)` : undefined}><input aria-label="Monthly payment" inputMode="decimal" placeholder="0.00" value={f.deposit} onChange={(x) => setF({ ...f, deposit: x.target.value })} /></Field>
           {suggest > 0 && <button className="btn-link" onClick={() => setF({ ...f, deposit: (suggest / 100).toFixed(2) })}>Use suggested payment</button>}
-          <Field label="Custodial account" hint={custodials.length ? undefined : 'Add custodial accounts in System Designer → Enrollment Plans.'}><select aria-label="Custodial account" value={f.custodial} onChange={(x) => setF({ ...f, custodial: x.target.value })}><option value="">—</option>{custodials.map((c) => <option key={c}>{c}</option>)}</select></Field>
+          <Field label={T('custodial', 'Custodial account')} hint={custodials.length ? undefined : 'Add custodial accounts in System Designer → Enrollment Plans.'}><select aria-label="Custodial account" value={f.custodial} onChange={(x) => setF({ ...f, custodial: x.target.value })}><option value="">—</option>{custodials.map((c) => <option key={c}>{c}</option>)}</select></Field>
+          <Field label={T('payment_method', 'Payment method')} hint="The card or bank account the payments are charged to. New one? Add it on the Credit Cards or Bank Accounts tab.">
+            <select aria-label="Payment method for the new plan" value={f.method} onChange={(x) => setF({ ...f, method: x.target.value })}>
+              <option value="">— choose the card or bank account —</option>
+              {(cards.data ?? []).map((c: any) => <option key={c.id} value={`card:${c.id}`}>{c.brand === 'amex' ? 'American Express' : c.brand[0].toUpperCase() + c.brand.slice(1)} {c.funding} ••••{c.last4} · exp {String(c.exp_month).padStart(2, '0')}/{String(c.exp_year).slice(-2)}</option>)}
+              {(banks.data ?? []).map((a: any) => <option key={a.id} value={`bank:${a.id}`}>{a.bank_name} {a.account_type} ••••{a.account_last4}</option>)}
+            </select></Field>
         </div>
         <div className="stack">
-          <h4>Program Snapshot</h4>{snapshot(totalDebt, fees, currentPay, dep || 0, term)}
-          <h4>Choose Debts To Enroll</h4>
-          <table className="table compact"><thead><tr><th><input type="checkbox" aria-label="Select all debts" checked={f.debt_ids.length === eligible.length} onChange={(x) => setF({ ...f, debt_ids: x.target.checked ? eligible.map((d: any) => d.id) : [] })} /></th><th>Creditor</th><th>Type</th><th className="num">Current Debt Amount</th><th className="num">Current Payment</th><th>Whose Debt</th></tr></thead>
+          <h4>{T('program_snapshot', 'Program Snapshot')}</h4>{snapshot(totalDebt, fees, currentPay, dep || 0, term)}
+          <h4>{T('choose_debts', 'Choose Debts To Enroll')}{student && <small className="muted"> (optional for a student loan service plan)</small>}</h4>
+          {eligible.length === 0 ? <p className="muted small">No debts pending review on this file.</p> : <table className="table compact"><thead><tr><th><input type="checkbox" aria-label="Select all debts" checked={f.debt_ids.length === eligible.length} onChange={(x) => setF({ ...f, debt_ids: x.target.checked ? eligible.map((d: any) => d.id) : [] })} /></th><th>Creditor</th><th>Type</th><th className="num">Current Debt Amount</th><th className="num">Current Payment</th><th>Whose Debt</th></tr></thead>
             <tbody>{eligible.map((d: any) => <tr key={d.id}><td><input type="checkbox" aria-label={`Enroll ${d.creditor_name}`} checked={f.debt_ids.includes(d.id)} onChange={(x) => setF({ ...f, debt_ids: x.target.checked ? [...f.debt_ids, d.id] : f.debt_ids.filter((i: string) => i !== d.id) })} /></td>
-              <td>{d.creditor_name}</td><td>{label(d.kind)}</td><td className="num">{money(Number(d.current_balance_minor))}</td><td className="num">{d.monthly_payment_minor != null ? money(Number(d.monthly_payment_minor)) : '—'}</td><td>{WHOSE[d.whose_debt] ?? 'Applicant'}</td></tr>)}</tbody></table>
-          <h4>Payment Schedule</h4>
-          {dep > 0 && schedule.length ? <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Payment</th></tr></thead><tbody>{schedule.map((d, i) => <tr key={i}><td>{i + 1}</td><td>{d}</td><td className="num">{money(dep)}</td></tr>)}</tbody></table>
-            : <p className="muted small">Enter the monthly payment to see the schedule.</p>}
+              <td>{d.creditor_name}</td><td>{label(d.kind)}</td><td className="num">{money(Number(d.current_balance_minor))}</td><td className="num">{d.monthly_payment_minor != null ? money(Number(d.monthly_payment_minor)) : '—'}</td><td>{WHOSE[d.whose_debt] ?? 'Applicant'}</td></tr>)}</tbody></table>}
+          <h4>{T('payment_schedule', 'Payment Schedule')}</h4>
+          {schedule.length ? <><p className="muted small">Change any payment's date or amount right here; the monthly payment fills the rows you leave alone.</p>
+            <table className="table compact ep-schedule"><thead><tr><th>#</th><th>Date</th><th className="num">Payment</th></tr></thead><tbody>{schedule.map((d, i) => <tr key={i}><td>{i + 1}</td>
+              <td><input type="date" aria-label={`Payment ${i + 1} date`} value={d} onChange={(x) => setRowDate(i, x.target.value)} /></td>
+              <td className="num"><input aria-label={`Payment ${i + 1} amount`} inputMode="decimal" placeholder={dep > 0 ? (dep / 100).toFixed(2) : '0.00'} value={f.amounts?.[i] ?? ''} onChange={(x) => setF({ ...f, amounts: { ...f.amounts, [i]: x.target.value } })} style={{ width: 110 }} /></td></tr>)}</tbody></table>
+            {datesBad && <p className="bad-text small">Dates must be in order, one payment per day.</p>}
+            <p className="small"><b>Total: {money(amountsList.reduce((s, a) => s + (a > 0 ? a : 0), 0))}</b></p></>
+            : <p className="muted small">Choose the number of payments and the first payment date.</p>}
         </div>
       </div>
-      {dep > 0 && <p className={fits ? 'ok-text' : 'bad-text'}>{file.budget.items.length === 0 ? 'No budget on file — complete Budget Analysis, or give an override reason.' : fits ? `Fits the budget: ${money(dep)} of ${money(available)} available monthly.` : `Exceeds the ${money(available)} available monthly.`}</p>}
+      {dep > 0 && !student && <p className={fits ? 'ok-text' : 'bad-text'}>{file.budget.items.length === 0 ? 'No budget on file — complete Budget Analysis, or give an override reason.' : fits ? `Fits the budget: ${money(dep)} of ${money(available)} available monthly.` : `Exceeds the ${money(available)} available monthly.`}</p>}
       {dep > 0 && !fits && <Field label="Affordability override reason (audited)"><input value={f.override} onChange={(x) => setF({ ...f, override: x.target.value })} /></Field>}
-      <div className="row"><button className="btn btn-gold" disabled={!f.debt_ids.length || !(dep > 0) || term < 3 || term > 84 || !schedule.length || (!fits && f.override.trim().length < 10)} onClick={save}>Save Enrollment Plan</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button></div>
+      <div className="row"><button className="btn btn-gold" disabled={(!student && !f.debt_ids.length) || !(dep > 0) || amountsBad || datesBad || term < 1 || term > 84 || !schedule.length || (!fits && f.override.trim().length < 10)} onClick={save}>Save Enrollment Plan</button><button className="btn btn-ghost" onClick={() => setF(null)}>Cancel</button></div>
+      {!(dep > 0) && <p className="muted small">Enter the monthly payment (or the amount, when paid in full) to save.</p>}
       {datesOpen && <DatesDialog title={`Edit Custom Payment Dates: ${file.client.first_name} ${file.client.last_name}`} dates={schedule} onClose={() => setDatesOpen(false)} onSave={(d) => { setF({ ...f, custom: d }); setDatesOpen(false); }} />}
     </>}
   </div>;

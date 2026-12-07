@@ -77,13 +77,13 @@ export function GridEditor({ gridKey, title, defs, doc, titles, options, fields,
     <div className="row between wrap"><b>Customize — {title}</b><span className="row"><button className="btn btn-gold" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save for everyone'}</button><button className="btn" onClick={onClose}>Close</button></span></div>
     <p className="small muted">Rename, reorder (↑ ↓) and show or hide columns, rename the headings, edit the dropdown choices, and add, rename or delete fields. Changes apply to every account and every user. Built-in columns can be hidden but not deleted, so no data is lost. Every change is versioned in System Designer.</p>
     <ErrorNote error={err} />
-    <h4>Columns</h4>
-    <div style={{ overflow: 'auto', maxHeight: '40vh' }}><table className="table compact"><thead><tr><th>Order</th><th>Column name</th><th>Shown</th></tr></thead>
+    {cols.length > 0 && <h4>Columns</h4>}
+    {cols.length > 0 && <div style={{ overflow: 'auto', maxHeight: '40vh' }}><table className="table compact"><thead><tr><th>Order</th><th>Column name</th><th>Shown</th></tr></thead>
       <tbody>{cols.map((c, i) => <tr key={c.key} className={c.shown ? '' : 'muted'}>
         <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Move ${c.label} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn sm btn-ghost" aria-label={`Move ${c.label} down`} disabled={i === cols.length - 1} onClick={() => move(i, 1)}>↓</button></td>
         <td><input aria-label={`Name of the ${c.defaultLabel} column`} maxLength={60} value={c.label} onChange={(e) => setCols(cols.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />{c.label !== c.defaultLabel && <small className="muted"> (was {c.defaultLabel})</small>}</td>
         <td><label className="check"><input type="checkbox" checked={c.shown} onChange={(e) => setCols(cols.map((x, j) => (j === i ? { ...x, shown: e.target.checked } : x)))} /> {c.shown ? 'Shown' : 'Hidden'}</label></td>
-      </tr>)}</tbody></table></div>
+      </tr>)}</tbody></table></div>}
     {titles?.length ? <><h4>Headings</h4><div className="form-grid">{titles.map(([k, d]) => <Field key={k} label={d}><input aria-label={`Heading ${d}`} maxLength={80} value={tt[k]} onChange={(e) => setTt({ ...tt, [k]: e.target.value })} /></Field>)}</div></> : null}
     {options?.length ? <><h4>Dropdown choices</h4>{options.map(([k, l]) => <Field key={k} label={`${l} — one choice per line`}><textarea aria-label={`${l} choices`} rows={6} value={opts[k]} onChange={(e) => setOpts({ ...opts, [k]: e.target.value })} /></Field>)}</> : null}
     {fields && <><h4>Fields</h4>

@@ -98,7 +98,10 @@ export default function ClientFile() {
     ['Edit Contact', () => { profileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); profileRef.current?.querySelector<HTMLElement>('input, select')?.focus(); }, can('crm.write')],
     ['Clone', clone, can('crm.write')], ['Create Order', () => setView('applications'), can('cases.read'), 'applications'], ['Budget Analysis', () => setView('budget'), true, 'budget'],
     ['Creditors', () => setView('debts'), true, 'debts'], ['Enrollment', () => setView('program'), true, 'program'], ['Settlements', () => setView('settlements'), true, 'settlements'],
-    ...(showPrograms ? [['Retrieve Loans and Programs', () => run(async () => { await api(`/crm/clients/${id}/loan-programs/calculate`, { body: {} }); setView('loan_programs'); }, 'Loan programs calculated'), can('crm.write'), 'loan_programs'] as [string, () => void, boolean, View]] : []),
+    // no federal loans on file yet: open the Loans tab (upload the FSA aid file there) instead of showing an error
+    ...(showPrograms ? [['Retrieve Loans and Programs', () => ((f.data as any)?.debts ?? []).some((d: any) => d.kind === 'student_loan_federal' && !['paid_off', 'withdrawn', 'excluded'].includes(d.status) && Number(d.current_balance_minor) > 0)
+      ? run(async () => { await api(`/crm/clients/${id}/loan-programs/calculate`, { body: {} }); setView('loan_programs'); }, 'Loan programs calculated')
+      : (setView('loans'), run(async () => undefined, 'Upload the client\'s StudentAid.gov aid file (Upload NSLDS Loan File) or add the loans, then Retrieve Loans and Programs')), can('crm.write'), 'loan_programs'] as [string, () => void, boolean, View]] : []),
     ['Add Alert', () => setAlerting((a) => !a), can('crm.write')],
   ];
   return (

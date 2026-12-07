@@ -16,6 +16,7 @@ import { ah, AppError, badRequest, notFound } from '../lib/errors.js';
 import { requirePerm, requireTenant } from '../auth/service.js';
 import { withTenant, withPlatform, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
+import { hasPerm } from '../auth/permissions.js';
 import { encrypt, decrypt } from '../sentinel/crypto.js';
 import { config, publicBaseUrl } from '../config.js';
 import { kickDelivery } from '../ops/delivery.js';
@@ -463,7 +464,8 @@ clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read
   const tid = req.query.template_id ? uuid.parse(req.query.template_id) : undefined;
   res.json(await withTenant(P(req).tenantId!, async (db) => {
     const t = await currentTemplate(db, tid); const def = t.definition as TemplateDef;
-    const { values, drafts } = await agreementValues(db, id, false, P(req).displayName);
+    // users allowed to see full identifiers (crm.pii) see the values exactly as the agreement prints them (in full)
+    const { values, drafts } = await agreementValues(db, id, hasPerm(P(req).permissions, 'crm.pii'), P(req).displayName);
     const vals = Object.fromEntries(Object.entries(values).filter(([k]) => def.merge_fields.some((f) => f.key === k)));
     const ready = readiness(def, vals, drafts);
     // the user who sends the agreement signs it for Student Loans Solutions, with their adopted signature

@@ -332,7 +332,9 @@ export async function signerView(tok: { signerId: string; packetId: string; tena
       company: companyView,
       signing_date: signingDate(),
       not_signed: def.not_signed, excluded_fields: def.excluded_fields,
-      values: Object.entries(pk.values_masked).filter(([k]) => k !== 'draft_rows').map(([k, v]) => ({ label: def.merge_fields.find((f) => f.key === k)?.label ?? k, value: v })),
+      // the same complete values the document prints (nothing masked: owner decision 2026-12-06)
+      values: Object.entries((JSON.parse(decrypt(pk.values_enc, `agreement:${pk.id}`)) as { values: Record<string, string> }).values)
+        .filter(([k]) => def.merge_fields.some((f) => f.key === k)).map(([k, v]) => ({ label: def.merge_fields.find((f) => f.key === k)?.label ?? k, value: v })),
     };
   });
 }
