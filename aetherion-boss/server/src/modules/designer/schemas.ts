@@ -168,10 +168,23 @@ export const plansDoc = z.object({
   if (new Set(keys).size !== keys.length) ctx.addIssue({ code: 'custom', message: 'duplicate plan keys' });
 });
 
+/** A client-file table as the super admin set it up for everyone (owner request 2026-12-06: "fully customizable … edit and
+ *  delete any field in the tab"): column names, order and hidden columns, the section titles, and dropdown choices
+ *  (e.g. the Loans tab's Consolidation Type). Keys: 'loans', 'loan_consolidation', 'loan_programs'. */
+const gridKey = z.string().regex(/^[a-z][a-z0-9_]{0,59}$/);
+export const gridDoc = z.object({
+  columns: z.array(z.object({ key: gridKey, label: z.string().trim().min(1).max(60).optional(), hidden: z.boolean().optional(), order: z.number().int().min(0).max(999).optional() })).max(100).default([]),
+  titles: z.record(gridKey, z.string().trim().min(1).max(80)).default({}),
+  options: z.record(gridKey, z.array(z.string().trim().min(1).max(80)).max(80)).default({}),
+}).superRefine((d, ctx) => {
+  const keys = d.columns.map((c) => c.key);
+  if (new Set(keys).size !== keys.length) ctx.addIssue({ code: 'custom', message: 'duplicate columns' });
+});
+
 export const DOC_SCHEMAS = {
   entity: entityDoc, form: formDoc, workflow: workflowDoc, branding: brandingDoc, navigation: navigationDoc,
   scene: sceneDoc, workspace: workspaceDoc, module: moduleDoc, dashboard: dashboardDoc, report: reportDoc,
-  layout: layoutDoc, tabs: tabsDoc, plans: plansDoc,
+  layout: layoutDoc, tabs: tabsDoc, plans: plansDoc, grid: gridDoc,
 } as const;
 export type ConfigKind = keyof typeof DOC_SCHEMAS;
 export const CONFIG_KINDS = Object.keys(DOC_SCHEMAS) as ConfigKind[];

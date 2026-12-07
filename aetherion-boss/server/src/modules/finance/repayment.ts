@@ -51,6 +51,10 @@ function simulate(B: number, r: number, paymentFor: (month: number) => number, m
 }
 
 function graduated(B: number, r: number, n: number) {
+  return simulate(B, r, graduatedPayment(B, r, n), n);
+}
+/** The graduated payment for month m (1-based). */
+function graduatedPayment(B: number, r: number, n: number): (m: number) => number {
   const steps = Math.ceil(n / 24); const v = 1 / (1 + r);
   /** Present value of payments 1, g, g², … (each held 24 months) per $1 of first payment. */
   const pvFactor = (g: number) => {
@@ -71,7 +75,7 @@ function graduated(B: number, r: number, n: number) {
     for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (p0 * pvFactor(mid) < B) lo = mid; else hi = mid; }
     g = hi;
   }
-  return simulate(B, r, (m) => p0 * Math.pow(g, Math.floor((m - 1) / 24)), n);
+  return (m) => p0 * Math.pow(g, Math.floor((m - 1) / 24));
 }
 
 export function estimatePlans(loans: LoanIn[], hh: Household): Estimates {
@@ -109,4 +113,72 @@ export function estimatePlans(loans: LoanIn[], hh: Household): Estimates {
     standard_term_months: term, agi_minor: hh.agi_minor, family_size: size, filing: hh.filing ?? null,
     household_agi_minor: hh.agi_minor == null ? null : hh.agi_minor + (hh.filing === 'married_joint' ? hh.spouse_agi_minor ?? 0 : 0),
     spouse_debt_minor: hh.filing === 'married_joint' ? hh.spouse_debt_minor ?? 0 : null, state: hh.state, poverty_guideline: pg, poverty_year: POVERTY_YEAR } };
+}
+
+/** The plans the "details" view can show year by year. */
+export const SCHEDULE_PLANS: Record<string, string> = {
+  standard: 'Standard', graduated: 'Graduated', extended_fixed: 'Extended Fixed', extended_graduated: 'Extended Graduated',
+  paye: 'Pay As You Earn (PAYE)', ibr: 'Income-Based Repayment (IBR)', ibr_new: 'IBR For New Borrowers', icr: 'Income-Contingent Repayment (ICR)',
+};
+const IDR: Record<string, { pct: number; mult: number; months: number; formula: string }> = {
+  paye: { pct: 0.10, mult: 1.5, months: 240, formula: 'p = (agi − (pl × 1.5)) × 0.10 ÷ 12' },
+  ibr_new: { pct: 0.10, mult: 1.5, months: 240, formula: 'p = (agi − (pl × 1.5)) × 0.10 ÷ 12' },
+  ibr: { pct: 0.15, mult: 1.5, months: 300, formula: 'p = (agi − (pl × 1.5)) × 0.15 ÷ 12' },
+  icr: { pct: 0.20, mult: 1.0, months: 300, formula: 'p = (agi − pl) × 0.20 ÷ 12' },
+};
+export type ScheduleRow = { year: number; agi_minor: number | null; poverty_minor: number | null; monthly_payment_minor: number; balance_minor: number };
+
+/**
+ * Year-by-year table for one plan ("details" on the Loans tab, like the PAYE worksheet): income grows by `agi_growth_pct`
+ * and the poverty guideline by `poverty_growth_pct` each year; the payment is recalculated every 12 months; the remaining
+ * balance (principal + unpaid interest) is shown at the end of each year, and what is left at the end of the term is the
+ * amount forgiven. Same consolidation and household assumptions as estimatePlans. An estimate, not an official figure.
+ */
+export function planSchedule(loans: LoanIn[], hh: Household, planKey: string, opts: { agi_growth_pct: number; poverty_growth_pct: number }) {
+  if (!SCHEDULE_PLANS[planKey]) throw new Error(`unknown plan ${planKey}`);
+  const totalMinor = loans.reduce((s, l) => s + l.balance_minor, 0);
+  const B = totalMinor / 100;
+  const weighted = loans.reduce((s, l) => s + l.balance_minor * l.apr_bp, 0) / Math.max(1, totalMinor) / 100;
+  const ratePct = Math.ceil(weighted * 8 - 1e-9) / 8;
+  const r = ratePct / 100 / 12;
+  const term = consolidationTermMonths(B);
+  const pg = povertyGuideline(Math.max(1, hh.family_size ?? 1), hh.state);
+  const idr = IDR[planKey];
+  const g = opts.agi_growth_pct / 100; const pgr = opts.poverty_growth_pct / 100;
+  let months: number; let payFor: (m: number) => number; let agiAt: ((y: number) => number) | null = null; let povAt: ((y: number) => number) | null = null;
+  if (idr) {
+    if (hh.agi_minor == null) throw new Error('income_missing');
+    const joint = hh.filing === 'married_joint';
+    const agi0 = (hh.agi_minor + (joint ? hh.spouse_agi_minor ?? 0 : 0)) / 100;
+    const spouseDebt = joint ? (hh.spouse_debt_minor ?? 0) / 100 : 0;
+    const share = spouseDebt > 0 ? B / (B + spouseDebt) : 1;
+    const cap = planKey === 'icr' ? amortized(B, r, 144) : amortized(B, r, 120);
+    agiAt = (y) => agi0 * Math.pow(1 + g, y); povAt = (y) => pg * Math.pow(1 + pgr, y);
+    const a = agiAt; const p = povAt;
+    payFor = (m) => { const y = Math.floor((m - 1) / 12); return Math.min((idr.pct * Math.max(0, a(y) - idr.mult * p(y)) * share) / 12, cap); };
+    months = idr.months;
+  } else {
+    months = planKey.startsWith('extended') ? 300 : term;
+    payFor = planKey.endsWith('graduated') ? graduatedPayment(B, r, months) : ((n) => { const pay = amortized(B, r, n); return () => pay; })(months);
+  }
+  // month-by-month, the same rules as simulate(); one row per year
+  let principal = B; let unpaid = 0; let total = 0; let m = 0; const rows: ScheduleRow[] = [];
+  while (m < months && principal + unpaid > 0.005) {
+    const y = Math.floor(m / 12); let yearPay = 0;
+    for (let k = 0; k < 12 && m < months && principal + unpaid > 0.005; k++) {
+      m++;
+      unpaid += principal * r;
+      const pay = Math.min(Math.max(0, payFor(m)), principal + unpaid);
+      if (k === 0) yearPay = pay;
+      const toInterest = Math.min(pay, unpaid);
+      unpaid -= toInterest; principal -= pay - toInterest; total += pay;
+    }
+    rows.push({ year: y + 1, agi_minor: agiAt ? cents(agiAt(y)) : null, poverty_minor: povAt ? cents(povAt(y)) : null,
+      monthly_payment_minor: cents(yearPay), balance_minor: cents(principal + unpaid) });
+  }
+  const left = principal + unpaid > 0.005 ? principal + unpaid : 0;
+  return { plan_key: planKey, name: SCHEDULE_PLANS[planKey], formula: idr?.formula ?? null, months: m, rows,
+    total_paid_minor: cents(total), forgiven_minor: cents(left),
+    total_debt_minor: totalMinor, weighted_rate_pct: Math.round(weighted * 100) / 100, consolidation_rate_pct: ratePct,
+    poverty_minor: idr ? cents(pg) : null, poverty_year: POVERTY_YEAR, agi_growth_pct: opts.agi_growth_pct, poverty_growth_pct: opts.poverty_growth_pct };
 }

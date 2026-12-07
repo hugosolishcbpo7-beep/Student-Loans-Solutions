@@ -694,3 +694,14 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .esign-menu-list { position: absolute; right: 0; top: 100%; z-index: 10; display: grid; min-width: 180px; background: var(--panel, #0d1838); border: 1px solid var(--line, #2a3a6a); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .esign-menu-list button { background: none; border: 0; color: inherit; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; font: inherit; }
 .esign-menu-list button:hover { background: rgba(255,255,255,.08); }
+
+/* Loans tab (FSA aid file, Forth-style) */
+.sl-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 18px; margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; }
+.sl-totals small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--muted); text-transform: uppercase; }
+.sl-totals b { font-size: 19px; } .sl-totals .sl-all b { color: #f2994a; }
+.sl-table td, .sl-table th { white-space: nowrap; } .sl-table select { max-width: 230px; }
+.sl-programs { margin-top: 18px; }
+.sl-details { margin-top: 10px; } .sl-details-head { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-end; margin: 6px 0 10px; }
+.sl-formula { font-size: 13px; padding: 6px 10px; border-radius: 6px; background: rgba(255,255,255,.06); }
+.sl-details-foot { margin-top: 10px; line-height: 1.6; }
+.grid-editor textarea { width: 100%; }

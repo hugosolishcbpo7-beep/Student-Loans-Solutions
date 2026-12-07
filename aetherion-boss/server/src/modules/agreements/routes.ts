@@ -73,7 +73,7 @@ agreementsRouter.get('/agreements/field-catalog', requirePerm('agreements.read')
 const CF_TYPES = ['text', 'long_text', 'number', 'currency', 'percentage', 'date', 'boolean', 'dropdown', 'email', 'phone'] as const;
 const customFieldIn = z.object({
   label: z.string().trim().min(1).max(80),
-  module: z.enum(['leads', 'service_info']),
+  module: z.enum(['leads', 'service_info', 'debts']),
   type: z.enum(CF_TYPES).default('text'),
   section: z.string().trim().min(1).max(80).default('Agreement fields'),
   options: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
@@ -97,7 +97,7 @@ agreementsRouter.post('/agreements/field-catalog/custom', requirePerm('agreement
     sec.fields.push({ key, label: b.label, type: b.type, required: false, ...(b.type === 'dropdown' ? { options: b.options } : {}), ...(b.help ? { help: b.help } : {}) });
     const d = await createDraft(db, p, { kind: 'layout', key: b.module, scope_level: 'tenant', document: doc, note: `Field “${b.label}” added from the agreement template builder` });
     await publish(db, p, d.id, { acknowledge_warnings: true });
-    return { key: `cf_${b.module}_${key}`, label: b.label, type: 'text', sensitive: false, group: b.module === 'leads' ? 'Custom — client' : 'Custom — agreement info', section: sec.title };
+    return { key: `cf_${b.module}_${key}`, label: b.label, type: 'text', sensitive: false, group: b.module === 'leads' ? 'Custom — client' : b.module === 'debts' ? 'Custom — loans' : 'Custom — agreement info', section: sec.title };
   });
   res.status(201).json(out);
 }));
@@ -105,8 +105,8 @@ agreementsRouter.post('/agreements/field-catalog/custom', requirePerm('agreement
 /** Rename / move to another section / delete a custom field from the template builder. Deleting removes the field from the
  *  client profile (values already saved stay in the record's history, like System Designer). A field placed on an approved
  *  template cannot be deleted — that agreement must keep filling it; start a new version without it first. */
-const cfKey = (k: string) => { const m = /^cf_(leads|service_info)_([a-z][a-z0-9_]*)$/.exec(k); if (!m) throw badRequest('Only custom fields can be changed here; built-in CRM fields are part of the system'); return { module: m[1] as 'leads' | 'service_info', key: m[2] }; };
-const editLayout = async (db: any, p: any, module: 'leads' | 'service_info', note: string, fn: (doc: any) => void) => {
+const cfKey = (k: string) => { const m = /^cf_(leads|service_info|debts)_([a-z][a-z0-9_]*)$/.exec(k); if (!m) throw badRequest('Only custom fields can be changed here; built-in CRM fields are part of the system'); return { module: m[1] as 'leads' | 'service_info' | 'debts', key: m[2] }; };
+const editLayout = async (db: any, p: any, module: 'leads' | 'service_info' | 'debts', note: string, fn: (doc: any) => void) => {
   const cur = await getLayout(db, p.tenantId!, module); if (!cur) throw notFound('Field not found');
   const doc: any = structuredClone(cur); fn(doc);
   doc.sections = doc.sections.filter((s: any) => s.fields.length || doc.sections.length === 1);

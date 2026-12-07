@@ -5,6 +5,7 @@ import { api, money } from '../api';
 import { useApp } from '../state';
 import { Badge, Empty, Field, useLoad } from '../components/ui';
 import { useLayout, layoutFields, formatValue, CustomFieldsForm, changedCustom, type LayoutField } from '../components/CustomFields';
+import { arrangeColumns, GridEditor, gridTitle, useGrid, type ColDef } from '../components/GridSettings';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 const label = (s: string) => (s ?? '').replace(/_/g, ' ');
@@ -469,10 +470,15 @@ function LoanCalculator({ leadId, run, onCalculated }: { leadId: string; run: Ru
   </section>;
 }
 
+/** Loan Programs table columns (the super admin renames, reorders and hides them for everyone: ⚙ Customize). */
+const LP_COLS: ColDef[] = [{ key: 'active', label: 'Active' }, { key: 'plan', label: 'Repayment Plans' }, { key: 'months', label: 'Months in Repayment' },
+  { key: 'initial', label: 'Initial Monthly Payments' }, { key: 'final', label: 'Final Monthly Payments' }, { key: 'total', label: 'Total Prin and Int' },
+  { key: 'interest', label: 'Interest' }, { key: 'forgiven', label: 'Amount Forgiven' }];
 export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run: Run; refreshKey?: number }) {
   const { can } = useApp(); const ro = !can('crm.write');
   const d = useLoad(() => api(`/crm/clients/${leadId}/loan-programs`), [leadId, refreshKey]);
   const [calc, setCalc] = useState<any>(null); const [editing, setEditing] = useState<any>(null);
+  const grid = useGrid('loan_programs'); const [customize, setCustomize] = useState(false);
   const programs: any[] = calc?.programs ?? d.data?.programs ?? [];
   const assumptions = calc?.assumptions ?? programs.find((p) => p.source === 'calculated')?.assumptions;
   const retrieve = () => run(async () => { setCalc(await api(`/crm/clients/${leadId}/loan-programs/calculate`, { body: {} })); }, 'Loan programs calculated');
@@ -481,21 +487,25 @@ export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run:
     if (editing.id) await api(`/crm/loan-programs/${editing.id}`, { method: 'PATCH', body: b }); else await api(`/crm/clients/${leadId}/loan-programs`, { body: b });
     setEditing(null); reload();
   }, 'Program saved');
+  const cols = arrangeColumns(LP_COLS, grid.doc).filter((c) => c.shown);
+  const cellOf = (k: string, p: any) => ({ months: p.months, initial: money(Number(p.initial_payment_minor)), final: money(Number(p.final_payment_minor)), total: money(Number(p.total_paid_minor)),
+    interest: money(Number(p.interest_minor)), forgiven: money(Number(p.forgiven_minor)) } as Record<string, any>)[k];
   return <div className="slf-pane loan-programs">
-    <div className="row between wrap"><h4 className="lp-title">Student Loan Programs</h4>
-      {!ro && <span className="row"><button className="btn sm btn-gold" onClick={retrieve}>Retrieve Loans and Programs</button>
-        <button className="btn sm" onClick={() => setEditing({ name: '', months: '', initial_payment_minor: '', final_payment_minor: '', total_paid_minor: '', interest_minor: '', forgiven_minor: '', notes: '' })}>Manually Add Program</button></span>}</div>
+    <div className="row between wrap"><h4 className="lp-title">{gridTitle(grid.doc, 'heading', 'Student Loan Programs')}</h4>
+      <span className="row">{!ro && <><button className="btn sm btn-gold" onClick={retrieve}>Retrieve Loans and Programs</button>
+        <button className="btn sm" onClick={() => setEditing({ name: '', months: '', initial_payment_minor: '', final_payment_minor: '', total_paid_minor: '', interest_minor: '', forgiven_minor: '', notes: '' })}>Manually Add Program</button></>}
+        {can('designer.write') && <button className="btn sm btn-ghost" onClick={() => setCustomize(true)}>⚙ Customize</button>}</span></div>
+    {customize && <GridEditor gridKey="loan_programs" title="Loan Programs tab" defs={LP_COLS} doc={grid.doc} titles={[['heading', 'Student Loan Programs']]}
+      onClose={() => setCustomize(false)} onSaved={() => { setCustomize(false); grid.reload(); }} />}
     <LoanCalculator leadId={leadId} run={run} onCalculated={setCalc} />
     {editing && <ProgramForm key={editing.id ?? 'new'} init={editing} onSave={save} onCancel={() => setEditing(null)} />}
     {programs.length === 0 ? <Empty>No programs yet. Add the client's federal loans (Loans tab, with balance and interest rate) and the income and family size (Agreement Info), then Retrieve Loans and Programs.</Empty> :
-      <div className="table-scroll"><table className="table compact"><thead><tr><th>Active</th><th>Repayment Plans</th><th className="num">Months in Repayment</th><th className="num">Initial Monthly Payments</th><th className="num">Final Monthly Payments</th>
-        <th className="num">Total Prin and Int</th><th className="num">Interest</th><th className="num">Amount Forgiven</th>{!ro && <th />}</tr></thead>
+      <div className="table-scroll"><table className="table compact"><thead><tr>{cols.map((c) => <th key={c.key} className={['active', 'plan'].includes(c.key) ? '' : 'num'}>{c.label}</th>)}{!ro && <th />}</tr></thead>
         <tbody>{programs.map((p) => <tr key={p.id} className={p.is_active ? 'lp-active' : ''}>
-          <td><input type="radio" name={`active-${leadId}`} aria-label={`Make ${p.name} the active program`} checked={!!p.is_active} disabled={ro}
+          {cols.map((c) => c.key === 'active' ? <td key={c.key}><input type="radio" name={`active-${leadId}`} aria-label={`Make ${p.name} the active program`} checked={!!p.is_active} disabled={ro}
             onChange={() => run(async () => { await api(`/crm/loan-programs/${p.id}/activate`, { body: {} }); reload(); }, `${p.name} is now the active program (agreement Section 2 updated)`)} /></td>
-          <td>{p.name}{p.source === 'manual' && <> <Badge tone="muted">manual</Badge></>}{p.notes && <><br /><small className="muted">{p.notes}</small></>}</td>
-          <td className="num">{p.months}</td><td className="num">{money(Number(p.initial_payment_minor))}</td><td className="num">{money(Number(p.final_payment_minor))}</td>
-          <td className="num">{money(Number(p.total_paid_minor))}</td><td className="num">{money(Number(p.interest_minor))}</td><td className="num">{money(Number(p.forgiven_minor))}</td>
+            : c.key === 'plan' ? <td key={c.key}>{p.name}{p.source === 'manual' && <> <Badge tone="muted">manual</Badge></>}{p.notes && <><br /><small className="muted">{p.notes}</small></>}</td>
+            : <td key={c.key} className="num">{cellOf(c.key, p)}</td>)}
           {!ro && <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ id: p.id, name: p.name, months: String(p.months), notes: p.notes ?? '',
             ...Object.fromEntries(PROG_FIELDS.filter(([k]) => k !== 'months').map(([k]) => [k, (Number(p[k]) / 100).toFixed(2)])) })}>Edit</button>
             {!p.is_active && <button className="btn sm btn-ghost" aria-label={`Remove ${p.name}`} onClick={() => { if (window.confirm(`Remove ${p.name}?`)) run(async () => { await api(`/crm/loan-programs/${p.id}`, { method: 'DELETE' }); reload(); }, 'Program removed'); }}>×</button>}</td>}

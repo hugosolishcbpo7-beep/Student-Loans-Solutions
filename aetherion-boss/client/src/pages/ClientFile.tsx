@@ -6,6 +6,7 @@
 import { useLayout, CustomFieldsPanel } from '../components/CustomFields';
 import { PaymentCards, Emails, ServiceInfo, AgreementFromCrm } from './ClientService';
 import { BudgetAnalysis, DebtsBoard, EnrollmentPlan, LoanPrograms, ClientSnapshot } from './ClientPrograms';
+import { StudentLoansTab } from './StudentLoans';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { liveSync } from '../live';
 import { applyClientTabs, CustomTab, TabsEditor } from '../components/ClientTabs';
@@ -187,8 +188,7 @@ function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view:
     case 'cards': return <PaymentCards leadId={leadId} client={c} run={run} onError={onError} />;
     case 'bank': return <BankAccounts leadId={leadId} holder={`${c.first_name} ${c.last_name}`.trim()} run={run} onError={onError}  record={c} layout={leadLayout} reload={() => run(async () => undefined)}/>;
     case 'debts': return <DebtsBoard leadId={leadId} debts={file.debts} run={run} dv={c.file_type === 'debt_validation'} clientNo={c.client_no} />;
-    case 'loans': return <div className="slf-pane"><p className="slf-hint">Federal and private student loans.</p>
-      <DebtsBoard leadId={leadId} debts={file.debts} run={run} only={(d) => d.kind.startsWith('student_loan')} defaultKind="student_loan_federal" dv={false} clientNo={c.client_no} /></div>;
+    case 'loans': return <StudentLoansTab leadId={leadId} debts={file.debts} run={run} clientNo={c.client_no} />;
     case 'lenders': return <Grouped title="Lenders and creditors on this file." rows={file.debts.filter((d: any) => !['withdrawn'].includes(d.status))} by={(d) => d.creditor_name} />;
     case 'servicing': return <Grouped title="Student-loan servicers, plans and statuses." rows={file.debts.filter((d: any) => d.kind.startsWith('student_loan'))} by={(d) => d.servicer || 'Servicer not recorded'} servicing />;
     case 'validation': return <Validation debts={file.debts} run={run} />;

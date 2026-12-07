@@ -9,7 +9,7 @@ import { ah, AppError, badRequest, notFound } from '../lib/errors.js';
 import { requirePerm, requireTenant } from '../auth/service.js';
 import { withTenant, type Db } from '../db/pool.js';
 import { audit } from '../sentinel/audit.js';
-import { estimatePlans } from './finance/repayment.js';
+import { estimatePlans, planSchedule, SCHEDULE_PLANS, type Household } from './finance/repayment.js';
 import { parseNslds } from './finance/nslds.js';
 
 export const loanProgramsRouter = Router();
@@ -51,6 +51,37 @@ loanProgramsRouter.get('/crm/clients/:id/loan-programs', requirePerm('crm.read')
   }));
 }));
 
+/** The household facts the estimates use (Agreement Info / Student Loan Calculator). */
+async function household(db: Db, leadId: string, lead: any): Promise<Household> {
+  const si = (await db.query(`SELECT annual_income_minor, family_size, tax_filing_status, spouse_agi_minor, spouse_federal_debt_minor, residence_state FROM client_service_info WHERE lead_id = $1`, [leadId])).rows[0];
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  return { agi_minor: n(si?.annual_income_minor), family_size: si?.family_size ?? null, state: si?.residence_state ?? lead.state ?? null,
+    filing: si?.tax_filing_status ?? null, spouse_agi_minor: n(si?.spouse_agi_minor), spouse_debt_minor: n(si?.spouse_federal_debt_minor) };
+}
+
+/** "details »" on the Loans tab: one plan year by year (income and poverty guideline growing each year), like the PAYE
+ *  worksheet — total debt, weighted rate, poverty level, AGI growth (editable, then Recalculate), payments, balance,
+ *  forgiveness. Read-only; nothing is saved. */
+loanProgramsRouter.get('/crm/clients/:id/loan-programs/schedule', requirePerm('crm.read'), ah(async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const q = z.object({ plan: z.enum(Object.keys(SCHEDULE_PLANS) as [string, ...string[]]),
+    agi_growth: z.coerce.number().min(-20).max(50).default(5), poverty_growth: z.coerce.number().min(-20).max(50).default(3.3) }).parse(req.query);
+  res.json(await withTenant(P(req).tenantId!, async (db) => {
+    const l = (await db.query(`SELECT * FROM leads WHERE id = $1`, [id])).rows[0];
+    if (!l) throw notFound('Client not found');
+    const loans = await federalLoans(db, id);
+    if (!loans.length) throw new AppError(422, 'no_federal_loans', 'Add the client\'s federal student loans (Loans tab) with their balances first');
+    if (loans.some((x) => x.apr_bp == null)) throw new AppError(422, 'missing_interest_rate', 'Add the interest rate of every federal loan first');
+    try {
+      return planSchedule(loans.map((x) => ({ balance_minor: Number(x.current_balance_minor), apr_bp: x.apr_bp })), await household(db, id, l), q.plan,
+        { agi_growth_pct: q.agi_growth, poverty_growth_pct: q.poverty_growth });
+    } catch (e) {
+      if ((e as Error).message === 'income_missing') throw new AppError(422, 'income_missing', 'Add the client\'s annual income (Student Loan Calculator or Agreement Info) for income-driven plans');
+      throw e;
+    }
+  }));
+}));
+
 /** Retrieve Loans and Programs: estimate every plan from the federal loans on file and the household on the client record. */
 loanProgramsRouter.post('/crm/clients/:id/loan-programs/calculate', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
@@ -60,11 +91,7 @@ loanProgramsRouter.post('/crm/clients/:id/loan-programs/calculate', requirePerm(
     if (!loans.length) throw new AppError(422, 'no_federal_loans', 'Add the client\'s federal student loans (Loans tab) with their balances first');
     const noRate = loans.filter((x) => x.apr_bp == null);
     if (noRate.length) throw new AppError(422, 'missing_interest_rate', 'Add the interest rate of every federal loan first', { loans: noRate.map((x) => x.creditor_name) });
-    const si = (await db.query(`SELECT annual_income_minor, family_size, tax_filing_status, spouse_agi_minor, spouse_federal_debt_minor, residence_state FROM client_service_info WHERE lead_id = $1`, [id])).rows[0];
-    const n = (v: unknown) => (v == null ? null : Number(v));
-    const est = estimatePlans(loans.map((x) => ({ balance_minor: Number(x.current_balance_minor), apr_bp: x.apr_bp })),
-      { agi_minor: n(si?.annual_income_minor), family_size: si?.family_size ?? null, state: si?.residence_state ?? l.state ?? null,
-        filing: si?.tax_filing_status ?? null, spouse_agi_minor: n(si?.spouse_agi_minor), spouse_debt_minor: n(si?.spouse_federal_debt_minor) });
+    const est = estimatePlans(loans.map((x) => ({ balance_minor: Number(x.current_balance_minor), apr_bp: x.apr_bp })), await household(db, id, l));
     const keys = est.plans.map((x) => x.plan_key);
     // Calculated plans that no longer apply are removed (unless the client's active plan); manual programs are untouched.
     await db.query(`DELETE FROM client_loan_programs WHERE lead_id = $1 AND source = 'calculated' AND NOT is_active AND NOT (plan_key = ANY($2::text[]))`, [id, keys]);
@@ -95,23 +122,29 @@ loanProgramsRouter.post('/crm/clients/:id/nslds', requirePerm('crm.write'), ah(a
   if (!loans.length) throw new AppError(422, 'not_nslds', 'No loans were found. Upload the text file from StudentAid.gov → "Download My Aid Data".');
   res.json(await withTenant(p.tenantId!, async (db) => {
     await leadOr404(db, id);
-    const existing = new Map((await db.query(`SELECT id, nslds_award_id FROM client_debts WHERE lead_id = $1 AND nslds_award_id IS NOT NULL`, [id])).rows.map((r) => [r.nslds_award_id, r.id]));
+    const existing = new Map((await db.query(`SELECT id, nslds_award_id, nslds, status FROM client_debts WHERE lead_id = $1 AND nslds_award_id IS NOT NULL`, [id])).rows.map((r) => [r.nslds_award_id, r]));
     const found = loans.map((l) => ({ ...l, on_file: existing.has(l.ref) }));
     if (b.dry_run) return { loans: found, added: 0, updated: 0 };
-    const pick = new Set(b.refs ?? loans.filter((l) => l.open).map((l) => l.ref));
+    // Every loan in the file by default — closed ones (paid in full, cancelled, consolidated) too, as history on the Loans tab;
+    // they are marked paid off, so they never count in balances, estimates or enrollments.
+    const pick = new Set(b.refs ?? loans.map((l) => l.ref));
     let added = 0; let updated = 0;
     for (const l of loans.filter((x) => pick.has(x.ref))) {
       const creditor = (l.servicer ?? l.type).slice(0, 120).padEnd(2, '.');
       const notes = [l.type, l.school, l.loan_date && `disbursed ${l.loan_date}`, l.status && `NSLDS status: ${l.status}`, l.repayment_plan && `plan: ${l.repayment_plan}`].filter(Boolean).join(' · ').slice(0, 2000);
       const prev = existing.get(l.ref);
+      // a Consolidation Type staff already chose is kept when the file is read again
+      const detail = { ...l.detail, ...(prev?.nslds?.consolidation_type ? { consolidation_type: prev.nslds.consolidation_type } : {}) };
       if (prev) {
-        await db.query(`UPDATE client_debts SET current_balance_minor = $2, interest_balance_minor = $3, apr_bp = coalesce($4, apr_bp), loan_status = coalesce($5, loan_status), servicer = coalesce($6, servicer), notes = $7, updated_at = now() WHERE id = $1`,
-          [prev, l.balance_minor, l.interest_minor, l.apr_bp, l.loan_status, l.servicer?.slice(0, 120) ?? null, notes]);
+        await db.query(`UPDATE client_debts SET current_balance_minor = $2, interest_balance_minor = $3, apr_bp = coalesce($4, apr_bp), loan_status = coalesce($5, loan_status), servicer = coalesce($6, servicer), notes = $7, nslds = $8,
+            status = CASE WHEN NOT $9 AND status IN ('pending_review','excluded') THEN 'paid_off' ELSE status END, updated_at = now() WHERE id = $1`,
+          [prev.id, l.balance_minor, l.interest_minor, l.apr_bp, l.loan_status, l.servicer?.slice(0, 120) ?? null, notes, JSON.stringify(detail), l.open]);
         updated++;
       } else {
-        await db.query(`INSERT INTO client_debts (tenant_id, lead_id, kind, creditor_name, original_balance_minor, current_balance_minor, interest_balance_minor, apr_bp, servicer, loan_program, loan_status, notes, nslds_award_id, created_by)
-          VALUES ($1,$2,'student_loan_federal',$3,NULL,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-          [p.tenantId, id, creditor, l.balance_minor, l.interest_minor, l.apr_bp, l.servicer?.slice(0, 120) ?? null, l.loan_program, l.loan_status, notes, l.ref, p.userId]);
+        await db.query(`INSERT INTO client_debts (tenant_id, lead_id, kind, creditor_name, original_balance_minor, current_balance_minor, interest_balance_minor, apr_bp, servicer, loan_program, loan_status, notes, nslds_award_id, created_by, nslds, status)
+          VALUES ($1,$2,'student_loan_federal',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+          [p.tenantId, id, creditor, l.detail.amount_minor || null, l.balance_minor, l.interest_minor, l.apr_bp, l.servicer?.slice(0, 120) ?? null, l.loan_program, l.loan_status, notes, l.ref, p.userId,
+            JSON.stringify(detail), l.open ? 'pending_review' : 'paid_off']);
         added++;
       }
     }

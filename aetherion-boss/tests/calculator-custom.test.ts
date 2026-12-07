@@ -54,12 +54,13 @@ describe('Student Loan Calculator', () => {
     const dry = (await admin.post(`/api/crm/clients/${lead}/nslds`).send({ text: NSLDS, dry_run: true }).expect(200)).body;
     expect(dry).toMatchObject({ added: 0, updated: 0 }); expect(dry.loans).toHaveLength(3);
     const r = (await admin.post(`/api/crm/clients/${lead}/nslds`).send({ text: NSLDS }).expect(200)).body;
-    expect(r).toMatchObject({ added: 2, updated: 0 });                                 // the paid-in-full loan is not added by default
+    expect(r).toMatchObject({ added: 3, updated: 0 });                                 // every loan, the paid-in-full one as history (owner request 2026-12-06)
     const again = (await admin.post(`/api/crm/clients/${lead}/nslds`).send({ text: NSLDS }).expect(200)).body;
-    expect(again).toMatchObject({ added: 0, updated: 2 });                             // re-import refreshes, never duplicates
+    expect(again).toMatchObject({ added: 0, updated: 3 });                             // re-import refreshes, never duplicates
     const file = (await admin.get(`/api/crm/clients/${lead}/file`).expect(200)).body;
     const fed = file.debts.filter((d: any) => d.kind === 'student_loan_federal');
-    expect(fed.map((d: any) => [d.creditor_name, Number(d.current_balance_minor), d.apr_bp]).sort()).toEqual([['TEST SERVICER A', 1_200_050, 505], ['TEST SERVICER A', 314_500, 445]]);
+    expect(fed.map((d: any) => [d.creditor_name, Number(d.current_balance_minor), d.apr_bp, d.status]).sort()).toEqual([
+      ['DIRECT STAFFORD SUBSIDIZED', 0, null, 'paid_off'], ['TEST SERVICER A', 1_200_050, 505, 'pending_review'], ['TEST SERVICER A', 314_500, 445, 'pending_review']]);
     expect(JSON.stringify(fed)).not.toMatch(/PERSON|1 TEST ST|PELL/);              // nothing but loan data is kept
 
     // calculator facts on the client record feed the programs

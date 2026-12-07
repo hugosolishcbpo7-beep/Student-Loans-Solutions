@@ -246,6 +246,13 @@ const debtFields = {
   poa_sent_on: date.nullable().optional(), summons_on: date.nullable().optional(), court_on: date.nullable().optional(), discovery_on: date.nullable().optional(),
   /** Custom fields an administrator added to Debts/Loans (System Designer → Modules & Fields → Debts & loans). */
   custom: z.record(z.string(), z.unknown()).optional(),
+  /** Student-loan detail from the StudentAid.gov aid file (Loans tab), editable by staff; a change merges into what is there. */
+  nslds: z.object({
+    type_code: z.string().max(10), type: z.string().max(120), school: z.string().max(160).nullable(), loan_date: date.nullable(), repayment_begin_date: date.nullable(),
+    amount_minor: money, disbursed_minor: money, canceled_minor: money, principal_minor: money, interest_minor: money,
+    rate_type: z.string().max(40).nullable(), interest_rate: z.string().max(20).nullable(), status_code: z.string().max(10).nullable(), status: z.string().max(120).nullable(),
+    repayment_plan: z.string().max(120).nullable(), consolidation_type: z.string().max(80).nullable(),
+  }).partial().strict().optional(),
 };
 const debtBody = z.object(debtFields).strict();
 const debtPatch = z.object({ ...debtFields, status: z.enum(['pending_review', 'excluded', 'in_negotiation', 'paid_off', 'withdrawn']) }).partial().strict();
@@ -254,6 +261,7 @@ clientFileRouter.post('/crm/clients/:id/debts', requirePerm('crm.write'), ah(asy
   res.status(201).json(await withTenant(p.tenantId!, async (db) => {
     await loadLead(db, id);
     if (b.custom) (b as any).custom = JSON.stringify(await validateCustom(db, p.tenantId!, 'debts', b.custom));
+    if (b.nslds) (b as any).nslds = JSON.stringify(b.nslds);
     const cols = Object.keys(b);
     const d = (await db.query(`INSERT INTO client_debts (tenant_id, lead_id, created_by, ${cols.join(', ')}) VALUES ($1,$2,$3,${cols.map((_, i) => `$${i + 4}`).join(',')}) RETURNING *`,
       [p.tenantId, id, p.userId, ...cols.map((k) => (b as Record<string, unknown>)[k] ?? null)])).rows[0];
@@ -270,12 +278,30 @@ clientFileRouter.patch('/crm/debts/:debtId', requirePerm('crm.write'), ah(async 
     if (prev.status === 'settled') throw conflict('Settled debts are frozen; record changes as a note');
     if (b.status === 'in_negotiation' && !['enrolled', 'in_negotiation'].includes(prev.status)) throw conflict('Only enrolled debts can go into negotiation');
     if (b.custom) (b as any).custom = JSON.stringify(await validateCustom(db, p.tenantId!, 'debts', b.custom, prev.custom));
+    if (b.nslds) (b as any).nslds = JSON.stringify({ ...(prev.nslds ?? {}), ...b.nslds });
     const sets = Object.entries(b).filter(([, v]) => v !== undefined);
     if (!sets.length) return prev;
     const d = (await db.query(`UPDATE client_debts SET ${sets.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, [debtId, ...sets.map(([, v]) => v)])).rows[0];
     await activity(db, p, d.lead_id, 'debt', `Debt updated: ${d.creditor_name} — ${sets.map(([k]) => k.replace(/_/g, ' ')).join(', ')}${b.status && b.status !== prev.status ? ` (${prev.status} → ${b.status})` : ''}`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.debt.updated', targetType: 'client_debt', targetId: d.id, detail: { fields: sets.map(([k]) => k) } });
     return d;
+  }));
+}));
+
+/** Delete a student loan from the Loans tab (e.g. imported by mistake). Loans in an enrollment or a settlement stay — they
+ *  are part of that record; withdraw them there instead. */
+clientFileRouter.delete('/crm/debts/:debtId', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const debtId = uuid.parse(req.params.debtId);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const prev = (await db.query(`SELECT * FROM client_debts WHERE id = $1 FOR UPDATE`, [debtId])).rows[0];
+    if (!prev) throw notFound('Loan not found');
+    if (!String(prev.kind).startsWith('student_loan')) throw conflict('Only student loans can be deleted here; exclude or withdraw other debts');
+    if (['enrolled', 'in_negotiation', 'settled'].includes(prev.status)) throw conflict('This loan is in an enrollment or settlement; withdraw it there first');
+    if ((await db.query(`SELECT 1 FROM settlement_offers WHERE debt_id = $1 LIMIT 1`, [debtId])).rowCount) throw conflict('This loan has settlement offers; it cannot be deleted');
+    await db.query(`DELETE FROM client_debts WHERE id = $1`, [debtId]);
+    await activity(db, p, prev.lead_id, 'debt', `Loan deleted: ${prev.creditor_name}${prev.nslds?.type ? ` (${prev.nslds.type})` : ''}, balance ${fmt(prev.current_balance_minor)}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.debt.deleted', targetType: 'client_debt', targetId: debtId, detail: { creditor: prev.creditor_name } });
+    return { ok: true };
   }));
 }));
 
