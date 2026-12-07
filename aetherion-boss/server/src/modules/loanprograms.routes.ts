@@ -20,7 +20,7 @@ const money = z.number().int().min(0).max(1e12);
 const fmt = (m: number) => `$${(m / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** The order of the plans in the Student Loan Programs table (calculated plans first, then manual ones by creation). */
 const PLAN_ORDER = `coalesce(array_position(ARRAY['standard','graduated','extended_fixed','extended_graduated','paye','ibr','ibr_new','icr']::text[], plan_key), 99)`;
-const COLS = 'id, plan_key, name, source, months, initial_payment_minor, final_payment_minor, total_paid_minor, interest_minor, forgiven_minor, assumptions, notes, is_active, updated_at';
+const COLS = 'id, plan_key, name, source, months, initial_payment_minor, final_payment_minor, total_paid_minor, interest_minor, forgiven_minor, assumptions, notes, is_active, updated_at, custom';
 
 async function activity(db: Db, p: { tenantId: string | null; userId: string }, leadId: string, body: string) {
   await db.query(`INSERT INTO activities (tenant_id, subject_type, subject_id, kind, body, actor_type, actor_id) VALUES ($1,'lead',$2,'profile',$3,'user',$4)`, [p.tenantId, leadId, body.slice(0, 2000), p.userId]);
@@ -189,6 +189,23 @@ loanProgramsRouter.patch('/crm/loan-programs/:pid', requirePerm('crm.write'), ah
     if (r.is_active) await applyToAgreement(db, p, prev.lead_id, r);
     await activity(db, p, prev.lead_id, `Loan program edited: ${r.name} (${sets.map(([k]) => k.replace(/_minor$/, '').replace(/_/g, ' ')).join(', ')})`);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.loan_program.edited', targetType: 'client_loan_program', targetId: pid, detail: { fields: sets.map(([k]) => k) } });
+    return r;
+  }));
+}));
+
+/** Values of the fields the super admin created on the programs table (⚙ Customize → + New field). Saving them does not
+ *  turn a calculated program into a manual one, and recalculating keeps them. An empty value clears the field. */
+loanProgramsRouter.put('/crm/loan-programs/:pid/custom', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const pid = uuid.parse(req.params.pid);
+  const b = z.record(z.string().regex(/^x_[a-z0-9_]{1,60}$/), z.string().max(500)).refine((v) => Object.keys(v).length > 0 && Object.keys(v).length <= 50, 'Nothing to save').parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const prev = (await db.query(`SELECT id, lead_id, name, custom FROM client_loan_programs WHERE id = $1 FOR UPDATE`, [pid])).rows[0];
+    if (!prev) throw notFound('Program not found');
+    const next: Record<string, string> = { ...(prev.custom ?? {}) };
+    for (const [k, v] of Object.entries(b)) { if (v.trim()) next[k] = v.trim(); else delete next[k]; }
+    const r = (await db.query(`UPDATE client_loan_programs SET custom = $2, updated_at = now() WHERE id = $1 RETURNING ${COLS}`, [pid, JSON.stringify(next)])).rows[0];
+    await activity(db, p, prev.lead_id, `Loan program ${prev.name}: ${Object.keys(b).map((k) => k.slice(2).replace(/_/g, ' ')).join(', ')} updated`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.loan_program.custom_updated', targetType: 'client_loan_program', targetId: pid, detail: { fields: Object.keys(b) } });
     return r;
   }));
 }));

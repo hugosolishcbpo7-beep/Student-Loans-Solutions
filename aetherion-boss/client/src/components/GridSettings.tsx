@@ -31,6 +31,11 @@ export function arrangeColumns(defs: ColDef[], doc: GridDoc): (ColDef & { defaul
   return defs.map((d, i) => { const s = by.get(d.key); return { ...d, defaultLabel: d.label, label: s?.label ?? d.label, shown: s ? !s.hidden : !d.hidden, order: s?.order ?? 500 + i }; })
     .sort((a, b) => a.order - b.order).map(({ order: _o, ...c }) => c);
 }
+/** Save a table's settings for everyone (super admin only; versioned in System Designer). */
+export async function publishGrid(key: string, document: GridDoc) {
+  const d = await api('/designer/configs', { body: { kind: 'grid', key, scope_level: 'tenant', document } });
+  await api(`/designer/configs/${d.id}/publish`, { body: { acknowledge_warnings: true } });
+}
 export const gridTitle = (doc: GridDoc, key: string, fallback: string) => doc.titles[key] ?? fallback;
 export const gridOptions = (doc: GridDoc, key: string, fallback: string[]) => (doc.options[key]?.length ? doc.options[key] : fallback);
 
@@ -38,9 +43,11 @@ const TYPES: [string, string][] = [['text', 'Text'], ['long_text', 'Long text'],
 
 /** The ⚙ Customize window. `fields` lets the super admin add, rename and delete the custom fields of a module (they also
  *  become columns). Built-in columns can be renamed, moved and hidden, never deleted, so no saved data is lost. */
-export function GridEditor({ gridKey, title, defs, doc, titles, options, fields, onClose, onSaved }: {
+export function GridEditor({ gridKey, title, defs, doc, titles, options, fields, newColumns, onClose, onSaved }: {
   gridKey: string; title: string; defs: ColDef[]; doc: GridDoc;
   titles?: [string, string][]; options?: [string, string, string[]][];
+  /** the super admin may create columns of their own (key "x_…"), filled in per row on the table */
+  newColumns?: boolean;
   fields?: { module: 'debts' | 'leads' | 'service_info'; section: string; layout: Layout | null; onChanged: () => void };
   onClose: () => void; onSaved: () => void;
 }) {
@@ -50,18 +57,27 @@ export function GridEditor({ gridKey, title, defs, doc, titles, options, fields,
   const [nf, setNf] = useState({ label: '', type: 'text', options: '' });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<unknown>(null);
   // a field added or deleted below shows up as a column right away
-  useEffect(() => { setCols((cur) => { const keep = cur.filter((c) => defs.some((d) => d.key === c.key)); const add = defs.filter((d) => !cur.some((c) => c.key === d.key)).map((d) => ({ ...d, defaultLabel: d.label, shown: true })); return [...keep, ...add]; }); }, [defs]);
+  const [newCol, setNewCol] = useState('');
+  const addColumn = () => {
+    const label = newCol.trim().slice(0, 60); if (!label) return;
+    const base = `x_${label.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field'}`;
+    let key = base; let n = 2; while (cols.some((c) => c.key === key)) key = `${base}_${n++}`;
+    setCols([...cols, { key, label, defaultLabel: label, shown: true }]); setNewCol('');
+  };
+  useEffect(() => { setCols((cur) => { const keep = cur.filter((c) => c.key.startsWith('x_') || defs.some((d) => d.key === c.key)); const add = defs.filter((d) => !cur.some((c) => c.key === d.key)).map((d) => ({ ...d, defaultLabel: d.label, shown: true })); return [...keep, ...add]; }); }, [defs]);
   const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= cols.length) return; const n = [...cols]; [n[i], n[j]] = [n[j], n[i]]; setCols(n); };
   const save = async () => {
     setBusy(true); setErr(null);
     try {
       const document = {
-        columns: cols.map((c, i) => ({ key: c.key, ...(c.label.trim() && c.label.trim() !== c.defaultLabel ? { label: c.label.trim().slice(0, 60) } : {}), ...(c.shown ? {} : { hidden: true }), order: i * 10 })),
+        // a created column ("x_…") always keeps its name in the settings — that is where it is defined
+        columns: cols.map((c, i) => ({ key: c.key, ...(c.label.trim() && (c.key.startsWith('x_') || c.label.trim() !== c.defaultLabel) ? { label: c.label.trim().slice(0, 60) } : {}), ...(c.shown ? {} : { hidden: true }), order: i * 10 })),
         titles: Object.fromEntries((titles ?? []).filter(([k, d]) => tt[k]?.trim() && tt[k].trim() !== d).map(([k]) => [k, tt[k].trim().slice(0, 80)])),
-        options: Object.fromEntries((options ?? []).map(([k]) => [k, opts[k].split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 80)]).filter(([, v]) => (v as string[]).length)),
+        // settings not edited in this window (e.g. the Add loan form's removed fields) are kept as they are
+        options: { ...Object.fromEntries(Object.entries(doc.options).filter(([k]) => !(options ?? []).some(([o]) => o === k))),
+          ...Object.fromEntries((options ?? []).map(([k]) => [k, opts[k].split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 80)]).filter(([, v]) => (v as string[]).length)) },
       };
-      const d = await api('/designer/configs', { body: { kind: 'grid', key: gridKey, scope_level: 'tenant', document } });
-      await api(`/designer/configs/${d.id}/publish`, { body: { acknowledge_warnings: true } });
+      await publishGrid(gridKey, document);
       onSaved();
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
@@ -82,8 +98,11 @@ export function GridEditor({ gridKey, title, defs, doc, titles, options, fields,
       <tbody>{cols.map((c, i) => <tr key={c.key} className={c.shown ? '' : 'muted'}>
         <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Move ${c.label} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn sm btn-ghost" aria-label={`Move ${c.label} down`} disabled={i === cols.length - 1} onClick={() => move(i, 1)}>↓</button></td>
         <td><input aria-label={`Name of the ${c.defaultLabel} column`} maxLength={60} value={c.label} onChange={(e) => setCols(cols.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />{c.label !== c.defaultLabel && <small className="muted"> (was {c.defaultLabel})</small>}</td>
-        <td><label className="check"><input type="checkbox" checked={c.shown} onChange={(e) => setCols(cols.map((x, j) => (j === i ? { ...x, shown: e.target.checked } : x)))} /> {c.shown ? 'Shown' : 'Hidden'}</label></td>
+        <td><label className="check"><input type="checkbox" checked={c.shown} onChange={(e) => setCols(cols.map((x, j) => (j === i ? { ...x, shown: e.target.checked } : x)))} /> {c.shown ? 'Shown' : 'Hidden'}</label>
+          {c.key.startsWith('x_') && <button className="btn sm btn-ghost" aria-label={`Delete the ${c.label} field`} onClick={() => { if (window.confirm(`Delete the field “${c.label}” for everyone? (Values typed in it are kept in the records but no longer shown.)`)) setCols(cols.filter((_, j) => j !== i)); }}>Delete</button>}</td>
       </tr>)}</tbody></table></div>}
+    {newColumns && <div className="row wrap"><Field label="New field (becomes a column)"><input aria-label="New column field name" maxLength={60} value={newCol} placeholder="e.g. Qualifies?, Notes, Recommended" onChange={(e) => setNewCol(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addColumn(); }} /></Field>
+      <button className="btn" disabled={!newCol.trim()} onClick={addColumn}>+ New field</button><small className="muted">Then Save for everyone. Each row gets a box to type its value.</small></div>}
     {titles?.length ? <><h4>Headings</h4><div className="form-grid">{titles.map(([k, d]) => <Field key={k} label={d}><input aria-label={`Heading ${d}`} maxLength={80} value={tt[k]} onChange={(e) => setTt({ ...tt, [k]: e.target.value })} /></Field>)}</div></> : null}
     {options?.length ? <><h4>Dropdown choices</h4>{options.map(([k, l]) => <Field key={k} label={`${l} — one choice per line`}><textarea aria-label={`${l} choices`} rows={6} value={opts[k]} onChange={(e) => setOpts({ ...opts, [k]: e.target.value })} /></Field>)}</> : null}
     {fields && <><h4>Fields</h4>

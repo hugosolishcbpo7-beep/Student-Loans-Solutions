@@ -705,3 +705,7 @@ code.ssn { letter-spacing: .08em; padding: 4px 8px; border-radius: 6px; backgrou
 .sl-formula { font-size: 13px; padding: 6px 10px; border-radius: 6px; background: rgba(255,255,255,.06); }
 .sl-details-foot { margin-top: 10px; line-height: 1.6; }
 .grid-editor textarea { width: 100%; }
+.sl-field { gap: 4px; flex-wrap: nowrap; } .sl-field > input, .sl-field > select { flex: 1; min-width: 0; }
+.sl-remove { font-size: 16px; line-height: 1; padding: 0 4px; color: var(--muted); } .sl-remove:hover { color: #eb5757; }
+.sl-form-fields { margin: 10px 0; padding: 10px 12px; border: 1px dashed rgba(242, 153, 74, .45); border-radius: 8px; display: grid; gap: 8px; }
+.sl-form-fields .cf-chip .btn-link { margin-left: 6px; }

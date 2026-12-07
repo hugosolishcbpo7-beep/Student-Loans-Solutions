@@ -91,6 +91,16 @@ describe('Loans tab', () => {
     expect(api.rows[0].agi_minor).toBe(api.rows[5].agi_minor);                     // growth 0: income held flat
     expect(api).toMatchObject({ total_debt_minor: 3_647_400, weighted_rate_pct: 6.44, agi_growth_pct: 0 });
     await staff.get(`/api/crm/clients/${lead}/loan-programs/schedule?plan=nope`).expect(400);
+
+    // fields created on the programs table: a value per program, kept when the programs are recalculated
+    const progs = (await staff.post(`/api/crm/clients/${lead}/loan-programs/calculate`).send({}).expect(200)).body.programs;
+    const paye = progs.find((x: any) => x.plan_key === 'paye');
+    const r = (await staff.put(`/api/crm/loan-programs/${paye.id}/custom`).send({ x_qualifies: 'Yes (TEST)', x_notes: 'call back' }).expect(200)).body;
+    expect(r).toMatchObject({ source: 'calculated', custom: { x_qualifies: 'Yes (TEST)', x_notes: 'call back' } });
+    await staff.put(`/api/crm/loan-programs/${paye.id}/custom`).send({ x_notes: '' }).expect(200);                         // empty clears it
+    await staff.put(`/api/crm/loan-programs/${paye.id}/custom`).send({ source: 'manual' }).expect(400);                    // only created fields
+    const again = (await staff.post(`/api/crm/clients/${lead}/loan-programs/calculate`).send({}).expect(200)).body.programs;
+    expect(again.find((x: any) => x.id === paye.id).custom).toEqual({ x_qualifies: 'Yes (TEST)' });
   });
 
   it('Enrollment: a student-loan service plan needs no debts or budget; each payment can have its own date and amount, charged to a card', async () => {
