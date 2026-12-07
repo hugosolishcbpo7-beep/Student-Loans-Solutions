@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Aetherion BOSS — Sign in</title>
+<!-- Public front door for Aetherion BOSS (GitHub Pages + boss.studentloanssolutions.com).
+     BOSS itself runs on the owner's own computer; boss.json holds its current tunnel address, refreshed by
+     deploy/public-link/run.mjs every time the tunnel starts. This page only forwards — it holds no data.
+     Links that carry a token (signing, password reset, portal) put it after "#", which browsers never send to
+     GitHub, and the page passes it straight on to BOSS. -->
+<style>
+  :root { --bg:#f4f6fb; --card:#ffffff; --ink:#14213d; --muted:#5b6478; --accent:#2f5bea; --line:#dfe4ee; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b1020; --card:#141b2f; --ink:#e8ecf6; --muted:#9aa4bb; --accent:#7c9bff; --line:#26304a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--ink);
+         font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:16px; }
+  .card { width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:16px;
+          padding:32px 28px; text-align:center; box-shadow:0 12px 40px rgba(20,33,61,.12); }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p { color:var(--muted); margin:8px 0; }
+  .spin { width:36px; height:36px; margin:20px auto; border-radius:50%; border:3px solid var(--line); border-top-color:var(--accent);
+          animation:spin 0.9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  a.btn { display:inline-block; margin-top:12px; padding:10px 18px; border-radius:10px; background:var(--accent); color:#fff;
+          text-decoration:none; font-weight:600; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>Aetherion BOSS</h1>
+  <p>Student Loans Solutions</p>
+  <div id="wait"><div class="spin" aria-hidden="true"></div><p>Opening the sign-in page…</p></div>
+  <div id="off" hidden>
+    <p><strong>BOSS is not reachable right now.</strong></p>
+    <p>The BOSS computer may be off or restarting. Try again in a minute.</p>
+    <a class="btn" href="" id="retry">Try again</a>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  // Where this page lives: "/Student-Loans-Solutions/" on github.io, "/" on the custom domain.
+  var base = /\.github\.io$/.test(location.hostname) ? "/" + location.pathname.split("/")[1] + "/" : "/";
+  function offline() {
+    document.getElementById("wait").hidden = true;
+    document.getElementById("off").hidden = false;
+  }
+  function target(url) {
+    // Token links look like https://boss.../#/sign/<token>: everything after "#" goes to BOSS unchanged.
+    if (location.hash.indexOf("#/") === 0) return url + location.hash.slice(1);
+    // Plain paths (e.g. /login from the website button) open the matching BOSS page; /login is BOSS's home page.
+    var path = location.pathname.indexOf(base) === 0 ? "/" + location.pathname.slice(base.length) : "/";
+    if (path === "/login" || path === "/index.html" || path === "/404.html") path = "/";
+    return url + path + location.search;
+  }
+  fetch(base + "boss.json?t=" + Date.now(), { cache: "no-store" })
+    .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
+    .then(function (d) {
+      if (!d || typeof d.url !== "string" || !/^https:\/\/[a-z0-9.-]+$/i.test(d.url)) throw new Error("bad address");
+      location.replace(target(d.url));
+    })
+    .catch(offline);
+})();
+</script>
+</body>
+</html>
