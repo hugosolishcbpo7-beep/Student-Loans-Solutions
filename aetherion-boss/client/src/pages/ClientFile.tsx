@@ -172,7 +172,7 @@ function RecordView({ view, file, q, run, onError, leadId, goTo, tick }: { view:
     case 'emails': return <><Emails leadId={leadId} client={c} run={run} />
       <Activity title="Email activity on this file (sent emails and logged email notes)." items={file.history} kinds={['email']} q={q} leadId={leadId} composer="email" onChange={() => run(async () => undefined)} onError={onError} /></>;
     case 'service': return <ServiceInfo leadId={leadId} run={run} />;
-    case 'loan_programs': return <LoanPrograms leadId={leadId} run={run} refreshKey={tick} />;
+    case 'loan_programs': return <LoanPrograms leadId={leadId} run={run} refreshKey={tick} debts={file.debts} />;
     case 'notes': return <Activity title="Notes and meetings." items={file.history} kinds={['note', 'meeting']} q={q} leadId={leadId} composer="note" onChange={() => run(async () => undefined)} onError={onError} />;
     case 'sms': return <><SmsComposer leadId={leadId} phone={c.phone} run={run} />
       <Activity title="Text messages for this client." items={file.history} kinds={['sms']} q={q} leadId={leadId} onChange={() => run(async () => undefined)} onError={onError} /></>;

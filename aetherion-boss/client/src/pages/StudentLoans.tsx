@@ -94,6 +94,43 @@ function useDebtLayout() {
   useEffect(() => { let live = true; api<any>('/designer/effective/layout/debts').then((r) => { if (live) setLayout(r.effective?.sections?.length ? r.effective : null); }).catch(() => { if (live) setLayout(null); }); return () => { live = false; }; }, [n]);
   return { layout, reload: () => setN((x) => x + 1) };
 }
+/** The Loans tab's columns, exactly as the super admin set them up there (names, order, shown, added fields such as
+ *  Account Number), for showing the same loan information on other tabs (Enrollment, Loan Programs). */
+export function useLoanColumns() {
+  const g = useGrid('loans'); const dl = useDebtLayout();
+  const doc = useMemo(() => loansDoc(g.doc), [g.doc]);
+  const defs = useMemo(() => [...BUILTIN.map(({ key, label, hidden }) => ({ key, label, hidden })), ...layoutFields(dl.layout).map((f) => ({ key: `cf_${f.key}`, label: f.label }))], [dl.layout]);
+  const cols = arrangeColumns(defs, doc).filter((c) => c.shown);
+  const cell = (key: string, d: any) => {
+    if (key.startsWith('cf_')) { const f = layoutFields(dl.layout).find((x) => `cf_${x.key}` === key); const s = f ? formatValue(f, d.custom?.[f.key]) : ''; return s === '—' ? '' : s; }
+    if (!String(d.kind ?? '').startsWith('student_loan')) return '';
+    return BUILTIN.find((b) => b.key === key)?.v(view(d)) ?? '';
+  };
+  const num = (key: string) => !!BUILTIN.find((b) => b.key === key)?.num;
+  return { cols, cell, num, grid: { doc, reload: g.reload }, defs, layout: dl.layout, reloadLayout: dl.reload, choices: gridOptions(doc, 'consolidation_type', CONSOLIDATION_TYPES) };
+}
+
+/** The Loans tab's Add / Edit loan form, for editing a loan from another tab (same fields, same settings). */
+export function LoanEditor({ leadId, loan, run, onDone }: { leadId: string; loan: any; run: Run; onDone: () => void }) {
+  const { can } = useApp(); const c = useLoanColumns();
+  return <LoanForm leadId={leadId} loan={loan} layout={c.layout} choices={c.choices} run={run} onDone={onDone} grid={c.grid} defs={c.defs} onGrid={c.grid.reload} onLayout={c.reloadLayout} designer={can('designer.write')} />;
+}
+
+/** The client's student loans with the Loans tab's columns and Edit (Loan Programs tab). */
+export function LoansOverview({ leadId, debts, run }: { leadId: string; debts: any[]; run: Run }) {
+  const { can } = useApp(); const ro = !can('crm.write'); const c = useLoanColumns();
+  const [editing, setEditing] = useState<any>(null);
+  const loans = debts.filter((d) => String(d.kind).startsWith('student_loan') && d.status !== 'withdrawn');
+  if (!loans.length) return null;
+  return <section className="loans-overview" aria-label="The client's loans">
+    <h4>Loans <small className="muted">({loans.length} · {money(loans.reduce((s, d) => s + (['paid_off', 'settled'].includes(d.status) ? 0 : Number(d.current_balance_minor)), 0))})</small></h4>
+    {editing && <LoanEditor key={editing.id} leadId={leadId} loan={editing} run={run} onDone={() => setEditing(null)} />}
+    <div className="table-scroll"><table className="table compact"><thead><tr>{c.cols.map((x) => <th key={x.key} className={c.num(x.key) ? 'num' : ''}>{x.label}</th>)}{!ro && <th />}</tr></thead>
+      <tbody>{loans.map((d) => <tr key={d.id}>{c.cols.map((x) => <td key={x.key} className={c.num(x.key) ? 'num' : ''}>{c.cell(x.key, d)}</td>)}
+        {!ro && <td><button className="btn sm btn-ghost" onClick={() => setEditing(d)}>Edit</button></td>}</tr>)}</tbody></table></div>
+  </section>;
+}
+
 function csv(name: string, rows: string[][]) {
   const text = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; a.click(); URL.revokeObjectURL(a.href);

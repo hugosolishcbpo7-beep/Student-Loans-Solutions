@@ -6,6 +6,7 @@ import { useApp } from '../state';
 import { Badge, Chart3DView, Empty, ErrorNote, Field, Ring3D, useLoad } from '../components/ui';
 import { useLayout, layoutFields, formatValue, CustomFieldsForm, changedCustom, type LayoutField } from '../components/CustomFields';
 import { arrangeColumns, GridEditor, gridTitle, useGrid, type ColDef } from '../components/GridSettings';
+import { LoanEditor, LoansOverview, useLoanColumns } from './StudentLoans';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 const label = (s: string) => (s ?? '').replace(/_/g, ' ');
@@ -354,6 +355,8 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   const defProgram = file.client.file_type === 'student_loan' ? 'student_loan' : file.client.file_type === 'mca_debt_resolution' ? 'mca_debt_resolution' : 'debt_settlement';
   const [f, setF] = useState<any>(null); const [datesOpen, setDatesOpen] = useState(false); const [reason, setReason] = useState('');
   const [schedOpen, setSchedOpen] = useState(false); const [editPlan, setEditPlan] = useState<any>(null); const [acct, setAcct] = useState<Set<string> | null>(null);
+  // the account details as on the Loans tab (its columns, e.g. Account Number), and editing an account right here
+  const lc = useLoanColumns(); const debtLayout = useLayout('debts'); const [editAcct, setEditAcct] = useState<any>(null);
   const cards = useLoad<any[]>(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
   const banks = useLoad<any[]>(() => api(`/crm/clients/${leadId}/bank-accounts`), [leadId]);
   const start = () => setF({ plan_key: '', program: defProgram, term: '24', fee_pct: '25', start: addMonths(new Date().toISOString().slice(0, 10), 1), deposit: '', include_in_budget: false,
@@ -453,11 +456,20 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
         const total = all.filter((d: any) => sel.has(d.id)).reduce((s: number, d: any) => s + Number(d.enrolled_balance_minor ?? d.current_balance_minor), 0);
         return <>
           <h4>{T('enrolled_accounts', 'Enrolled Accounts')} <small className="muted">({all.filter((d: any) => sel.has(d.id)).length} of {all.length} · {money(total)})</small></h4>
-          {all.length === 0 ? <p className="muted small">No accounts on this file.</p> : <table className="table compact"><thead><tr><th /><th>Creditor</th><th>Type</th><th className="num">Current Debt Amount</th><th className="num">Current Payment</th><th>Whose Debt</th><th>Status</th></tr></thead>
+          {editAcct && (String(editAcct.kind).startsWith('student_loan')
+            ? <LoanEditor key={editAcct.id} leadId={leadId} loan={editAcct} run={run} onDone={() => setEditAcct(null)} />
+            : <DebtForm key={editAcct.id} init={{ ...formOf(editAcct, editAcct.kind), id: editAcct.id }} layout={debtLayout} onCancel={() => setEditAcct(null)}
+                onSave={(body) => run(async () => { await api(`/crm/debts/${editAcct.id}`, { method: 'PATCH', body }); setEditAcct(null); }, 'Account updated')} />)}
+          {all.length === 0 ? <p className="muted small">No accounts on this file.</p> : <div className="table-scroll"><table className="table compact"><thead><tr><th /><th>Creditor</th>
+              {lc.cols.map((c) => <th key={c.key} className={lc.num(c.key) ? 'num' : ''}>{c.label}</th>)}
+              <th className="num">Current Debt Amount</th><th className="num">Current Payment</th><th>Whose Debt</th><th>Status</th>{!ro && <th />}</tr></thead>
             <tbody>{all.map((d: any) => <tr key={d.id} className={sel.has(d.id) ? '' : 'muted'}>
               <td><input type="checkbox" aria-label={`Enroll ${d.creditor_name}`} checked={sel.has(d.id)} disabled={!canPick(d) || lockedIn(d)} onChange={(x) => toggle(d.id, x.target.checked)} /></td>
-              <td>{d.creditor_name}</td><td>{label(d.kind)}</td><td className="num">{money(Number(d.current_balance_minor))}</td>
-              <td className="num">{d.monthly_payment_minor != null ? money(Number(d.monthly_payment_minor)) : '—'}</td><td>{WHOSE[d.whose_debt] ?? 'Applicant'}</td><td><Badge tone={debtTone(d.status)}>{label(d.status)}</Badge></td></tr>)}</tbody></table>}
+              <td>{d.creditor_name}</td>
+              {lc.cols.map((c) => <td key={c.key} className={lc.num(c.key) ? 'num' : ''}>{c.key === 'type' && !String(d.kind).startsWith('student_loan') ? label(d.kind) : lc.cell(c.key, d)}</td>)}
+              <td className="num">{money(Number(d.current_balance_minor))}</td>
+              <td className="num">{d.monthly_payment_minor != null ? money(Number(d.monthly_payment_minor)) : '—'}</td><td>{WHOSE[d.whose_debt] ?? 'Applicant'}</td><td><Badge tone={debtTone(d.status)}>{label(d.status)}</Badge></td>
+              {!ro && <td>{d.status !== 'settled' && <button className="btn sm btn-ghost" aria-label={`Edit ${d.creditor_name}`} onClick={() => setEditAcct(d)}>Edit</button>}</td>}</tr>)}</tbody></table></div>}
           {acct && <div className="row"><button className="btn btn-gold" onClick={() => run(async () => { await api(`/crm/enrollments/${e.id}/debts`, { method: 'PUT', body: { debt_ids: [...sel] } }); setAcct(null); }, 'Enrolled accounts updated')}>Save enrolled accounts</button>
             <button className="btn btn-ghost" onClick={() => setAcct(null)}>Cancel</button></div>}
         </>; })()}
@@ -621,7 +633,7 @@ function LoanCalculator({ leadId, run, onCalculated }: { leadId: string; run: Ru
 const LP_COLS: ColDef[] = [{ key: 'active', label: 'Active' }, { key: 'plan', label: 'Repayment Plans' }, { key: 'months', label: 'Months in Repayment' },
   { key: 'initial', label: 'Initial Monthly Payments' }, { key: 'final', label: 'Final Monthly Payments' }, { key: 'total', label: 'Total Prin and Int' },
   { key: 'interest', label: 'Interest' }, { key: 'forgiven', label: 'Amount Forgiven' }];
-export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run: Run; refreshKey?: number }) {
+export function LoanPrograms({ leadId, run, refreshKey, debts }: { leadId: string; run: Run; refreshKey?: number; debts?: any[] }) {
   const { can } = useApp(); const ro = !can('crm.write');
   const d = useLoad(() => api(`/crm/clients/${leadId}/loan-programs`), [leadId, refreshKey]);
   const [calc, setCalc] = useState<any>(null); const [editing, setEditing] = useState<any>(null);
@@ -644,6 +656,7 @@ export function LoanPrograms({ leadId, run, refreshKey }: { leadId: string; run:
         {can('designer.write') && <button className="btn sm btn-ghost" onClick={() => setCustomize(true)}>⚙ Customize</button>}</span></div>
     {customize && <GridEditor gridKey="loan_programs" title="Loan Programs tab" defs={LP_COLS} doc={grid.doc} titles={[['heading', 'Student Loan Programs']]}
       onClose={() => setCustomize(false)} onSaved={() => { setCustomize(false); grid.reload(); }} />}
+    {debts && <LoansOverview leadId={leadId} debts={debts} run={run} />}
     <LoanCalculator leadId={leadId} run={run} onCalculated={setCalc} />
     {editing && <ProgramForm key={editing.id ?? 'new'} init={editing} onSave={save} onCancel={() => setEditing(null)} />}
     {programs.length === 0 ? <Empty>No programs yet. Add the client's federal loans (Loans tab, with balance and interest rate) and the income and family size (Agreement Info), then Retrieve Loans and Programs.</Empty> :
