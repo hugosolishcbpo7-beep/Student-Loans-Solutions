@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, money } from '../api';
 import { useApp } from '../state';
-import { Badge, Empty, Field, useLoad } from '../components/ui';
+import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
 import { useLayout, layoutFields, formatValue, CustomFieldsForm, changedCustom, type LayoutField } from '../components/CustomFields';
 import { arrangeColumns, GridEditor, gridTitle, useGrid, type ColDef } from '../components/GridSettings';
 
@@ -12,6 +12,8 @@ const label = (s: string) => (s ?? '').replace(/_/g, ' ');
 const toMinor = (s: string) => { const n = Number(String(s ?? '').replace(/[$,\s]/g, '')); return String(s ?? '').trim() === '' ? 0 : Number.isFinite(n) ? Math.round(n * 100) : NaN; };
 const dollars = (m: any) => (m ? (Number(m) / 100).toFixed(2) : '');
 const d10 = (v: any) => (v ? String(v).slice(0, 10) : '');
+/** Dates shown as text read like the calendar: MM/DD/YYYY. */
+const usDate = (v: any) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? '')); return m ? `${m[2]}/${m[3]}/${m[1]}` : ''; };
 const pct = (n: number) => `${(Number.isFinite(n) ? n : 0).toFixed(2)}%`;
 const addMonths = (iso: string, n: number) => { const [y, m, d] = iso.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1 + n, 1)); const last = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate(); dt.setUTCDate(Math.min(d, last)); return dt.toISOString().slice(0, 10); };
 function downloadCsv(name: string, rows: (string | number)[][]) {
@@ -271,6 +273,51 @@ Reason (kept on the client's timeline):`)?.trim();
   </div></div>;
 }
 
+/** ⚙ Base plans (super admin only): the plans in "Select a base plan" and the custodial accounts, for everyone. Saved as the
+ *  System Designer "Enrollment Plans" document (versioned; roll back in System Designer). A plan already used by an
+ *  enrollment can be switched off (inactive) instead of deleted; enrollments keep their own copy of the plan's terms. */
+function PlansEditor({ doc, onClose, onSaved }: { doc: any; onClose: () => void; onSaved: () => void }) {
+  type Row = { key: string; name: string; program: string; term_months: string; fee_pct: string; description: string; active: boolean };
+  const [rows, setRows] = useState<Row[]>(() => (doc.plans ?? []).map((p: any) => ({ key: p.key, name: p.name, program: p.program, term_months: String(p.term_months), fee_pct: String(p.fee_pct), description: p.description ?? '', active: p.active !== false })));
+  const [custodial, setCustodial] = useState<string>((doc.custodial_accounts ?? []).join('\n'));
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<unknown>(null);
+  const upd = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= rows.length) return; const n = [...rows]; [n[i], n[j]] = [n[j], n[i]]; setRows(n); };
+  const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'p_$1').slice(0, 50) || 'plan';
+  const add = (program: string) => setRows([...rows, { key: '', name: '', program, term_months: program === 'student_loan' ? '1' : '24', fee_pct: program === 'student_loan' ? '0' : '20', description: '', active: true }]);
+  const bad = rows.map((r) => (r.name.trim().length < 2 ? 'name' : !(Number(r.term_months) >= 1 && Number(r.term_months) <= 84 && Number.isInteger(Number(r.term_months))) ? 'payments (1–84)' : !(Number(r.fee_pct) >= 0 && Number(r.fee_pct) <= 35) ? 'fee % (0–35)' : ''));
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const used = new Set<string>();
+      const plans = rows.map((r) => { let k = r.key || slug(r.name); const base = k; let n = 2; while (used.has(k)) k = `${base}_${n++}`; used.add(k);
+        return { key: k, name: r.name.trim().slice(0, 120), program: r.program, term_months: Number(r.term_months), fee_pct: Number(r.fee_pct), ...(r.description.trim() ? { description: r.description.trim().slice(0, 300) } : {}), active: r.active }; });
+      const document = { plans, custodial_accounts: custodial.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 20) };
+      const d = await api<any>('/designer/configs', { body: { kind: 'plans', key: 'enrollment', scope_level: 'tenant', document } });
+      await api(`/designer/configs/${d.id}/publish`, { body: { acknowledge_warnings: true } });
+      onSaved();
+    } catch (e) { setErr(e); } finally { setBusy(false); }
+  };
+  return <div className="pdf-modal tabs-editor plans-editor" role="dialog" aria-modal="true" aria-label="Base plans">
+    <div className="row between wrap"><b>Base plans — for every user and account</b><span className="row"><button className="btn btn-gold" disabled={busy || bad.some(Boolean)} onClick={save}>{busy ? 'Saving…' : 'Save for everyone'}</button><button className="btn" onClick={onClose}>Close</button></span></div>
+    <p className="small muted">Add, rename, reorder (↑ ↓), switch off or delete plans. Picking a plan fills the program, number of payments and fee % on a new enrollment (agents can still adjust them). Every change is versioned in System Designer → Enrollment Plans.</p>
+    <ErrorNote error={err} />
+    <div style={{ overflow: 'auto', maxHeight: '50vh' }}><table className="table compact"><thead><tr><th>Order</th><th>Plan name</th><th>Program</th><th className="num">Payments</th><th className="num">Fee %</th><th>Description</th><th>Active</th><th /></tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={i} className={r.active ? '' : 'muted'}>
+        <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn sm btn-ghost" aria-label={`Move ${r.name} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)}>↓</button></td>
+        <td><input aria-label="Plan name" maxLength={120} value={r.name} onChange={(e) => upd(i, { name: e.target.value })} placeholder="e.g. Student Loans — 6 Monthly Payments" />{bad[i] && <small className="bad-text"> check {bad[i]}</small>}</td>
+        <td><select aria-label="Plan program" value={r.program} onChange={(e) => upd(i, { program: e.target.value })}>{Object.entries(PROGRAM_TITLE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+        <td className="num"><input aria-label="Number of payments" inputMode="numeric" style={{ width: 60 }} value={r.term_months} onChange={(e) => upd(i, { term_months: e.target.value.replace(/\D/g, '') })} /></td>
+        <td className="num"><input aria-label="Fee percent" inputMode="decimal" style={{ width: 60 }} value={r.fee_pct} onChange={(e) => upd(i, { fee_pct: e.target.value })} /></td>
+        <td><input aria-label="Plan description" maxLength={300} value={r.description} onChange={(e) => upd(i, { description: e.target.value })} /></td>
+        <td><input type="checkbox" aria-label={`${r.name} active`} checked={r.active} onChange={(e) => upd(i, { active: e.target.checked })} /></td>
+        <td><button className="btn sm btn-ghost" aria-label={`Delete ${r.name}`} onClick={() => { if (window.confirm(`Delete the plan “${r.name || 'new plan'}”? Enrollments already made with it are not changed.`)) setRows(rows.filter((_, j) => j !== i)); }}>Delete</button></td>
+      </tr>)}</tbody></table></div>
+    <div className="row wrap">{Object.entries(PROGRAM_TITLE).map(([k, t]) => <button key={k} className="btn sm" onClick={() => add(k)}>+ {t} plan</button>)}</div>
+    <Field label="Custodial accounts — one per line"><textarea aria-label="Custodial accounts" rows={3} value={custodial} onChange={(e) => setCustodial(e.target.value)} placeholder="e.g. NMI" /></Field>
+  </div>;
+}
+
 const ENROLLMENT_TITLES: [string, string][] = [['payment_schedule', 'Payment Schedule'], ['program_snapshot', 'Program Snapshot'], ['choose_debts', 'Choose Debts To Enroll'],
   ['payment_method', 'Payment method'], ['base_plan', 'Select a base plan'], ['number_of_payments', 'Number of payments'], ['fee', 'Fee %'],
   ['first_date', 'Recurring start date'], ['monthly_payment', 'Monthly payment'], ['custodial', 'Custodial account']];
@@ -279,10 +326,14 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   // headings and labels the super admin can rename for everyone (⚙ Customize)
   const egrid = useGrid('enrollment'); const [ecustom, setEcustom] = useState(false);
   const T = (k: string, d: string) => gridTitle(egrid.doc, k, d);
-  const customizeBar = can('designer.write') ? <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn sm btn-ghost" onClick={() => setEcustom(true)}>⚙ Customize</button>
-    {ecustom && <GridEditor gridKey="enrollment" title="Enrollment tab" defs={[]} doc={egrid.doc} titles={ENROLLMENT_TITLES}
-      onClose={() => setEcustom(false)} onSaved={() => { setEcustom(false); egrid.reload(); }} />}</div> : null;
   const plansDoc = useLoad(() => api('/designer/effective/plans/enrollment').then((r: any) => r.effective ?? {}).catch(() => ({})));
+  const [plansOpen, setPlansOpen] = useState(false);
+  const customizeBar = can('designer.write') ? <div className="row" style={{ justifyContent: 'flex-end' }}>
+    <button className="btn sm btn-ghost" onClick={() => setPlansOpen(true)} title="Add, edit or remove base plans and custodial accounts — for everyone">⚙ Base plans</button>
+    <button className="btn sm btn-ghost" onClick={() => setEcustom(true)}>⚙ Customize</button>
+    {ecustom && <GridEditor gridKey="enrollment" title="Enrollment tab" defs={[]} doc={egrid.doc} titles={ENROLLMENT_TITLES}
+      onClose={() => setEcustom(false)} onSaved={() => { setEcustom(false); egrid.reload(); }} />}
+    {plansOpen && <PlansEditor doc={plansDoc.data ?? {}} onClose={() => setPlansOpen(false)} onSaved={() => { setPlansOpen(false); plansDoc.reload(); }} />}</div> : null;
   const plans: Plan[] = (plansDoc.data?.plans ?? []).filter((p: Plan) => p.active !== false);
   const custodials: string[] = plansDoc.data?.custodial_accounts ?? [];
   const eligible = file.debts.filter((d: any) => d.status === 'pending_review');
@@ -351,7 +402,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
         <small className="muted">New card? Add it on the Credit Cards tab (or Bank Accounts), then choose it here.</small></div>
       <h4>{T('payment_schedule', 'Payment Schedule')}</h4>
       <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Amount</th><th>Status</th>{can('finance.post') && e.status === 'active' && <th>Record</th>}</tr></thead>
-        <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{d10(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>
+        <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{usDate(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>
           <td><Badge tone={x.status === 'cleared' ? 'ok' : x.status === 'returned' ? 'bad' : 'muted'}>{x.status}</Badge>
             {!ro && ['cleared', 'returned', 'skipped'].includes(x.status) && <button className="btn sm btn-ghost" title="Set back to scheduled to change its date or amount, or remove it" onClick={() => {
               const why = window.prompt(`Undo payment #${x.seq} (${x.status})? It goes back to scheduled.
@@ -378,7 +429,8 @@ Reason (kept on the client's timeline):`)?.trim();
         <h4>{PROGRAM_TITLE[f.program]} Enrollment Plan</h4></div>
       <div className="ep-grid">
         <div className="stack">
-          <Field label={T('base_plan', 'Select a base plan')} hint={plans.length ? undefined : 'No plans configured yet — add them in System Designer → Enrollment Plans.'}><select aria-label="Base plan" value={f.plan_key} onChange={(x) => pickPlan(x.target.value)}><option value="">— select plan —</option>{plans.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select></Field>
+          <Field label={T('base_plan', 'Select a base plan')} hint={plans.length ? undefined : can('designer.write') ? 'No plans yet — add them with ⚙ Base plans above.' : 'No plans yet — ask the administrator to add them.'}><select aria-label="Base plan" value={f.plan_key} onChange={(x) => pickPlan(x.target.value)}><option value="">— select plan —</option>
+            {Object.entries(PROGRAM_TITLE).map(([prog, title]) => { const ps = plans.filter((p) => p.program === prog); return ps.length ? <optgroup key={prog} label={title}>{ps.map((p) => <option key={p.key} value={p.key}>{p.name}{p.term_months === 1 ? ' (paid in full)' : ` (${p.term_months} payments)`}</option>)}</optgroup> : null; })}</select></Field>
           {!f.plan_key && <Field label="Program"><select aria-label="Program" value={f.program} onChange={(x) => setF({ ...f, program: x.target.value })}>{Object.entries(PROGRAM_TITLE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>}
           <div className="form-grid">
             <Field label={T('number_of_payments', 'Number of payments')}><select aria-label="Number of payments" value={f.term} onChange={(x) => setF({ ...f, term: x.target.value, custom: null })}>

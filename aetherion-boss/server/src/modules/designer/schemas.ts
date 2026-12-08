@@ -160,7 +160,8 @@ export const tabsDoc = z.object({
 export const plansDoc = z.object({
   plans: z.array(z.object({
     key, name: z.string().min(1).max(120), program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']),
-    term_months: z.number().int().min(3).max(84), fee_pct: z.number().min(0).max(35), description: z.string().max(300).optional(), active: z.boolean().default(true),
+    // term_months 1 = paid in full (owner request 2026-12-06)
+    term_months: z.number().int().min(1).max(84), fee_pct: z.number().min(0).max(35), description: z.string().max(300).optional(), active: z.boolean().default(true),
   })).max(50),
   custodial_accounts: z.array(z.string().min(1).max(80)).max(20).default([]),
 }).superRefine((d, ctx) => {

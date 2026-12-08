@@ -30,7 +30,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   const c: pg.Client = await ownerClient();
-  try { await c.query(`UPDATE config_documents SET status = 'archived' WHERE kind IN ('grid','layout') AND key IN ('loans','debts') AND status = 'published' AND tenant_id = $1`, [ctx.holdingsId]); } finally { await c.end(); }
+  try { await c.query(`UPDATE config_documents SET status = 'archived' WHERE ((kind IN ('grid','layout') AND key IN ('loans','debts')) OR (kind = 'plans' AND key = 'enrollment' AND document::text LIKE '%(TEST)%')) AND status = 'published' AND tenant_id = $1`, [ctx.holdingsId]); } finally { await c.end(); }
 });
 const newLead = async () => (await admin.post('/api/crm/leads').send({ first_name: 'Loans', last_name: `Tab ${crypto.randomUUID().slice(0, 6)} (TEST)` }).expect(201)).body.lead.id as string;
 
@@ -122,6 +122,18 @@ describe('Loans tab', () => {
     const ag = (await admin.get(`/api/crm/clients/${lead}/agreement-data`).expect(200)).body;
     expect(ag.draft_schedule.map((r: any) => r.amount)).toEqual(['300.00', '200.00', '199.00']);
     expect((await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', term_months: 2, first_deposit_date: today, monthly_deposit_minor: 100, fee_bp: 0, custom_amounts: [1] })).status).toBe(400);
+  });
+
+  it('Base plans: only the super admin edits them (1 payment allowed); an enrollment can use a student-loan plan', async () => {
+    const plans = { plans: [{ key: 'sl_paid_in_full_test', name: 'Student Loans — Paid in Full (TEST)', program: 'student_loan', term_months: 1, fee_pct: 0, active: true },
+      { key: 'mca_6_months_test', name: 'MCA Debt Resolution — 6 Months (TEST)', program: 'mca_debt_resolution', term_months: 6, fee_pct: 20, active: true }], custodial_accounts: ['NMI (TEST)'] };
+    expect((await admin.post('/api/designer/configs').send({ kind: 'plans', key: 'enrollment', scope_level: 'tenant', document: plans })).status).toBe(403);
+    expect((await publishConfig(owner, 'plans', 'enrollment', plans, true)).publish.status).toBe(200);
+    expect((await staff.get('/api/designer/effective/plans/enrollment').expect(200)).body.effective.plans.map((p: any) => p.key)).toEqual(['sl_paid_in_full_test', 'mca_6_months_test']);
+    const lead = await newLead();
+    const today = new Date().toISOString().slice(0, 10);
+    const e = (await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', plan_key: 'sl_paid_in_full_test', term_months: 1, first_deposit_date: today, monthly_deposit_minor: 149_900, fee_bp: 0, custodial_account: 'NMI (TEST)' }).expect(201)).body;
+    expect(e).toMatchObject({ plan_name: 'Student Loans — Paid in Full (TEST)', term_months: 1, custodial_account: 'NMI (TEST)' });
   });
 
   it('only the super admin customizes the tables and the loan fields, for everyone', async () => {
