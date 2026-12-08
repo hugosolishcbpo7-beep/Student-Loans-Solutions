@@ -134,6 +134,13 @@ describe('Loans tab', () => {
     const today = new Date().toISOString().slice(0, 10);
     const e = (await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', plan_key: 'sl_paid_in_full_test', term_months: 1, first_deposit_date: today, monthly_deposit_minor: 149_900, fee_bp: 0, custodial_account: 'NMI (TEST)' }).expect(201)).body;
     expect(e).toMatchObject({ plan_name: 'Student Loans — Paid in Full (TEST)', term_months: 1, custodial_account: 'NMI (TEST)' });
+    // fields created on the Enrollment tab: values given at creation, changed later, cleared when empty
+    const lead2 = await newLead();
+    const e2 = (await admin.post(`/api/crm/clients/${lead2}/enrollment`).send({ program: 'student_loan', term_months: 1, first_deposit_date: today, monthly_deposit_minor: 50_000, fee_bp: 0,
+      custom: { x_sales_rep: 'Ana (TEST)', x_source: '' } }).expect(201)).body;
+    expect((await admin.get(`/api/crm/clients/${lead2}/file`).expect(200)).body.enrollment.custom).toEqual({ x_sales_rep: 'Ana (TEST)' });
+    expect((await staff.put(`/api/crm/enrollments/${e2.id}/custom`).send({ x_sales_rep: '', x_source: 'Referral' }).expect(200)).body.custom).toEqual({ x_source: 'Referral' });
+    await staff.put(`/api/crm/enrollments/${e2.id}/custom`).send({ status: 'active' }).expect(400);
   });
 
   it('only the super admin customizes the tables and the loan fields, for everyone', async () => {

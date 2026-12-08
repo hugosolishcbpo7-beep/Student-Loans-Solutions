@@ -326,12 +326,21 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   // headings and labels the super admin can rename for everyone (⚙ Customize)
   const egrid = useGrid('enrollment'); const [ecustom, setEcustom] = useState(false);
   const T = (k: string, d: string) => gridTitle(egrid.doc, k, d);
+  // fields the super admin created on this tab (⚙ Customize → + New field): shown on the plan, one value per enrollment
+  const efieldDefs: ColDef[] = egrid.doc.columns.filter((c) => c.key.startsWith('x_')).map((c) => ({ key: c.key, label: c.label ?? c.key.slice(2) }));
+  const efields = arrangeColumns(efieldDefs, egrid.doc).filter((c) => c.shown);
+  const saveEField = (key: string, value: string) => { if ((e?.custom?.[key] ?? '') === value.trim()) return;
+    run(() => api(`/crm/enrollments/${e.id}/custom`, { method: 'PUT', body: { [key]: value } }), 'Saved'); };
   const plansDoc = useLoad(() => api('/designer/effective/plans/enrollment').then((r: any) => r.effective ?? {}).catch(() => ({})));
   const [plansOpen, setPlansOpen] = useState(false);
   const customizeBar = can('designer.write') ? <div className="row" style={{ justifyContent: 'flex-end' }}>
     <button className="btn sm btn-ghost" onClick={() => setPlansOpen(true)} title="Add, edit or remove base plans and custodial accounts — for everyone">⚙ Base plans</button>
     <button className="btn sm btn-ghost" onClick={() => setEcustom(true)}>⚙ Customize</button>
-    {ecustom && <GridEditor gridKey="enrollment" title="Enrollment tab" defs={[]} doc={egrid.doc} titles={ENROLLMENT_TITLES}
+    {ecustom && <GridEditor gridKey="enrollment" title="Enrollment tab" defs={efieldDefs} doc={egrid.doc} titles={ENROLLMENT_TITLES} newColumns
+      extra={<div className="row wrap" style={{ margin: '6px 0 10px' }}>
+        <button className="btn btn-gold" onClick={() => { setEcustom(false); setPlansOpen(true); }}>Edit base plans</button>
+        <button className="btn" onClick={() => { setEcustom(false); window.dispatchEvent(new Event('aeth:edit-tabs')); }}>Edit client tabs (add, rename, delete)</button>
+        <small className="muted">Base plans: add, rename, change payments and fees, switch off or delete. Tabs: every tab of the client file.</small></div>}
       onClose={() => setEcustom(false)} onSaved={() => { setEcustom(false); egrid.reload(); }} />}
     {plansOpen && <PlansEditor doc={plansDoc.data ?? {}} onClose={() => setPlansOpen(false)} onSaved={() => { setPlansOpen(false); plansDoc.reload(); }} />}</div> : null;
   const plans: Plan[] = (plansDoc.data?.plans ?? []).filter((p: Plan) => p.active !== false);
@@ -367,7 +376,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
     const [mk, mv] = String(f.method || '').split(':');
     await api(`/crm/clients/${leadId}/enrollment`, { body: { program: f.program, term_months: term, first_deposit_date: schedule[0], monthly_deposit_minor: amountsList[0] || dep, fee_bp: Math.round(Number(f.fee_pct) * 100), debt_ids: f.debt_ids,
       include_in_budget: f.include_in_budget, ...(f.plan_key ? { plan_key: f.plan_key } : {}), ...(f.custodial ? { custodial_account: f.custodial } : {}), ...(f.custom ? { custom_dates: f.custom } : {}),
-      ...(customAmounts ? { custom_amounts: amountsList } : {}), ...(mk === 'card' ? { payment_card_id: mv } : mk === 'bank' ? { payment_bank_id: mv } : {}),
+      ...(customAmounts ? { custom_amounts: amountsList } : {}), ...(f.fields && Object.values(f.fields).some((v) => String(v).trim()) ? { custom: f.fields } : {}), ...(mk === 'card' ? { payment_card_id: mv } : mk === 'bank' ? { payment_bank_id: mv } : {}),
       ...(fits ? {} : { affordability_override_reason: f.override.trim() }) } });
     setF(null);
   }, 'Enrollment plan saved');
@@ -400,6 +409,9 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
           {(banks.data ?? []).map((a: any) => <option key={a.id} value={`bank:${a.id}`}>{a.bank_name} {a.account_type} ••••{a.account_last4}</option>)}
         </select>
         <small className="muted">New card? Add it on the Credit Cards tab (or Bank Accounts), then choose it here.</small></div>
+      {efields.length > 0 && <div className="form-grid">{efields.map((c) => <Field key={c.key} label={c.label}>
+        {ro ? <span>{e.custom?.[c.key] ?? '—'}</span> : <input key={`${e.id}:${e.custom?.[c.key] ?? ''}`} aria-label={c.label} maxLength={500} defaultValue={e.custom?.[c.key] ?? ''}
+          onBlur={(x) => saveEField(c.key, x.target.value)} onKeyDown={(x) => { if (x.key === 'Enter') (x.target as HTMLInputElement).blur(); }} />}</Field>)}</div>}
       <h4>{T('payment_schedule', 'Payment Schedule')}</h4>
       <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Amount</th><th>Status</th>{can('finance.post') && e.status === 'active' && <th>Record</th>}</tr></thead>
         <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{usDate(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>
@@ -449,6 +461,7 @@ Reason (kept on the client's timeline):`)?.trim();
               {(cards.data ?? []).map((c: any) => <option key={c.id} value={`card:${c.id}`}>{c.brand === 'amex' ? 'American Express' : c.brand[0].toUpperCase() + c.brand.slice(1)} {c.funding} ••••{c.last4} · exp {String(c.exp_month).padStart(2, '0')}/{String(c.exp_year).slice(-2)}</option>)}
               {(banks.data ?? []).map((a: any) => <option key={a.id} value={`bank:${a.id}`}>{a.bank_name} {a.account_type} ••••{a.account_last4}</option>)}
             </select></Field>
+          {efields.map((c) => <Field key={c.key} label={c.label}><input aria-label={c.label} maxLength={500} value={f.fields?.[c.key] ?? ''} onChange={(x) => setF({ ...f, fields: { ...(f.fields ?? {}), [c.key]: x.target.value } })} /></Field>)}
         </div>
         <div className="stack">
           <h4>{T('program_snapshot', 'Program Snapshot')}</h4>{snapshot(totalDebt, fees, currentPay, dep || 0, term)}

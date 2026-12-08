@@ -61,6 +61,8 @@ export default function ClientFile() {
   // client tabs as the super admin arranged them (System Designer "tabs/clientfile"): names, order, hidden, added tabs
   const tabCfg = useLoad(() => api<any>('/designer/effective/tabs/clientfile').then((r) => r.effective?.items ?? []).catch(() => []));
   const [tabEdit, setTabEdit] = useState(false);
+  // other screens (e.g. Enrollment → ⚙ Customize → Edit client tabs) open the tabs editor too
+  useEffect(() => { const h = () => setTabEdit(true); window.addEventListener('aeth:edit-tabs', h); return () => window.removeEventListener('aeth:edit-tabs', h); }, []);
   const setView = (v: View) => setParams((p) => { const n = new URLSearchParams(p); if (v === 'history') n.delete('tab'); else n.set('tab', v); return n; }, { replace: true });
   const [q, setQ] = useState('');
   const [err, setErr] = useState<unknown>(null); const [msg, setMsg] = useState('');
@@ -149,7 +151,7 @@ export default function ClientFile() {
           {can('crm.write') && <button className="btn sm btn-ghost" onClick={() => run(() => api(`/crm/alerts/${a.id}/dismiss`, { body: {} }))}>Dismiss</button>}</div>)}</div>}
         <div className="slf-card">
           <div className="slf-tabs" role="tablist" aria-label="Client records">{tabRows.filter((r) => !r.hidden || r.view === view).map((r) => <button key={r.view} role="tab" aria-selected={view === r.view} className={view === r.view ? 'on' : ''} onClick={() => setView(r.view as View)}>{r.label}</button>)}
-            {can('designer.publish') && <button type="button" className="slf-tabs-edit" title="Customize the client tabs (super admin)" aria-label="Customize the client tabs" onClick={() => setTabEdit(true)}>⚙</button>}</div>
+            {can('designer.publish') && <button type="button" className="slf-tabs-edit" title="Customize the client tabs (super admin)" aria-label="Customize the client tabs" onClick={() => setTabEdit(true)}>⚙ Edit tabs</button>}</div>
           {tabEdit && <TabsEditor rows={tabRows} onClose={() => setTabEdit(false)} onSaved={() => { setTabEdit(false); tabCfg.reload(); setMsg('Client tabs updated for everyone'); }} />}
           {view.startsWith('x-')
             ? <CustomTab view={view} label={tabRows.find((r) => r.view === view)?.label ?? 'Custom tab'} layout={leadLayout} record={c} canEdit={can('crm.write')} canDesign={can('designer.publish')}

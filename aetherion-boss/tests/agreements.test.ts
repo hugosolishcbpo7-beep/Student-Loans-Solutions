@@ -45,8 +45,9 @@ describe('Agreement Center — Student Loan Solutions Service Agreement', () => 
     expect(bad.status).toBe(400);
     expect(bad.body.error.details).toMatchObject({ cvv: expect.any(String), card_number: 'not a valid card number' });
     expect(bad.body.error.details.fsa_password).toBeUndefined();
+    // no mandatory fields (owner instruction 2026-12-07): an agreement with empty fields is not refused for them
     const missing = await admin.post('/api/agreements/packets').send(body({ values: { client_full_name: 'X' } }));
-    expect(missing.body.error.details.client_id).toBe('required');
+    expect(missing.body.error?.details?.client_id).toBeUndefined();
   });
 
   let packet: any; let link: string; let token: string;

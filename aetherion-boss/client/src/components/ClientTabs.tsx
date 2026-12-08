@@ -43,14 +43,16 @@ export function TabsEditor({ rows, onClose, onSaved }: { rows: TabRow[]; onClose
   };
   return <div className="pdf-modal tabs-editor" role="dialog" aria-modal="true" aria-label="Customize client tabs">
     <div className="row between"><b>Customize the client tabs</b><span className="row"><button className="btn btn-gold" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save for everyone'}</button><button className="btn" onClick={onClose}>Cancel</button></span></div>
-    <p className="small muted">Rename, reorder (↑ ↓), hide or add tabs. Changes apply to every user's client file. Built-in tabs can be hidden but not deleted, so their data is never lost. Every change is versioned — undo it in System Designer → Tabs.</p>
+    <p className="small muted">Rename, reorder (↑ ↓), add or delete tabs. Changes apply to every user's client file. Deleting a built-in tab removes it for everyone but keeps its information, so it can be restored here. Every change is versioned — undo it in System Designer → Tabs.</p>
     <ErrorNote error={err} />
     <div style={{ overflow: 'auto' }}><table className="table compact"><thead><tr><th>Order</th><th>Tab name</th><th>Shown</th><th /></tr></thead>
       <tbody>{list.map((r, i) => <tr key={r.view} className={r.hidden ? 'muted' : ''}>
         <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Move ${r.label} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn sm btn-ghost" aria-label={`Move ${r.label} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>↓</button></td>
         <td><input aria-label={`Name of the ${r.defaultLabel} tab`} maxLength={40} value={r.label} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />{r.builtin ? r.label !== r.defaultLabel && <small className="muted"> (was {r.defaultLabel})</small> : <small className="muted"> custom tab</small>}</td>
         <td><label className="check"><input type="checkbox" checked={!r.hidden} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, hidden: !e.target.checked } : x)))} /> {r.hidden ? 'Hidden' : 'Shown'}</label></td>
-        <td>{!r.builtin && <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Delete the “${r.label}” tab? Its fields and the values already entered are kept (System Designer → Modules & Fields).`)) setList(list.filter((_, j) => j !== i)); }}>Delete tab</button>}</td>
+        <td>{!r.builtin ? <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Delete the “${r.label}” tab? Its fields and the values already entered are kept (System Designer → Modules & Fields).`)) setList(list.filter((_, j) => j !== i)); }}>Delete tab</button>
+          : r.hidden ? <button className="btn sm btn-ghost" onClick={() => setList(list.map((x, j) => (j === i ? { ...x, hidden: false } : x)))}>Restore</button>
+          : <button className="btn sm btn-ghost" onClick={() => { if (window.confirm(`Delete the “${r.label}” tab for everyone? It disappears from every client file; the information in it is kept and the tab can be restored here at any time.`)) setList(list.map((x, j) => (j === i ? { ...x, hidden: true } : x))); }}>Delete tab</button>}</td>
       </tr>)}</tbody></table></div>
     <div className="row"><Field label="New tab"><input aria-label="New tab name" maxLength={40} placeholder="e.g. Spouse, Employment, Co-signer" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} /></Field><button className="btn" disabled={!name.trim()} onClick={add}>+ Add tab</button></div>
   </div>;

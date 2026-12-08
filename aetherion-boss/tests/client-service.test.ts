@@ -124,8 +124,9 @@ describe('Emailing a client from the CRM', () => {
 describe('Service agreement generated from the CRM', () => {
   it('lists what is missing, refuses an incomplete agreement, then fills every field from the CRM and sends it for signature', async () => {
     const before = (await admin.get(`/api/crm/clients/${leadId}/agreement-data`).expect(200)).body;
-    expect(before.missing_required.map((m: any) => m.key)).toEqual(expect.arrayContaining(['street_address']));
-    expect((await admin.post(`/api/crm/clients/${leadId}/agreement`).send({}).expect(422)).body.error.code).toBe('agreement_incomplete');
+    // no mandatory fields (owner instruction 2026-12-07): empty fields are listed as still empty, never required
+    expect(before.missing_required).toEqual([]);
+    expect(before.missing_optional.map((m: any) => m.key)).toEqual(expect.arrayContaining(['street_address']));
     await admin.patch(`/api/crm/clients/${leadId}/profile`).send({ ssn: TEST_SSN, dob: '1990-01-15', address_line1: '500 Test Ave', city: 'San Diego', state: 'CA', postal_code: '92101' }).expect(200);
     const ready = (await staff.get(`/api/crm/clients/${leadId}/agreement-data`).expect(200)).body;
     expect(ready.missing_required).toEqual([]);

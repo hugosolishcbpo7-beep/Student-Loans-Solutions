@@ -394,6 +394,22 @@ clientFileRouter.delete('/crm/budget/:itemId', requirePerm('crm.write'), ah(asyn
 }));
 
 // ═════════ Program enrollment & deposit schedule ═════════
+const enrollmentCustom = z.record(z.string().regex(/^x_[a-z0-9_]{1,60}$/), z.string().max(500)).refine((v) => Object.keys(v).length <= 50, 'Too many fields');
+/** Save the values of the fields the super admin created on the Enrollment tab. An empty value clears the field. */
+clientFileRouter.put('/crm/enrollments/:eid/custom', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const b = enrollmentCustom.refine((v) => Object.keys(v).length > 0, 'Nothing to save').parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT id, lead_id, custom FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    const next: Record<string, string> = { ...(e.custom ?? {}) };
+    for (const [k, v] of Object.entries(b)) { if (v.trim()) next[k] = v.trim(); else delete next[k]; }
+    const r = (await db.query(`UPDATE program_enrollments SET custom = $2 WHERE id = $1 RETURNING *`, [eid, JSON.stringify(next)])).rows[0];
+    await activity(db, p, e.lead_id, 'enrollment', `Enrollment details updated: ${Object.keys(b).map((k) => k.slice(2).replace(/_/g, ' ')).join(', ')}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.custom_updated', targetType: 'program_enrollment', targetId: eid, detail: { fields: Object.keys(b) } });
+    return r;
+  }));
+}));
 clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const id = uuid.parse(req.params.id);
   const b = z.object({
@@ -407,6 +423,8 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
     custom_amounts: z.array(z.number().int().min(1).max(100_000_000)).max(84).optional(),
     /** the card or bank account the payments are drawn from (Credit Cards / Bank Accounts tabs) */
     payment_card_id: uuid.optional(), payment_bank_id: uuid.optional(),
+    /** values of the fields the super admin created on the Enrollment tab (⚙ Customize → + New field) */
+    custom: enrollmentCustom.optional(),
   }).strict().parse(req.body);
   if (b.custom_amounts && b.custom_amounts.length !== b.term_months) throw badRequest(`Payment amounts: enter exactly ${b.term_months} amounts (one per payment)`);
   if (b.payment_card_id && b.payment_bank_id) throw badRequest('Choose a card or a bank account, not both');
@@ -441,6 +459,7 @@ clientFileRouter.post('/crm/clients/:id/enrollment', requirePerm('crm.write'), a
       SELECT $1, $2, ord::int, d::date, $4 FROM unnest($3::date[]) WITH ORDINALITY AS t(d, ord)`, [p.tenantId, e.id, b.custom_dates, b.monthly_deposit_minor]);
     else await db.query(`INSERT INTO program_deposits (tenant_id, enrollment_id, seq, due_date, amount_minor)
       SELECT $1, $2, g, ($3::date + (g - 1) * interval '1 month')::date, $4 FROM generate_series(1, $5::int) g`, [p.tenantId, e.id, b.first_deposit_date, b.monthly_deposit_minor, b.term_months]);
+    if (b.custom) { const vals = Object.fromEntries(Object.entries(b.custom).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v)); if (Object.keys(vals).length) await db.query(`UPDATE program_enrollments SET custom = $2 WHERE id = $1`, [e.id, JSON.stringify(vals)]); }
     if (b.custom_amounts) await db.query(`UPDATE program_deposits d SET amount_minor = a.amt FROM unnest($2::bigint[]) WITH ORDINALITY AS a(amt, ord) WHERE d.enrollment_id = $1 AND d.seq = a.ord`, [e.id, b.custom_amounts]);
     if (b.payment_card_id || b.payment_bank_id) {
       const ok = b.payment_card_id

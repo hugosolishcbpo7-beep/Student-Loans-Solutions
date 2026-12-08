@@ -220,7 +220,7 @@
       "label": "Client ID",
       "type": "text",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 2,
@@ -244,7 +244,7 @@
       "label": "Client full name",
       "type": "text",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 2,
@@ -288,7 +288,7 @@
       "label": "Agreement date",
       "type": "date",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 2,
@@ -312,7 +312,7 @@
       "label": "Street address",
       "type": "text",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 2,
@@ -343,7 +343,7 @@
       "label": "Primary phone",
       "type": "phone",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 2,
@@ -386,7 +386,7 @@
       "label": "Client email",
       "type": "email",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 3,
@@ -498,7 +498,7 @@
       "label": "Client SSN",
       "type": "ssn",
       "sensitive": true,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 3,
@@ -517,7 +517,7 @@
       "label": "Client date of birth",
       "type": "date",
       "sensitive": true,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 3,
@@ -573,7 +573,7 @@
       "label": "Employer name",
       "type": "text",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 3,
@@ -587,7 +587,7 @@
       "label": "Employer street address",
       "type": "text",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 3,
@@ -603,7 +603,7 @@
       "label": "Employer phone",
       "type": "phone",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 3,
@@ -817,7 +817,7 @@
       "label": "Employer (Verification of Income)",
       "type": "text",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 10,
@@ -831,7 +831,7 @@
       "label": "Total service fee ($)",
       "type": "currency",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": [
         {
           "page": 13,
@@ -860,7 +860,7 @@
       "label": "Monthly Assurance Fee ($)",
       "type": "currency",
       "sensitive": false,
-      "required": true,
+      "required": false,
       "placements": []
     },
     {

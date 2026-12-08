@@ -5,7 +5,7 @@
  * "grid"), versioned and published like the client tabs, so every change can be rolled back in System Designer.
  * Only users who may change the system design (the super admin) see the ⚙ Customize button; everyone sees the result.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { ErrorNote, Field } from './ui';
 import { layoutFields, type Layout } from './CustomFields';
@@ -43,7 +43,9 @@ const TYPES: [string, string][] = [['text', 'Text'], ['long_text', 'Long text'],
 
 /** The ⚙ Customize window. `fields` lets the super admin add, rename and delete the custom fields of a module (they also
  *  become columns). Built-in columns can be renamed, moved and hidden, never deleted, so no saved data is lost. */
-export function GridEditor({ gridKey, title, defs, doc, titles, options, fields, newColumns, onClose, onSaved }: {
+export function GridEditor({ gridKey, title, defs, doc, titles, options, fields, newColumns, extra, onClose, onSaved }: {
+  /** more settings for this page shown at the top (e.g. base plans, client tabs) */
+  extra?: ReactNode;
   gridKey: string; title: string; defs: ColDef[]; doc: GridDoc;
   titles?: [string, string][]; options?: [string, string, string[]][];
   /** the super admin may create columns of their own (key "x_…"), filled in per row on the table */
@@ -64,7 +66,7 @@ export function GridEditor({ gridKey, title, defs, doc, titles, options, fields,
     let key = base; let n = 2; while (cols.some((c) => c.key === key)) key = `${base}_${n++}`;
     setCols([...cols, { key, label, defaultLabel: label, shown: true }]); setNewCol('');
   };
-  useEffect(() => { setCols((cur) => { const keep = cur.filter((c) => c.key.startsWith('x_') || defs.some((d) => d.key === c.key)); const add = defs.filter((d) => !cur.some((c) => c.key === d.key)).map((d) => ({ ...d, defaultLabel: d.label, shown: true })); return [...keep, ...add]; }); }, [defs]);
+  useEffect(() => { setCols((cur) => { const keep = cur.filter((c) => c.key.startsWith('x_') || defs.some((d) => d.key === c.key)); const add = defs.filter((d) => !d.key.startsWith('x_') && !cur.some((c) => c.key === d.key)).map((d) => ({ ...d, defaultLabel: d.label, shown: true })); return [...keep, ...add]; }); }, [defs]);
   const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= cols.length) return; const n = [...cols]; [n[i], n[j]] = [n[j], n[i]]; setCols(n); };
   const save = async () => {
     setBusy(true); setErr(null);
@@ -93,7 +95,8 @@ export function GridEditor({ gridKey, title, defs, doc, titles, options, fields,
     <div className="row between wrap"><b>Customize — {title}</b><span className="row"><button className="btn btn-gold" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save for everyone'}</button><button className="btn" onClick={onClose}>Close</button></span></div>
     <p className="small muted">Rename, reorder (↑ ↓) and show or hide columns, rename the headings, edit the dropdown choices, and add, rename or delete fields. Changes apply to every account and every user. Built-in columns can be hidden but not deleted, so no data is lost. Every change is versioned in System Designer.</p>
     <ErrorNote error={err} />
-    {cols.length > 0 && <h4>Columns</h4>}
+    {extra}
+    {(cols.length > 0 || newColumns) && <h4>{newColumns && !defs.some((d) => !d.key.startsWith('x_')) ? 'Fields' : 'Columns'}</h4>}
     {cols.length > 0 && <div style={{ overflow: 'auto', maxHeight: '40vh' }}><table className="table compact"><thead><tr><th>Order</th><th>Column name</th><th>Shown</th></tr></thead>
       <tbody>{cols.map((c, i) => <tr key={c.key} className={c.shown ? '' : 'muted'}>
         <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Move ${c.label} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn sm btn-ghost" aria-label={`Move ${c.label} down`} disabled={i === cols.length - 1} onClick={() => move(i, 1)}>↓</button></td>

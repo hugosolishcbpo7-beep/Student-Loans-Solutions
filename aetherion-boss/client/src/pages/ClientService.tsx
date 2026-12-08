@@ -320,7 +320,7 @@ Agreements, emails and assignments will show "${s.name}". Your login stays the s
     <button className="btn-link" onClick={() => setShowAll(!showAll)}>{showAll ? 'Hide' : 'Preview'} the values that will be placed in the agreement</button>
     {showAll && <table className="table compact"><tbody>{a.fields.map((x: any) => <tr key={x.key}><td>{x.label}{x.required && ' *'}</td><td>{x.value || <span className="muted">—</span>}</td></tr>)}
       <tr><td>Draft schedule</td><td>{a.draft_schedule.length ? a.draft_schedule.map((r: any) => `${r.date} $${r.amount}`).join(' · ') : <span className="muted">none</span>}</td></tr></tbody></table>}
-    <p className="small muted">Sensitive values are masked here. The signed agreement carries the full SSN, ID and card number; the client's review copy before signing shows only the last digits.</p>
+    <p className="small muted">Every copy of the agreement — the client's review copy, the signed copy and the original on file — prints the full SSN, date of birth, ID and card number (never the CVV).</p>
     <ErrorNote error={err} />
     {result && <p className="ok-text" role="status">Agreement {result.status === 'sent' ? `sent to ${result.recipient} (${result.delivery === 'queued_external' ? 'sending — the status updates when the mail server accepts it' : 'held: email sending is off'})` : 'created as a draft — send it from the Agreement Center'}.</p>}
     {can('agreements.send') ? <div className="row">
