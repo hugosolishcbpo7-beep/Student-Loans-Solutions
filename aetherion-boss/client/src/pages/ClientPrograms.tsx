@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, money } from '../api';
 import { useApp } from '../state';
-import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
+import { Badge, Chart3DView, Empty, ErrorNote, Field, Ring3D, useLoad } from '../components/ui';
 import { useLayout, layoutFields, formatValue, CustomFieldsForm, changedCustom, type LayoutField } from '../components/CustomFields';
 import { arrangeColumns, GridEditor, gridTitle, useGrid, type ColDef } from '../components/GridSettings';
 
@@ -322,7 +322,7 @@ function PlansEditor({ doc, onClose, onSaved }: { doc: any; onClose: () => void;
   </div>;
 }
 
-const ENROLLMENT_TITLES: [string, string][] = [['payment_schedule', 'Payment Schedule'], ['program_snapshot', 'Program Snapshot'], ['choose_debts', 'Choose Debts To Enroll'],
+const ENROLLMENT_TITLES: [string, string][] = [['payment_schedule', 'Payment Schedule'], ['enrolled_accounts', 'Enrolled Accounts'], ['program_snapshot', 'Program Snapshot'], ['choose_debts', 'Choose Debts To Enroll'],
   ['payment_method', 'Payment method'], ['base_plan', 'Select a base plan'], ['number_of_payments', 'Number of payments'], ['fee', 'Fee %'],
   ['first_date', 'Recurring start date'], ['monthly_payment', 'Monthly payment'], ['custodial', 'Custodial account']];
 export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: any; run: Run }) {
@@ -353,7 +353,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   const open = e && ['draft', 'active', 'paused'].includes(e.status);
   const defProgram = file.client.file_type === 'student_loan' ? 'student_loan' : file.client.file_type === 'mca_debt_resolution' ? 'mca_debt_resolution' : 'debt_settlement';
   const [f, setF] = useState<any>(null); const [datesOpen, setDatesOpen] = useState(false); const [reason, setReason] = useState('');
-  const [schedOpen, setSchedOpen] = useState(false); const [editPlan, setEditPlan] = useState<any>(null);
+  const [schedOpen, setSchedOpen] = useState(false); const [editPlan, setEditPlan] = useState<any>(null); const [acct, setAcct] = useState<Set<string> | null>(null);
   const cards = useLoad<any[]>(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
   const banks = useLoad<any[]>(() => api(`/crm/clients/${leadId}/bank-accounts`), [leadId]);
   const start = () => setF({ plan_key: '', program: defProgram, term: '24', fee_pct: '25', start: addMonths(new Date().toISOString().slice(0, 10), 1), deposit: '', include_in_budget: false,
@@ -403,6 +403,13 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
           <input aria-label="Cancellation reason" placeholder="Cancellation reason" value={reason} onChange={(x) => setReason(x.target.value)} />
           <button className="btn btn-warn" disabled={reason.trim().length < 3} onClick={() => act('cancel', 'cancelled', { reason: reason.trim() })}>Cancel enrollment</button></div>}
       </div>
+      {(() => { // 3D progress: payments cleared, and the amounts cleared / scheduled / returned
+        const n = deps.length || 1; const cleared = deps.filter((x) => x.status === 'cleared');
+        const sum = (s: string) => Math.round(deps.filter((x) => x.status === s).reduce((a, x) => a + Number(x.amount_minor), 0) / 100);
+        return <div className="esign-progress enroll-3d">
+          <Ring3D pct={(cleared.length / n) * 100} label={`${cleared.length} of ${deps.length} paid`} tone={e.status === 'active' ? 'ok' : e.status === 'paused' ? 'warn' : 'gold'} />
+          <div style={{ flex: 1, minWidth: 240 }}><Chart3DView title="Payments" height={150} data={[{ label: 'Cleared $', value: sum('cleared'), color: 'ok' }, { label: 'Scheduled $', value: sum('scheduled'), color: 'cyan' }, { label: 'Returned $', value: sum('returned'), color: 'bad' }, { label: 'Skipped $', value: sum('skipped'), color: 'warn' }]} /></div>
+        </div>; })()}
       {editPlan && <div className="note"><h4>Edit plan</h4><div className="form-grid">
         <Field label={T('base_plan', 'Select a base plan')}><select aria-label="Base plan for this enrollment" value={editPlan.plan_key} onChange={(x) => { const p = plans.find((y) => y.key === x.target.value);
           setEditPlan({ ...editPlan, plan_key: x.target.value, ...(p ? { plan_name: p.name, program: p.program, fee_pct: String(p.fee_pct) } : {}) }); }}><option value="">— none —</option>
@@ -436,6 +443,24 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
       {efields.length > 0 && <div className="form-grid">{efields.map((c) => <Field key={c.key} label={c.label}>
         {ro ? <span>{e.custom?.[c.key] ?? '—'}</span> : <input key={`${e.id}:${e.custom?.[c.key] ?? ''}`} aria-label={c.label} maxLength={500} defaultValue={e.custom?.[c.key] ?? ''}
           onBlur={(x) => saveEField(c.key, x.target.value)} onKeyDown={(x) => { if (x.key === 'Enter') (x.target as HTMLInputElement).blur(); }} />}</Field>)}</div>}
+      {(() => { // every account on the file; the enrolled ones are ticked (tick / untick, then Save enrolled accounts)
+        const all = file.debts.filter((d: any) => d.status !== 'withdrawn');
+        const isIn = (d: any) => ENROLLED.includes(d.status);
+        const sel: Set<string> = acct ?? new Set(all.filter(isIn).map((d: any) => d.id));
+        const lockedIn = (d: any) => ['in_negotiation', 'settled'].includes(d.status);
+        const canPick = (d: any) => !ro && (d.status === 'pending_review' || d.status === 'enrolled') ;
+        const toggle = (id: string, on: boolean) => { const n = new Set(sel); if (on) n.add(id); else n.delete(id); setAcct(n); };
+        const total = all.filter((d: any) => sel.has(d.id)).reduce((s: number, d: any) => s + Number(d.enrolled_balance_minor ?? d.current_balance_minor), 0);
+        return <>
+          <h4>{T('enrolled_accounts', 'Enrolled Accounts')} <small className="muted">({all.filter((d: any) => sel.has(d.id)).length} of {all.length} · {money(total)})</small></h4>
+          {all.length === 0 ? <p className="muted small">No accounts on this file.</p> : <table className="table compact"><thead><tr><th /><th>Creditor</th><th>Type</th><th className="num">Current Debt Amount</th><th className="num">Current Payment</th><th>Whose Debt</th><th>Status</th></tr></thead>
+            <tbody>{all.map((d: any) => <tr key={d.id} className={sel.has(d.id) ? '' : 'muted'}>
+              <td><input type="checkbox" aria-label={`Enroll ${d.creditor_name}`} checked={sel.has(d.id)} disabled={!canPick(d) || lockedIn(d)} onChange={(x) => toggle(d.id, x.target.checked)} /></td>
+              <td>{d.creditor_name}</td><td>{label(d.kind)}</td><td className="num">{money(Number(d.current_balance_minor))}</td>
+              <td className="num">{d.monthly_payment_minor != null ? money(Number(d.monthly_payment_minor)) : '—'}</td><td>{WHOSE[d.whose_debt] ?? 'Applicant'}</td><td><Badge tone={debtTone(d.status)}>{label(d.status)}</Badge></td></tr>)}</tbody></table>}
+          {acct && <div className="row"><button className="btn btn-gold" onClick={() => run(async () => { await api(`/crm/enrollments/${e.id}/debts`, { method: 'PUT', body: { debt_ids: [...sel] } }); setAcct(null); }, 'Enrolled accounts updated')}>Save enrolled accounts</button>
+            <button className="btn btn-ghost" onClick={() => setAcct(null)}>Cancel</button></div>}
+        </>; })()}
       <h4>{T('payment_schedule', 'Payment Schedule')}</h4>
       <table className="table compact"><thead><tr><th>#</th><th>Date</th><th className="num">Amount</th><th>Status</th>{can('finance.post') && e.status === 'active' && <th>Record</th>}</tr></thead>
         <tbody>{deps.map((x) => <tr key={x.id}><td>{x.seq}</td><td>{usDate(x.due_date)}</td><td className="num">{money(Number(x.amount_minor))}</td>

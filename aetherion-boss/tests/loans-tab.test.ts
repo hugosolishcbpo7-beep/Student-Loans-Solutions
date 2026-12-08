@@ -124,6 +124,21 @@ describe('Loans tab', () => {
     expect((await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', term_months: 2, first_deposit_date: today, monthly_deposit_minor: 100, fee_bp: 0, custom_amounts: [1] })).status).toBe(400);
   });
 
+  it('Enrolled accounts: an open enrollment adds and removes accounts; the enrolled total follows', async () => {
+    const lead = await newLead();
+    const a = (await admin.post(`/api/crm/clients/${lead}/debts`).send({ kind: 'credit_card', creditor_name: 'TEST BANK A', current_balance_minor: 100_000 }).expect(201)).body;
+    const b2 = (await admin.post(`/api/crm/clients/${lead}/debts`).send({ kind: 'credit_card', creditor_name: 'TEST BANK B', current_balance_minor: 50_000 }).expect(201)).body;
+    const today = new Date().toISOString().slice(0, 10);
+    const e = (await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'debt_settlement', term_months: 6, first_deposit_date: today, monthly_deposit_minor: 30_000, fee_bp: 2000,
+      debt_ids: [a.id], affordability_override_reason: 'synthetic test enrollment' }).expect(201)).body;
+    expect(Number(e.enrolled_debt_minor)).toBe(100_000);
+    const r = (await staff.put(`/api/crm/enrollments/${e.id}/debts`).send({ debt_ids: [b2.id] }).expect(200)).body;
+    expect(Number(r.enrolled_debt_minor)).toBe(50_000);
+    const debts = (await admin.get(`/api/crm/clients/${lead}/file`).expect(200)).body.debts;
+    expect(Object.fromEntries(debts.map((d: any) => [d.creditor_name, d.status]))).toEqual({ 'TEST BANK A': 'pending_review', 'TEST BANK B': 'enrolled' });
+    await staff.put(`/api/crm/enrollments/${e.id}/debts`).send({ debt_ids: [crypto.randomUUID()] }).expect(400);
+  });
+
   it('Base plans: only the super admin edits them (1 payment allowed); an enrollment can use a student-loan plan', async () => {
     const plans = { plans: [{ key: 'sl_paid_in_full_test', name: 'Student Loans — Paid in Full (TEST)', program: 'student_loan', term_months: 1, fee_pct: 0, active: true },
       { key: 'mca_6_months_test', name: 'MCA Debt Resolution — 6 Months (TEST)', program: 'mca_debt_resolution', term_months: 6, fee_pct: 20, active: true }], custodial_accounts: ['NMI (TEST)'] };

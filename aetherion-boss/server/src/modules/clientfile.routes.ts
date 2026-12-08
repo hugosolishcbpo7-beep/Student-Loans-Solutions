@@ -434,6 +434,35 @@ clientFileRouter.patch('/crm/enrollments/:eid', requirePerm('crm.write'), ah(asy
   }));
 }));
 
+/** Enrolled accounts of an open enrollment (owner request 2026-12-07: see every account and choose which are enrolled):
+ *  ticked accounts pending review are enrolled, unticked enrolled accounts go back to pending review. Accounts in
+ *  negotiation or settled, or with settlement offers, stay enrolled. The enrolled total is recalculated. */
+clientFileRouter.put('/crm/enrollments/:eid/debts', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const b = z.object({ debt_ids: z.array(uuid).max(200) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    if (!['draft', 'active', 'paused'].includes(e.status)) throw conflict(`A ${e.status} enrollment cannot change`);
+    const debts = (await db.query(`SELECT d.*, EXISTS (SELECT 1 FROM settlement_offers o WHERE o.debt_id = d.id) has_offers FROM client_debts d WHERE d.lead_id = $1 FOR UPDATE OF d`, [e.lead_id])).rows;
+    const want = new Set(b.debt_ids);
+    for (const id of want) if (!debts.some((d) => d.id === id)) throw badRequest('Every account must belong to this client');
+    const add = debts.filter((d) => want.has(d.id) && d.status === 'pending_review');
+    const cannot = debts.filter((d) => want.has(d.id) && !['pending_review', 'enrolled', 'in_negotiation', 'settled'].includes(d.status));
+    if (cannot.length) throw conflict(`These accounts cannot be enrolled (${cannot.map((d) => `${d.creditor_name}: ${d.status.replace(/_/g, ' ')}`).join(', ')})`);
+    const drop = debts.filter((d) => !want.has(d.id) && d.status === 'enrolled' && !d.has_offers);
+    const locked = debts.filter((d) => !want.has(d.id) && (['in_negotiation', 'settled'].includes(d.status) || (d.status === 'enrolled' && d.has_offers)));
+    if (locked.length) throw conflict(`These accounts are in negotiation or settled and stay enrolled (${locked.map((d) => d.creditor_name).join(', ')})`);
+    if (add.length) await db.query(`UPDATE client_debts SET status = 'enrolled', enrolled_balance_minor = current_balance_minor, updated_at = now() WHERE id = ANY($1::uuid[])`, [add.map((d) => d.id)]);
+    if (drop.length) await db.query(`UPDATE client_debts SET status = 'pending_review', enrolled_balance_minor = NULL, updated_at = now() WHERE id = ANY($1::uuid[])`, [drop.map((d) => d.id)]);
+    const total = Number((await db.query(`SELECT coalesce(sum(coalesce(enrolled_balance_minor, current_balance_minor)), 0)::bigint n FROM client_debts WHERE lead_id = $1 AND status IN ('enrolled','in_negotiation','settled')`, [e.lead_id])).rows[0].n);
+    const r = (await db.query(`UPDATE program_enrollments SET enrolled_debt_minor = $2 WHERE id = $1 RETURNING *`, [eid, total])).rows[0];
+    await activity(db, p, e.lead_id, 'enrollment', `Enrolled accounts updated: ${add.length} added${add.length ? ` (${add.map((d) => d.creditor_name).join(', ')})` : ''}, ${drop.length} removed${drop.length ? ` (${drop.map((d) => d.creditor_name).join(', ')})` : ''}; enrolled total ${fmt(total)}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.debts_updated', targetType: 'program_enrollment', targetId: eid, detail: { added: add.map((d) => d.id), removed: drop.map((d) => d.id) } });
+    return r;
+  }));
+}));
+
 /** Save the values of the fields the super admin created on the Enrollment tab. An empty value clears the field. */
 clientFileRouter.put('/crm/enrollments/:eid/custom', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const eid = uuid.parse(req.params.eid);
