@@ -74,6 +74,21 @@ describe('MCA Financing — Elite Minds Capital Business Funding Application', (
     expect((await admin.get(`/api/crm/clients/${viaCampaign}/agreement-data`).expect(200)).body.template.name).toBe('Elite Minds Capital — Business Funding Application');
   });
 
+  it('Agreement Info ⚙ Customize: sections with "show for" file types, renamed / hidden built-in parts — super admin only', async () => {
+    const cur = (await owner.get('/api/designer/effective/layout/service_info').expect(200)).body.effective ?? { sections: [] };
+    const doc = { sections: [...(cur.sections ?? []).filter((s: any) => s.id !== 'cosigner_test'), { id: 'cosigner_test', title: 'Co-signer (TEST)', columns: 2, file_types: ['mca_financing', 'debt_settlement'],
+      fields: [{ key: 'cosigner_name_test', label: 'Co-signer name', type: 'text' }] }], list_columns: cur.list_columns ?? [] };
+    expect((await admin.post('/api/designer/configs').send({ kind: 'layout', key: 'service_info', scope_level: 'tenant', document: doc })).status).toBe(403);
+    expect((await publishConfig(owner, 'layout', 'service_info', doc, true)).publish.status).toBe(200);
+    const eff = (await admin.get('/api/designer/effective/layout/service_info').expect(200)).body.effective;
+    expect(eff.sections.find((s: any) => s.id === 'cosigner_test')).toMatchObject({ title: 'Co-signer (TEST)', file_types: ['mca_financing', 'debt_settlement'] });
+    const grid = { columns: [], titles: { sec_s2: 'Federal loans (TEST)', f_alternate_phone: 'Second phone (TEST)' }, options: { hidden_sections: ['references'], hidden_fields: ['fsa_username'], types_s2: ['student_loan'] } };
+    expect((await publishConfig(owner, 'grid', 'service_info', grid, true)).publish.status).toBe(200);
+    expect((await admin.get('/api/designer/effective/grid/service_info').expect(200)).body.effective).toMatchObject(grid);
+    const c: pg.Client = await ownerClient();
+    try { await c.query(`UPDATE config_documents SET status = 'archived' WHERE kind = 'grid' AND key = 'service_info' AND status = 'published' AND tenant_id = $1`, [ctx.holdingsId]); } finally { await c.end(); }
+  });
+
   it('only the super admin changes what a template is used for', async () => {
     const t = (await owner.get('/api/agreements/templates').expect(200)).body.find((x: any) => x.key === MCA_APP_KEY && x.status === 'approved');
     expect(t).toMatchObject({ file_types: ['mca_financing'] });

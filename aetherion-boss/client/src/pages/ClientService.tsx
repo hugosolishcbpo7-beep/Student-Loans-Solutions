@@ -7,6 +7,8 @@ import { CustomTab } from '../components/ClientTabs';
 import { useApp } from '../state';
 import { Badge, Empty, ErrorNote, Field, useLoad } from '../components/ui';
 import { useLayout, CustomFieldsForm, changedCustom } from '../components/CustomFields';
+import { AgreementInfoEditor, builtinView } from '../components/AgreementInfoEditor';
+import { useGrid } from '../components/GridSettings';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 export const US_STATES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'PR', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'];
@@ -171,7 +173,9 @@ const TEXT_KEYS = ['alternate_phone', 'new_program', 'estimated_term', 'loan_sta
 export function ServiceInfo({ leadId, run, onSaved, fileType }: { leadId: string; run: Run; onSaved?: () => void; fileType?: string }) {
   const { can } = useApp(); const d = useLoad(() => api(`/crm/clients/${leadId}/service-info`), [leadId]);
   const [f, setF] = useState<any>(null); const [errs, setErrs] = useState<Record<string, string>>({});
-  const layout = useLayout('service_info');
+  const [lv, setLv] = useState(0); const [layout, setLayout] = useState<any>(null);
+  useEffect(() => { let live = true; api<any>('/designer/effective/layout/service_info').then((r) => { if (live) setLayout(r.effective?.sections?.length ? r.effective : null); }).catch(() => { if (live) setLayout(null); }); return () => { live = false; }; }, [lv]);
+  const sg = useGrid('service_info'); const bv = builtinView(sg.doc, fileType); const [aiEdit, setAiEdit] = useState(false);
   // sections made for one kind of file (e.g. the MCA application for MCA Financing) show only on those files
   const shown = layout ? { ...layout, sections: layout.sections.filter((s: any) => !s.file_types?.length || (fileType && s.file_types.includes(fileType))) } : null;
   const [dirty, setDirty] = useState(false);   // while editing, live updates from other users do not overwrite the form
@@ -189,8 +193,9 @@ export function ServiceInfo({ leadId, run, onSaved, fileType }: { leadId: string
   if (!f) return <div className="slf-pane"><p className="muted">Loading…</p></div>;
   const ro = !can('crm.write');
   const set = (k: string) => (e: any) => { setF({ ...f, [k]: e.target.value }); setDirty(true); };
-  const inp = (k: string, label: string, props: any = {}) => <Field label={label} hint={errs[k]}><input aria-label={label} disabled={ro} value={f[k] ?? ''} onChange={set(k)} {...props} /></Field>;
-  const sel = (k: string, label: string, opts: [string, string][]) => <Field label={label} hint={errs[k]}><select aria-label={label} disabled={ro} value={f[k] ?? ''} onChange={set(k)}><option value="">— select —</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Field>;
+  // built-in fields as the super admin set them (renamed or hidden: ⚙ Customize)
+  const inp = (k: string, label: string, props: any = {}) => (!bv.field(k) ? null : <Field label={bv.label(k, label)} hint={errs[k]}><input aria-label={bv.label(k, label)} disabled={ro} value={f[k] ?? ''} onChange={set(k)} {...props} /></Field>);
+  const sel = (k: string, label: string, opts: [string, string][]) => (!bv.field(k) ? null : <Field label={bv.label(k, label)} hint={errs[k]}><select aria-label={bv.label(k, label)} disabled={ro} value={f[k] ?? ''} onChange={set(k)}><option value="">— select —</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Field>);
   const genDrafts = () => {
     const n = Number(window.prompt('Number of monthly drafts (1–24):', '3')); if (!Number.isInteger(n) || n < 1 || n > 24) return;
     const start = window.prompt('First draft date (YYYY-MM-DD):', new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)); if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return;
@@ -217,29 +222,31 @@ export function ServiceInfo({ leadId, run, onSaved, fileType }: { leadId: string
     try { const out = await api(`/crm/clients/${leadId}/service-info`, { method: 'PUT', body: b }); d.setData(out); setDirty(false); onSaved?.(); } catch (e) { setErrs(fieldErrs(e)); throw e; }
   }, 'Agreement information saved');
   return <div className="slf-pane service-info">
-    <p className="slf-hint">Everything the Student Loans Solutions Service Agreement needs. Name, address, phone, email, SSN and date of birth come from the profile on the left; the payment card from the Credit Cards tab. Generate the agreement from the Docs tab.</p>
-    <fieldset className="custom-section"><legend>Section 1 · Client information</legend><div className="form-grid">{inp('alternate_phone', 'Alternate phone', { type: 'tel' })}</div></fieldset>
-    <fieldset className="custom-section"><legend>Section 2 · Estimated summary of current federal student loans</legend><div className="form-grid">
+    <div className="row between wrap"><p className="slf-hint">Everything the agreements need. Name, address, phone, email, SSN and date of birth come from the profile on the left; the payment card from the Credit Cards tab. Generate the agreement from the Docs tab.</p>
+      {can('designer.write') && <button className="btn sm btn-ghost" onClick={() => setAiEdit(true)} title="Add, rename, reorder and delete sections and fields — for everyone">⚙ Customize</button>}</div>
+    {aiEdit && <AgreementInfoEditor layout={layout} grid={sg.doc} onClose={() => setAiEdit(false)} onSaved={() => { setAiEdit(false); setLv((x) => x + 1); sg.reload(); }} />}
+    {bv.section('s1') && <fieldset className="custom-section"><legend>{bv.title('s1', 'Section 1 · Client information')}</legend><div className="form-grid">{inp('alternate_phone', 'Alternate phone', { type: 'tel' })}</div></fieldset>}
+    {bv.section('s2') && <fieldset className="custom-section"><legend>{bv.title('s2', 'Section 2 · Estimated summary of current federal student loans')}</legend><div className="form-grid">
       {inp('new_program', 'New program', { placeholder: 'e.g. IDR, PSLF, Consolidation' })}{inp('estimated_term', 'Estimated term', { placeholder: 'e.g. 20 years' })}
       {inp('estimated_new_payment_minor', 'Estimated new loan payment ($)', { inputMode: 'decimal' })}{inp('estimated_total_balance_minor', 'Estimated total federal loan balance ($)', { inputMode: 'decimal', placeholder: 'blank = sum of federal loans on file' })}
       {inp('loan_status', 'Loan status', { placeholder: 'e.g. In repayment' })}{inp('number_of_loans', 'Number of loans', { type: 'number', min: 0, placeholder: 'blank = count on file' })}
-    </div></fieldset>
-    <fieldset className="custom-section"><legend>Section 3 · Required paperwork information</legend><div className="form-grid">
-      <Field label="Driver's license / ID number" hint={errs.id_number ?? (d.data.id_number_masked ? `On file: ${d.data.id_number_masked} — type to replace` : 'Stored encrypted')}><input aria-label="ID number" disabled={ro} autoComplete="off" value={f.id_number} onChange={set('id_number')} /></Field>
-      <Field label="ID state" hint={errs.id_state}><select aria-label="ID state" disabled={ro} value={f.id_state ?? ''} onChange={set('id_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+    </div></fieldset>}
+    {bv.section('s3') && <fieldset className="custom-section"><legend>{bv.title('s3', 'Section 3 · Required paperwork information')}</legend><div className="form-grid">
+      {bv.field('id_number') && <Field label={bv.label('id_number', "Driver's license / ID number")} hint={errs.id_number ?? (d.data.id_number_masked ? `On file: ${d.data.id_number_masked} — type to replace` : 'Stored encrypted')}><input aria-label="ID number" disabled={ro} autoComplete="off" value={f.id_number} onChange={set('id_number')} /></Field>}
+      {bv.field('id_state') && <Field label={bv.label('id_state', 'ID state')} hint={errs.id_state}><select aria-label="ID state" disabled={ro} value={f.id_state ?? ''} onChange={set('id_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>}
       {inp('fsa_username', 'FSA username', { autoComplete: 'off' })}
-      <Field label="FSA password" hint={errs.fsa_password ?? (d.data.fsa_password_set ? 'On file (encrypted) — type to replace' : 'Stored encrypted; printed on the signed agreement')}>
+      {bv.field('fsa_password') && <Field label={bv.label('fsa_password', 'FSA password')} hint={errs.fsa_password ?? (d.data.fsa_password_set ? 'On file (encrypted) — type to replace' : 'Stored encrypted; printed on the signed agreement')}>
         <span className="row"><input aria-label="FSA password" type="password" autoComplete="new-password" disabled={ro} value={f.fsa_password ?? ''} onChange={set('fsa_password')} />
-          {d.data.fsa_password_set && can('crm.pii') && <button type="button" className="btn sm btn-ghost" onClick={() => { const reason = window.prompt('Reason for viewing the FSA password (recorded in the audit log):'); if (reason) run(async () => { const r = await api(`/crm/clients/${leadId}/service-info/reveal-fsa`, { body: { reason } }); window.alert(`FSA password: ${r.fsa_password}`); }); }}>Reveal</button>}</span></Field>
+          {d.data.fsa_password_set && can('crm.pii') && <button type="button" className="btn sm btn-ghost" onClick={() => { const reason = window.prompt('Reason for viewing the FSA password (recorded in the audit log):'); if (reason) run(async () => { const r = await api(`/crm/clients/${leadId}/service-info/reveal-fsa`, { body: { reason } }); window.alert(`FSA password: ${r.fsa_password}`); }); }}>Reveal</button>}</span></Field>}
       {inp('employer_name', 'Employer name')}{inp('employer_address', 'Employer street address')}{inp('employer_phone', 'Employer phone', { type: 'tel' })}
       {sel('income_documentation', 'Form of documented income', INCOME_DOC)}{sel('pslf_candidate', 'PSLF candidate', [['yes', 'Yes'], ['no', 'No']])}
-    </div><small className="muted">The FSA password is provided by the client under the Limited Power of Attorney; it is encrypted and every view is logged.</small></fieldset>
-    <HouseholdFields f={f} set={set} inp={inp} sel={sel} ro={ro} errs={errs} />
-    <fieldset className="custom-section"><legend>References · two people at different addresses, no PO Boxes, not living with the client, inside the U.S.</legend><div className="form-grid">
+    </div><small className="muted">The FSA password is provided by the client under the Limited Power of Attorney; it is encrypted and every view is logged.</small></fieldset>}
+    {bv.section('household') && <HouseholdFields f={f} set={set} inp={inp} sel={sel} ro={ro} errs={errs} title={bv.title('household', 'Household & taxes (Student Loan Calculator)')} showState={bv.field('residence_state')} stateLabel={bv.label('residence_state', 'State of residence')} />}
+    {bv.section('references') && <fieldset className="custom-section"><legend>{bv.title('references', 'References · two people at different addresses, no PO Boxes, not living with the client, inside the U.S.')}</legend><div className="form-grid">
       {inp('ref1_name', 'Reference 1 full name')}{inp('ref1_phone', 'Reference 1 phone', { type: 'tel' })}{inp('ref1_address', 'Reference 1 permanent address')}{inp('ref1_relationship', 'Reference 1 relationship')}
       {inp('ref2_name', 'Reference 2 full name')}{inp('ref2_phone', 'Reference 2 phone', { type: 'tel' })}{inp('ref2_address', 'Reference 2 permanent address')}{inp('ref2_relationship', 'Reference 2 relationship')}
-    </div></fieldset>
-    <fieldset className="custom-section"><legend>Exhibit A · fees and draft schedule</legend>
+    </div></fieldset>}
+    {bv.section('exhibit_a') && <fieldset className="custom-section"><legend>{bv.title('exhibit_a', 'Exhibit A · fees and draft schedule')}</legend>
       <p className="small muted">When the client has an enrollment plan, the agreement's Draft Schedule is filled from the <b>Enrollment</b> tab (every payment date and amount). The rows below are used only for clients without a plan.</p>
       <div className="form-grid">
       {inp('fee_total_minor', 'Total service fee ($)', { inputMode: 'decimal' })}{inp('monthly_assurance_fee_minor', 'Monthly assurance fee ($)', { inputMode: 'decimal' })}
@@ -253,7 +260,7 @@ export function ServiceInfo({ leadId, run, onSaved, fileType }: { leadId: string
       {!ro && <div className="row"><button className="btn sm" disabled={f.draft_schedule.length >= 24} onClick={() => { setF({ ...f, draft_schedule: [...f.draft_schedule, { date: '', amount: '' }] }); setDirty(true); }}>+ Add draft</button>
         <button className="btn sm" onClick={genDrafts}>Split the fee into monthly drafts…</button>
         <small className="muted">Drafts total ${f.draft_schedule.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0).toFixed(2)}{f.fee_total_minor ? ` of $${Number(f.fee_total_minor).toFixed(2)}` : ''}</small></div>}
-    </fieldset>
+    </fieldset>}
     {shown && shown.sections.length > 0 && <CustomFieldsForm layout={shown} value={f.custom} onChange={(c) => { setF({ ...f, custom: c }); setDirty(true); }} errors={errs} disabled={ro} />}
     {errs._ && <small className="err" role="alert">{errs._}</small>}
     {!ro && <div className="row sticky-actions"><button className="btn btn-gold" onClick={save}>Save agreement information</button></div>}
@@ -261,14 +268,14 @@ export function ServiceInfo({ leadId, run, onSaved, fileType }: { leadId: string
 }
 
 /** How the client files taxes, household and spouse figures — the Student Loan Calculator facts (also on Loan Programs). */
-function HouseholdFields({ f, set, inp, sel, ro, errs }: { f: any; set: (k: string) => (e: any) => void; inp: (k: string, l: string, p?: any) => any; sel: (k: string, l: string, o: [string, string][]) => any; ro: boolean; errs: Record<string, string> }) {
+function HouseholdFields({ f, set, inp, sel, ro, errs, title = 'Household & taxes (Student Loan Calculator)', showState = true, stateLabel = 'State of residence' }: { f: any; set: (k: string) => (e: any) => void; inp: (k: string, l: string, p?: any) => any; sel: (k: string, l: string, o: [string, string][]) => any; ro: boolean; errs: Record<string, string>; title?: string; showState?: boolean; stateLabel?: string }) {
   const joint = f.tax_filing_status === 'married_joint';
-  return <fieldset className="custom-section"><legend>Household &amp; taxes (Student Loan Calculator)</legend><div className="form-grid">
+  return <fieldset className="custom-section"><legend>{title}</legend><div className="form-grid">
     {sel('tax_filing_status', 'Tax filing status', TAX)}{sel('marital_status', 'Marital status', MARITAL)}
     {inp('annual_income_minor', 'Annual adjusted gross income ($)', { inputMode: 'decimal' })}{inp('family_size', 'Family size', { type: 'number', min: 1, max: 30 })}
     {inp('spouse_agi_minor', 'Annual adjusted gross income — spouse ($)', { inputMode: 'decimal', placeholder: joint ? '' : 'used when married filing jointly' })}
     {inp('spouse_federal_debt_minor', 'Spouse federal student loan debt ($)', { inputMode: 'decimal', placeholder: joint ? '' : 'used when married filing jointly' })}
-    <Field label="State of residence" hint={errs.residence_state ?? 'blank = the state on the client\'s address'}><select aria-label="State of residence" disabled={ro} value={f.residence_state ?? ''} onChange={set('residence_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+    {showState && <Field label={stateLabel} hint={errs.residence_state ?? 'blank = the state on the client\'s address'}><select aria-label="State of residence" disabled={ro} value={f.residence_state ?? ''} onChange={set('residence_state')}><option value="">—</option>{US_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>}
   </div></fieldset>;
 }
 
