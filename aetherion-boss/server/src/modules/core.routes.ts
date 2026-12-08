@@ -100,6 +100,19 @@ coreRouter.put('/auth/email-signature', authenticate(), ah(async (req, res) => {
   res.json(await withPlatform(async (db) => (await db.query(`INSERT INTO user_signatures (user_id, email_signature) VALUES ($1, $2)
     ON CONFLICT (user_id) DO UPDATE SET email_signature = EXCLUDED.email_signature RETURNING email_signature`, [p.userId, b.email_signature || null])).rows[0]));
 }));
+/** Notification bell: the alerts this user has opened or marked as read (own rows only; kept 90 days). */
+coreRouter.get('/auth/notification-reads', authenticate(), ah(async (req, res) => {
+  const p = req.principal!;
+  res.json(await withPlatform(async (db) => (await db.query(`SELECT key FROM notification_reads WHERE user_id = $1`, [p.userId])).rows.map((r) => r.key as string)));
+}));
+coreRouter.post('/auth/notification-reads', authenticate(), ah(async (req, res) => {
+  const p = req.principal!; const b = z.object({ keys: z.array(z.string().min(1).max(300)).min(1).max(200) }).strict().parse(req.body);
+  await withPlatform(async (db) => {
+    await db.query(`INSERT INTO notification_reads (user_id, key) SELECT $1, k FROM unnest($2::text[]) k ON CONFLICT DO NOTHING`, [p.userId, [...new Set(b.keys)]]);
+    await db.query(`DELETE FROM notification_reads WHERE user_id = $1 AND read_at < now() - interval '90 days'`, [p.userId]);
+  });
+  res.json({ ok: true });
+}));
 coreRouter.get('/auth/signature', authenticate(), ah(async (req, res) => {
   const p = req.principal!;
   res.json(await withPlatform(async (db) => (await db.query(`SELECT signature_name, signature_image, initials_image, style, auto_sign, adopted_at, auto_sign_authorized_at, email_signature FROM user_signatures WHERE user_id = $1`, [p.userId])).rows[0] ?? null));
