@@ -132,6 +132,8 @@ export const layoutDoc = z.object({
   sections: z.array(z.object({
     id: key, title: z.string().min(1).max(80), columns: z.union([z.literal(1), z.literal(2)]).default(2),
     fields: z.array(layoutField).max(100),
+    /** show this section only on client files of these file types (e.g. the MCA application for 'mca_financing') */
+    file_types: z.array(z.string().regex(/^[a-z_]{2,40}$/)).max(20).optional(),
   })).min(1).max(20),
   list_columns: z.array(key).max(8).default([]),
 }).superRefine((d, ctx) => {

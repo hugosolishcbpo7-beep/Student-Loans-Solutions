@@ -168,10 +168,12 @@ const INT_KEYS = ['number_of_loans', 'family_size'];
 const TEXT_KEYS = ['alternate_phone', 'new_program', 'estimated_term', 'loan_status', 'id_state', 'fsa_username', 'employer_name', 'employer_address', 'employer_phone',
   'marital_status', 'tax_filing_status', 'income_documentation', 'residence_state', 'ref1_name', 'ref1_phone', 'ref1_address', 'ref1_relationship', 'ref2_name', 'ref2_phone', 'ref2_address', 'ref2_relationship'];
 
-export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run; onSaved?: () => void }) {
+export function ServiceInfo({ leadId, run, onSaved, fileType }: { leadId: string; run: Run; onSaved?: () => void; fileType?: string }) {
   const { can } = useApp(); const d = useLoad(() => api(`/crm/clients/${leadId}/service-info`), [leadId]);
   const [f, setF] = useState<any>(null); const [errs, setErrs] = useState<Record<string, string>>({});
   const layout = useLayout('service_info');
+  // sections made for one kind of file (e.g. the MCA application for MCA Financing) show only on those files
+  const shown = layout ? { ...layout, sections: layout.sections.filter((s: any) => !s.file_types?.length || (fileType && s.file_types.includes(fileType))) } : null;
   const [dirty, setDirty] = useState(false);   // while editing, live updates from other users do not overwrite the form
   useEffect(() => {
     if (!d.data || dirty) return;
@@ -252,7 +254,7 @@ export function ServiceInfo({ leadId, run, onSaved }: { leadId: string; run: Run
         <button className="btn sm" onClick={genDrafts}>Split the fee into monthly drafts…</button>
         <small className="muted">Drafts total ${f.draft_schedule.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0).toFixed(2)}{f.fee_total_minor ? ` of $${Number(f.fee_total_minor).toFixed(2)}` : ''}</small></div>}
     </fieldset>
-    {layout && <CustomFieldsForm layout={layout} value={f.custom} onChange={(c) => { setF({ ...f, custom: c }); setDirty(true); }} errors={errs} disabled={ro} />}
+    {shown && shown.sections.length > 0 && <CustomFieldsForm layout={shown} value={f.custom} onChange={(c) => { setF({ ...f, custom: c }); setDirty(true); }} errors={errs} disabled={ro} />}
     {errs._ && <small className="err" role="alert">{errs._}</small>}
     {!ro && <div className="row sticky-actions"><button className="btn btn-gold" onClick={save}>Save agreement information</button></div>}
   </div>;

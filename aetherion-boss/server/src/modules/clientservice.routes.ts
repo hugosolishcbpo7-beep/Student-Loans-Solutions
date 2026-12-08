@@ -349,12 +349,20 @@ const fmtSsn = (s: string) => { const d = s.replace(/\D/g, ''); return d.length 
 
 /** The template to generate: the one staff chose in the Docs tab (any approved template), or by default the current
  *  Student Loans Solutions Service Agreement. */
-async function currentTemplate(db: Db, templateId?: string) {
+async function currentTemplate(db: Db, templateId?: string, leadId?: string) {
   if (templateId) {
     const t = (await db.query(`SELECT * FROM agreement_templates WHERE id = $1`, [templateId])).rows[0];
     if (!t) throw notFound('Agreement template not found');
     if (t.status !== 'approved') throw new AppError(409, 'template_not_approved', 'Only approved templates can be used');
     return t;
+  }
+  // the document of the client's campaign, else of the client's file type (e.g. MCA Financing → the Business Funding
+  // Application), else the Service Agreement below
+  if (leadId) {
+    const l = (await db.query(`SELECT file_type, campaign_id FROM leads WHERE id = $1`, [leadId])).rows[0];
+    const t = l && (await db.query(`SELECT * FROM agreement_templates WHERE status = 'approved' AND (($1::uuid IS NOT NULL AND $1::uuid = ANY(campaign_ids)) OR $2 = ANY(file_types))
+      ORDER BY ($1::uuid IS NOT NULL AND $1::uuid = ANY(campaign_ids)) DESC, created_at DESC LIMIT 1`, [l.campaign_id, l.file_type])).rows[0];
+    if (t) return t;
   }
   const t = (await db.query(`SELECT * FROM agreement_templates WHERE key = $1 AND status = 'approved' ORDER BY version DESC LIMIT 1`, [SLF_TEMPLATE_KEY])).rows[0]
     ?? (await db.query(`SELECT * FROM agreement_templates WHERE status = 'approved' AND doc_type = 'service_agreement' ORDER BY created_at DESC LIMIT 1`)).rows[0];
@@ -379,12 +387,19 @@ export async function agreementFieldCatalog(db: Db, tenantId: string) {
     { key: 'bank_account_type', label: 'Bank account type (checking/savings)', type: 'text', sensitive: false }, { key: 'bank_routing_number', label: 'Bank routing number', type: 'text', sensitive: false },
     { key: 'bank_account_number', label: 'Bank account number', type: 'account', sensitive: true },
   ].map((f) => ({ ...f, group: 'Bank account' }));
+  // the client's home address in separate boxes (MCA application owner 1), and the entity-type checkboxes ("X")
+  const address = [
+    { key: 'client_street', label: 'Client street address', type: 'text', sensitive: false }, { key: 'client_city', label: 'Client city', type: 'text', sensitive: false },
+    { key: 'client_state', label: 'Client state', type: 'text', sensitive: false }, { key: 'client_zip', label: 'Client ZIP', type: 'text', sensitive: false },
+  ].map((f) => ({ ...f, group: 'Client' }));
+  const entity = [['llc', 'LLC'], ['corp', 'Corporation'], ['partner', 'Partnership'], ['soleprop', 'Sole proprietor'], ['other', 'Other']]
+    .map(([k, n]) => ({ key: `mca_entity_${k}`, label: `Entity type is ${n} (X)`, type: 'text', sensitive: false, group: 'MCA application' }));
   const custom: (typeof base[number] & { custom?: boolean; section?: string })[] = [];
   for (const [mod, title] of [['leads', 'Custom — client'], ['service_info', 'Custom — agreement info']] as const) {
     const lay = await getLayout(db, tenantId, mod);
     for (const s of lay?.sections ?? []) for (const f of s.fields) custom.push({ key: `cf_${mod}_${f.key}`, label: f.label, type: 'text', sensitive: false, group: title, custom: true, section: s.title });
   }
-  return [...base, ...extra, ...bank, ...custom];
+  return [...base, ...extra, ...bank, ...address, ...entity, ...custom];
 }
 
 /** Every agreement field the CRM can supply. `full` decrypts SSN, ID number and card number (packet creation only).
@@ -435,9 +450,18 @@ export async function agreementValues(db: Db, leadId: string, full: boolean, sig
     const lay = await getLayout(db, l.tenant_id, mod);
     for (const f of lay ? layoutFields(lay) : []) {
       const x = (data ?? {})[f.key];
-      v[`cf_${mod}_${f.key}`] = x == null || x === '' ? '' : Array.isArray(x) ? x.join(', ') : typeof x === 'boolean' ? (x ? 'Yes' : 'No') : String(x);
+      // MCA application fields print money as $25,000.00 and percentages as 51%
+      const mca = f.key.startsWith('mca_') && x != null && x !== '' && Number.isFinite(Number(x));
+      v[`cf_${mod}_${f.key}`] = x == null || x === '' ? '' : Array.isArray(x) ? x.join(', ') : typeof x === 'boolean' ? (x ? 'Yes' : 'No')
+        : mca && f.type === 'currency' ? `$${Number(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : mca && f.type === 'percentage' ? `${Number(x)}%` : String(x);
     }
   }
+  // MCA Financing application: the client's home address in separate boxes, and an "X" in the entity-type box chosen
+  v.client_street = [l.address_line1, l.address_line2].filter(Boolean).join(', ');
+  v.client_city = l.city ?? ''; v.client_state = l.state ?? ''; v.client_zip = l.postal_code ?? '';
+  const entity = String((si.custom ?? {}).mca_entity_type ?? '');
+  for (const [k, name] of [['llc', 'LLC'], ['corp', 'Corporation'], ['partner', 'Partnership'], ['soleprop', 'Sole proprietor'], ['other', 'Other']] as const) v[`mca_entity_${k}`] = entity === name ? 'X' : '';
   // The agreement's draft schedule: the client's enrollment plan payments (Enrollment tab: every date and amount, kept
   // current when they are changed or rescheduled); without a plan, the draft rows entered under Agreement Info.
   const planned = (await db.query(`SELECT to_char(d.due_date, 'YYYY-MM-DD') date, d.amount_minor FROM program_deposits d JOIN program_enrollments e ON e.id = d.enrollment_id
@@ -463,7 +487,7 @@ clientServiceRouter.get('/crm/clients/:id/agreement-data', requirePerm('crm.read
   const id = uuid.parse(req.params.id);
   const tid = req.query.template_id ? uuid.parse(req.query.template_id) : undefined;
   res.json(await withTenant(P(req).tenantId!, async (db) => {
-    const t = await currentTemplate(db, tid); const def = t.definition as TemplateDef;
+    const t = await currentTemplate(db, tid, id); const def = t.definition as TemplateDef;
     // users allowed to see full identifiers (crm.pii) see the values exactly as the agreement prints them (in full)
     const { values, drafts } = await agreementValues(db, id, hasPerm(P(req).permissions, 'crm.pii'), P(req).displayName);
     const vals = Object.fromEntries(Object.entries(values).filter(([k]) => def.merge_fields.some((f) => f.key === k)));
@@ -485,7 +509,7 @@ clientServiceRouter.post('/crm/clients/:id/agreement', requirePerm('agreements.s
   const b = z.object({ send: z.boolean().default(true), template_id: uuid.optional() }).strict().parse(req.body ?? {});
   const base = publicBaseUrl(req);
   const r = await withTenant(p.tenantId!, async (db) => {
-    const t = await currentTemplate(db, b.template_id); const def = t.definition as TemplateDef;
+    const t = await currentTemplate(db, b.template_id, id); const def = t.definition as TemplateDef;
     const { lead, name, values, drafts } = await agreementValues(db, id, true, p.displayName);
     const vals = Object.fromEntries(Object.entries(values).filter(([k, v]) => v && def.merge_fields.some((f) => f.key === k)));
     const ready = readiness(def, vals, drafts);

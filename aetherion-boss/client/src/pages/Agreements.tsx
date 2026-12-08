@@ -6,6 +6,25 @@ import { useSearchParams } from 'react-router-dom';
 import { agreementTone, deliveryText } from '../agreementStatus';
 
 const TemplateBuilder = lazy(() => import('./TemplateBuilder'));
+const FILE_TYPE_LABEL: Record<string, string> = { general: 'General', student_loan: 'Student Loan', debt_settlement: 'Debt Settlement', mca_financing: 'MCA Financing',
+  mca_debt_resolution: 'MCA Debt Resolution', auto_refinance: 'Auto Refinance', medical_bills: 'Medical Bills', personal_loan: 'Personal Loan', debt_validation: 'Debt Validation' };
+
+/** "Used for" (super admin): the client file types and campaigns whose Docs tab uses this template by default. A client's
+ *  campaign wins over its file type; with no match the Service Agreement is used, and staff can always pick another. */
+function UsageEditor({ t, campaigns, onClose, onSaved }: { t: any; campaigns: any[]; onClose: () => void; onSaved: () => void }) {
+  const [ft, setFt] = useState<string[]>(t.file_types ?? []); const [cs, setCs] = useState<string[]>(t.campaign_ids ?? []);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<unknown>(null);
+  const flip = (list: string[], set: (v: string[]) => void, v: string, on: boolean) => set(on ? [...list, v] : list.filter((x) => x !== v));
+  const save = async () => { setBusy(true); setErr(null); try { await api(`/agreements/templates/${t.id}/usage`, { method: 'PUT', body: { file_types: ft, campaign_ids: cs } }); onSaved(); } catch (e) { setErr(e); } finally { setBusy(false); } };
+  return <div className="pdf-modal tabs-editor" role="dialog" aria-modal="true" aria-label={`Used for — ${t.name}`}>
+    <div className="row between wrap"><b>Used for — {t.name} v{t.version}</b><span className="row"><button className="btn btn-gold" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button><button className="btn" onClick={onClose}>Close</button></span></div>
+    <p className="small muted">The Docs tab of a client in one of these campaigns, or with one of these file types, uses this document by default. Staff can still choose another approved document.</p>
+    <ErrorNote error={err} />
+    <h4>File types</h4><div className="row wrap">{Object.entries(FILE_TYPE_LABEL).map(([k, l]) => <label key={k} className="check"><input type="checkbox" checked={ft.includes(k)} onChange={(e) => flip(ft, setFt, k, e.target.checked)} /> {l}</label>)}</div>
+    <h4>Campaigns</h4>{campaigns.length === 0 ? <p className="muted small">No campaigns yet (E-Marketing → Campaigns).</p>
+      : <div className="row wrap">{campaigns.map((c: any) => <label key={c.id} className="check"><input type="checkbox" checked={cs.includes(c.id)} onChange={(e) => flip(cs, setCs, c.id, e.target.checked)} /> {c.name}{c.business_name ? <small className="muted"> · {c.business_name}</small> : null}</label>)}</div>}
+  </div>;
+}
 const LANG: Record<string, string> = { en: 'English', es: 'Español' };
 
 const GROUPS: [string, (k: string) => boolean][] = [
@@ -42,12 +61,17 @@ export default function Agreements() {
   const building = params.get('builder');
   const setBuilding = (id: string | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('builder', id); else n.delete('builder'); return n; });
   const [uploading, setUploading] = useState(false); const [showRetired, setShowRetired] = useState(false);
+  // "Used for": which client file types and campaigns use a template by default in their Docs tab
+  const campaigns = useLoad<any[]>(() => api<any[]>('/marketing/campaigns').catch(() => []));
+  const campaignName = (id: string) => (campaigns.data ?? []).find((c: any) => c.id === id)?.name ?? 'campaign';
+  const [usage, setUsage] = useState<any>(null);
   const act = async (fn: () => Promise<any>) => { setErr(null); try { await fn(); templates.reload(); } catch (e) { setErr(e); } };
   const newVersion = (t: any) => act(async () => { const n = await api('/agreements/templates', { body: { name: t.name, language: t.language ?? 'en', doc_type: t.doc_type ?? 'service_agreement', from_template_id: t.id } }); setBuilding(n.id); });
   if (building) return <Suspense fallback={<p className="muted">Loading the template builder…</p>}><TemplateBuilder templateId={building} onClose={() => { setBuilding(null); templates.reload(); }} /></Suspense>;
   const visible = (templates.data ?? []).filter((t: any) => showRetired || t.status !== 'retired');
   return (
     <div>
+      {usage && <UsageEditor t={usage} campaigns={campaigns.data ?? []} onClose={() => setUsage(null)} onSaved={() => { setUsage(null); templates.reload(); }} />}
       <PageHeader glyph="agreement" title="Agreement Center" subtitle="Native e-signature: approved templates, frozen packets, one-time links, per-signature consent and a hash-chained audit trail" />
       <ErrorNote error={err} />
       <Panel title="Templates" actions={<span className="row">
@@ -56,7 +80,9 @@ export default function Agreements() {
         <p className="muted small">Upload any PDF (for example the Spanish service agreement), place CRM fields and signatures on its pages, preview it with a client, and approve it. Approved templates appear in every client's Docs tab. Retired versions cannot start new agreements; agreements already created from them keep their original document.</p>
         {uploading && <UploadTemplate templates={templates.data ?? []} onDone={(id) => { setUploading(false); templates.reload(); if (id) setBuilding(id); }} />}
         {visible.length === 0 ? <Empty>No templates.</Empty> : <div className="table-scroll"><table className="table"><thead><tr><th>Template</th><th>Language</th><th>Status</th><th>Signatures</th><th>Fields</th><th>Source SHA-256</th><th>Agreements</th><th /></tr></thead>
-          <tbody>{visible.map((t: any) => <tr key={t.id}><td><b>{t.name}</b><br /><small className="muted">{t.key} · v{t.version}{t.business_name ? ` · ${t.business_name}` : ''}{t.doc_type === 'other' ? ' · other document' : ''}</small></td>
+          <tbody>{visible.map((t: any) => <tr key={t.id}><td><b>{t.name}</b><br /><small className="muted">{t.key} · v{t.version}{t.business_name ? ` · ${t.business_name}` : ''}{t.doc_type === 'other' ? ' · other document' : ''}</small>
+            <br /><small className="muted">Used for: {[...(t.file_types ?? []).map((k: string) => FILE_TYPE_LABEL[k] ?? k), ...(t.campaign_ids ?? []).map((id: string) => campaignName(id))].join(', ') || 'any file (chosen by hand)'}</small>
+            {can('agreements.template') && t.status !== 'retired' && <> <button className="btn-link" onClick={() => setUsage(t)}>change</button></>}</td>
             <td>{LANG[t.language] ?? t.language}</td><td><Badge tone={t.status === 'approved' ? 'ok' : t.status === 'draft' ? 'warn' : 'muted'}>{t.status}</Badge></td>
             <td>{t.signature_points}</td><td>{t.merge_fields}</td><td><code>{t.source_sha256.slice(0, 16)}…</code></td><td>{t.packets}</td>
             <td className="row wrap"><button className="btn sm" onClick={() => showPdf(`/agreements/templates/${t.id}/source.pdf`)}>View PDF</button>

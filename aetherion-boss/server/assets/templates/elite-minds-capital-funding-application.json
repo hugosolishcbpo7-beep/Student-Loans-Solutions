@@ -1,0 +1,907 @@
+{
+  "pages": 2,
+  "page_size": {
+    "w": 612,
+    "h": 792
+  },
+  "signature_points": [
+    {
+      "id": "owner1_signature",
+      "role": "client",
+      "kind": "signature",
+      "required": true,
+      "title": "Owner 1 signature — Authorization and Signatures",
+      "note": null,
+      "signature_at": {
+        "page": 2,
+        "x": 40,
+        "y": 126
+      },
+      "date_at": {
+        "page": 2,
+        "x": 40,
+        "y": 89
+      }
+    }
+  ],
+  "not_signed": [
+    {
+      "id": "owner2_signature",
+      "page": 2,
+      "title": "Owner 2 signature and date",
+      "reason": "Only if there is a second owner: the second owner signs and dates this box separately (one client signs electronically in this application)."
+    }
+  ],
+  "merge_fields": [
+    {
+      "key": "cf_service_info_mca_business_legal_name",
+      "label": "Business legal name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 642,
+          "w": 311
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_dba",
+      "label": "DBA (name customers know)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 367.2,
+          "y": 642,
+          "w": 205
+        }
+      ]
+    },
+    {
+      "key": "mca_entity_llc",
+      "label": "Entity type is LLC (X)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 39.5,
+          "y": 599.5,
+          "w": 10
+        }
+      ]
+    },
+    {
+      "key": "mca_entity_corp",
+      "label": "Entity type is Corporation (X)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 144.5,
+          "y": 599.5,
+          "w": 10
+        }
+      ]
+    },
+    {
+      "key": "mca_entity_partner",
+      "label": "Entity type is Partnership (X)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 249.5,
+          "y": 599.5,
+          "w": 10
+        }
+      ]
+    },
+    {
+      "key": "mca_entity_soleprop",
+      "label": "Entity type is Sole proprietor (X)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 354.5,
+          "y": 599.5,
+          "w": 10
+        }
+      ]
+    },
+    {
+      "key": "mca_entity_other",
+      "label": "Entity type is Other (X)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 459.5,
+          "y": 599.5,
+          "w": 10
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_ein",
+      "label": "EIN (federal tax ID)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 562,
+          "w": 170
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_start_date",
+      "label": "Business start date",
+      "type": "date",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 226.2,
+          "y": 562,
+          "w": 165
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_industry",
+      "label": "Industry / what the business does",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 407.1,
+          "y": 562,
+          "w": 165
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_street",
+      "label": "Business street address",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 520,
+          "w": 250
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_city",
+      "label": "Business city",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 306,
+          "y": 520,
+          "w": 106
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_state",
+      "label": "Business state",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 427.5,
+          "y": 520,
+          "w": 44
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_zip",
+      "label": "Business ZIP",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 487.1,
+          "y": 520,
+          "w": 85
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_phone",
+      "label": "Business phone",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 478,
+          "w": 139
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_business_email",
+      "label": "Business email",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 194.7,
+          "y": 478,
+          "w": 202
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_website",
+      "label": "Website",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 412.3,
+          "y": 478,
+          "w": 160
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_monthly_gross_revenue",
+      "label": "Monthly gross revenue ($)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 386,
+          "w": 165
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_avg_monthly_deposits",
+      "label": "Average monthly bank deposits ($)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 220.9,
+          "y": 386,
+          "w": 165
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_amount_requested",
+      "label": "Amount requested ($)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 401.8,
+          "y": 386,
+          "w": 170
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_use_of_funds",
+      "label": "Use of funds",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 344,
+          "w": 532
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos1_funder",
+      "label": "Position 1: funder name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 240,
+          "w": 202
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos1_balance",
+      "label": "Position 1: approx. balance left ($)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 257.6,
+          "y": 240,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos1_payment",
+      "label": "Position 1: payment ($ daily or weekly)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 422.8,
+          "y": 240,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos2_funder",
+      "label": "Position 2: funder name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 198,
+          "w": 202
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos2_balance",
+      "label": "Position 2: approx. balance left ($)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 257.6,
+          "y": 198,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos2_payment",
+      "label": "Position 2: payment ($ daily or weekly)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 422.8,
+          "y": 198,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos3_funder",
+      "label": "Position 3: funder name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 156,
+          "w": 202
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos3_balance",
+      "label": "Position 3: approx. balance left ($)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 257.6,
+          "y": 156,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_pos3_payment",
+      "label": "Position 3: payment ($ daily or weekly)",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 422.8,
+          "y": 156,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "representative_name",
+      "label": "Designated representative",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 40,
+          "y": 64,
+          "w": 254
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_closer_phone",
+      "label": "Closer phone",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 310,
+          "y": 64,
+          "w": 123
+        }
+      ]
+    },
+    {
+      "key": "agreement_date",
+      "label": "Agreement date",
+      "type": "date",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 1,
+          "x": 449,
+          "y": 64,
+          "w": 123
+        }
+      ]
+    },
+    {
+      "key": "client_full_name",
+      "label": "Client full name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 660,
+          "w": 228
+        },
+        {
+          "page": 2,
+          "x": 192.1,
+          "y": 88.5,
+          "w": 102
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner1_title",
+      "label": "Owner 1 title",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 283.8,
+          "y": 660,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner1_ownership_pct",
+      "label": "Owner 1 ownership %",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 449,
+          "y": 660,
+          "w": 123
+        }
+      ]
+    },
+    {
+      "key": "client_street",
+      "label": "Client street address",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 618,
+          "w": 250
+        }
+      ]
+    },
+    {
+      "key": "client_city",
+      "label": "Client city",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 306,
+          "y": 618,
+          "w": 106
+        }
+      ]
+    },
+    {
+      "key": "client_state",
+      "label": "Client state",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 427.5,
+          "y": 618,
+          "w": 44
+        }
+      ]
+    },
+    {
+      "key": "client_zip",
+      "label": "Client ZIP",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 487.1,
+          "y": 618,
+          "w": 85
+        }
+      ]
+    },
+    {
+      "key": "client_dob",
+      "label": "Client date of birth",
+      "type": "date",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 576,
+          "w": 126
+        }
+      ]
+    },
+    {
+      "key": "client_ssn",
+      "label": "Client SSN",
+      "type": "ssn",
+      "sensitive": true,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 182.2,
+          "y": 576,
+          "w": 116
+        }
+      ]
+    },
+    {
+      "key": "primary_phone",
+      "label": "Primary phone",
+      "type": "phone",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 314,
+          "y": 576,
+          "w": 116
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner1_credit_score",
+      "label": "Owner 1 est. credit score",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 445.8,
+          "y": 576,
+          "w": 126
+        }
+      ]
+    },
+    {
+      "key": "client_email",
+      "label": "Client email",
+      "type": "email",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 534,
+          "w": 532
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_name",
+      "label": "Owner 2 full name",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 442,
+          "w": 228
+        },
+        {
+          "page": 2,
+          "x": 470.1,
+          "y": 88.5,
+          "w": 102
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_title",
+      "label": "Owner 2 title",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 283.8,
+          "y": 442,
+          "w": 149
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_ownership_pct",
+      "label": "Owner 2 ownership %",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 449,
+          "y": 442,
+          "w": 123
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_street",
+      "label": "Owner 2 home street address",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 400,
+          "w": 250
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_city",
+      "label": "Owner 2 city",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 306,
+          "y": 400,
+          "w": 106
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_state",
+      "label": "Owner 2 state",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 427.5,
+          "y": 400,
+          "w": 44
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_zip",
+      "label": "Owner 2 ZIP",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 487.1,
+          "y": 400,
+          "w": 85
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_dob",
+      "label": "Owner 2 date of birth",
+      "type": "date",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 358,
+          "w": 126
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_ssn",
+      "label": "Owner 2 SSN",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 182.2,
+          "y": 358,
+          "w": 116
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_cell",
+      "label": "Owner 2 cell phone",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 314,
+          "y": 358,
+          "w": 116
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_credit_score",
+      "label": "Owner 2 est. credit score",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 445.8,
+          "y": 358,
+          "w": 126
+        }
+      ]
+    },
+    {
+      "key": "cf_service_info_mca_owner2_email",
+      "label": "Owner 2 email",
+      "type": "text",
+      "sensitive": false,
+      "required": false,
+      "placements": [
+        {
+          "page": 2,
+          "x": 40,
+          "y": 316,
+          "w": 532
+        }
+      ]
+    }
+  ],
+  "draft_schedule": [],
+  "excluded_fields": [],
+  "text_edits": []
+}

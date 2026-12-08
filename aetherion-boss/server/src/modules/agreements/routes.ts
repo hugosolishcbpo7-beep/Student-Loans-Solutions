@@ -28,7 +28,7 @@ agreementsRouter.use('/agreements', requireTenant);
 
 agreementsRouter.get('/agreements/templates', requirePerm('agreements.read'), ah(async (req, res) => {
   res.json(await withTenant(req.principal!.tenantId!, async (db) => (await db.query(
-    `SELECT t.id, t.key, t.version, t.name, t.status, t.source_sha256, t.approved_at, t.created_at, t.business_id, b.name business_name, t.disclosures, t.language, t.doc_type, t.origin,
+    `SELECT t.id, t.key, t.version, t.name, t.status, t.source_sha256, t.approved_at, t.created_at, t.business_id, b.name business_name, t.disclosures, t.language, t.doc_type, t.origin, t.file_types, t.campaign_ids,
             jsonb_array_length(t.definition->'signature_points') signature_points, jsonb_array_length(t.definition->'merge_fields') merge_fields,
             (SELECT count(*)::int FROM agreement_packets p WHERE p.template_id = t.id) packets
        FROM agreement_templates t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.key, (t.status = 'approved') DESC, t.version DESC`)).rows));
@@ -54,10 +54,30 @@ agreementsRouter.post('/agreements/templates/:id/approve', requirePerm('agreemen
     if (!d) throw notFound('Draft template not found');
     const def = d.definition as TemplateDef;
     if (!def.signature_points?.some((s) => s.role === 'client' && s.required)) throw new AppError(422, 'no_client_signature', 'Place at least one required client signature before approving');
-    const t = (await db.query(`UPDATE agreement_templates SET status = 'approved', approved_by = $2, approved_at = now() WHERE id = $1 RETURNING *`, [d.id, p.userId])).rows[0];
-    const retired = (await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE key = $1 AND id <> $2 AND status = 'approved' RETURNING version`, [t.key, t.id])).rows.map((r) => r.version);
+    // a new version keeps the "Used for" file types and campaigns of the version it replaces (unless it has its own)
+    const t = (await db.query(`UPDATE agreement_templates SET status = 'approved', approved_by = $2, approved_at = now(),
+        file_types = CASE WHEN file_types = '{}' THEN coalesce((SELECT o.file_types FROM agreement_templates o WHERE o.key = agreement_templates.key AND o.id <> $1 AND o.status = 'approved' ORDER BY o.version DESC LIMIT 1), '{}') ELSE file_types END,
+        campaign_ids = CASE WHEN campaign_ids = '{}' THEN coalesce((SELECT o.campaign_ids FROM agreement_templates o WHERE o.key = agreement_templates.key AND o.id <> $1 AND o.status = 'approved' ORDER BY o.version DESC LIMIT 1), '{}') ELSE campaign_ids END
+      WHERE id = $1 RETURNING *`, [d.id, p.userId])).rows[0];
+    const retired =(await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE key = $1 AND id <> $2 AND status = 'approved' RETURNING version`, [t.key, t.id])).rows.map((r) => r.version);
     await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'agreements.template.approved', targetType: 'agreement_template', targetId: t.id, detail: { key: t.key, version: t.version, retired_versions: retired } });
     return t;
+  }));
+}));
+
+/** "Used for": the client file types and campaigns whose Docs tab uses this template by default (owner request 2026-12-07:
+ *  "each campaign will have their own documents"). Not part of the frozen document, so it can change on approved ones. */
+const FILE_TYPES = ['general', 'student_loan', 'debt_settlement', 'mca_financing', 'mca_debt_resolution', 'auto_refinance', 'medical_bills', 'personal_loan', 'debt_validation'] as const;
+agreementsRouter.put('/agreements/templates/:id/usage', requirePerm('agreements.template'), ah(async (req, res) => {
+  const p = req.principal!;
+  const b = z.object({ file_types: z.array(z.enum(FILE_TYPES)).max(FILE_TYPES.length), campaign_ids: z.array(z.string().uuid()).max(50) }).strict().parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const t = (await db.query(`SELECT id, name, version FROM agreement_templates WHERE id = $1`, [req.params.id])).rows[0];
+    if (!t) throw notFound('Template not found');
+    if (b.campaign_ids.length && (await db.query(`SELECT count(*)::int n FROM campaigns WHERE id = ANY($1::uuid[])`, [b.campaign_ids])).rows[0].n !== new Set(b.campaign_ids).size) throw badRequest('Unknown campaign');
+    const r = (await db.query(`UPDATE agreement_templates SET file_types = $2, campaign_ids = $3::uuid[] WHERE id = $1 RETURNING id, file_types, campaign_ids`, [t.id, [...new Set(b.file_types)], [...new Set(b.campaign_ids)]])).rows[0];
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'agreements.template.usage', targetType: 'agreement_template', targetId: t.id, detail: b });
+    return r;
   }));
 }));
 

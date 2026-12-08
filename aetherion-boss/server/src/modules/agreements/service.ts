@@ -125,6 +125,30 @@ export async function installSlfTemplate(db: Db, tenantId: string, businessId: s
   return { template: cur, installed, retired_versions: retired, deleted_versions: deleted, removed_files: removed };
 }
 
+/** MCA Financing — Elite Minds Capital Business Funding Application (owner's 2-page fillable PDF, 2026-12-07). Its 63
+ *  boxes were read from the PDF's own form fields (exact positions); the stored copy has the boxes flattened into the page
+ *  so filled values print inside them. Used by client files of file type MCA Financing and the Elite Minds Capital
+ *  campaign; fields are collected on Agreement Info (MCA sections) and the client profile (owner 1). */
+export const MCA_APP_KEY = 'emc_business_funding_application';
+export const MCA_APP_NAME = 'Elite Minds Capital — Business Funding Application';
+export function loadMcaApplicationAssets() {
+  const dir = path.join(ROOT, 'server/assets/templates');
+  return { pdf: fs.readFileSync(path.join(dir, 'elite-minds-capital-funding-application.pdf')),
+    definition: JSON.parse(fs.readFileSync(path.join(dir, 'elite-minds-capital-funding-application.json'), 'utf8')) as TemplateDef };
+}
+export async function installMcaApplication(db: Db, tenantId: string, businessId: string, userId: string | null) {
+  const a = loadMcaApplicationAssets();
+  const campaigns = (await db.query(`SELECT id FROM campaigns WHERE tenant_id = $1 AND name = 'Elite Minds Capital'`, [tenantId])).rows.map((r) => r.id as string);
+  let cur = (await db.query(`SELECT * FROM agreement_templates WHERE tenant_id = $1 AND key = $2 AND source_sha256 = $3 AND definition = $4::jsonb AND status = 'approved' ORDER BY version DESC LIMIT 1`,
+    [tenantId, MCA_APP_KEY, sha256(a.pdf), JSON.stringify(a.definition)])).rows[0];
+  const installed = !cur;
+  if (!cur) cur = await importTemplate(db, tenantId, { key: MCA_APP_KEY, name: MCA_APP_NAME, business_id: businessId, pdf: a.pdf, definition: a.definition, disclosures: [], userId, approve: true });
+  // which client files use it: file type MCA Financing and the Elite Minds Capital campaign (the owner can change both)
+  if (installed) await db.query(`UPDATE agreement_templates SET file_types = ARRAY['mca_financing'], campaign_ids = $2::uuid[] WHERE id = $1`, [cur.id, campaigns]);
+  await db.query(`UPDATE agreement_templates SET status = 'retired' WHERE tenant_id = $3 AND key = $1 AND id <> $2 AND status <> 'retired'`, [MCA_APP_KEY, cur.id, tenantId]);
+  return { template: cur, installed };
+}
+
 // ───────────── packets ─────────────
 export const packetInput = z.object({
   template_id: z.string().uuid(),
