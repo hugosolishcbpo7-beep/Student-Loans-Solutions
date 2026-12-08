@@ -395,6 +395,45 @@ clientFileRouter.delete('/crm/budget/:itemId', requirePerm('crm.write'), ah(asyn
 
 // ═════════ Program enrollment & deposit schedule ═════════
 const enrollmentCustom = z.record(z.string().regex(/^x_[a-z0-9_]{1,60}$/), z.string().max(500)).refine((v) => Object.keys(v).length <= 50, 'Too many fields');
+/** Edit plan (owner request 2026-12-07): change an open enrollment's base plan, plan name, program, fee %, custodial
+ *  account and "include in budget" on the spot. Picking a base plan copies its name, program and fee % (each can still be
+ *  set by hand). Payments, their dates and amounts change in "Change dates & amounts"; fees already earned on settled
+ *  debts keep the fee they were earned at. Recorded on the client's timeline and in the audit log. */
+clientFileRouter.patch('/crm/enrollments/:eid', requirePerm('crm.write'), ah(async (req, res) => {
+  const p = P(req); const eid = uuid.parse(req.params.eid);
+  const b = z.object({
+    plan_key: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/).nullable().optional(), plan_name: z.string().trim().min(1).max(120).nullable().optional(),
+    program: z.enum(['debt_settlement', 'student_loan', 'mca_debt_resolution']).optional(), fee_bp: z.number().int().min(0).max(3500).optional(),
+    custodial_account: z.string().trim().min(1).max(80).nullable().optional(), include_in_budget: z.boolean().optional(),
+  }).strict().refine((x) => Object.keys(x).length > 0, 'Nothing to change').parse(req.body);
+  res.json(await withTenant(p.tenantId!, async (db) => {
+    const e = (await db.query(`SELECT * FROM program_enrollments WHERE id = $1 FOR UPDATE`, [eid])).rows[0];
+    if (!e) throw notFound('Enrollment not found');
+    if (!['draft', 'active', 'paused'].includes(e.status)) throw conflict(`A ${e.status} enrollment cannot change`);
+    const sets: Record<string, unknown> = {};
+    if (b.plan_key !== undefined) {
+      if (b.plan_key === null) { sets.plan_key = null; }
+      else {
+        const eff = (await resolveEffective(db, p.tenantId, 'plans', 'enrollment')).effective as { plans?: { key: string; name: string; program: string; fee_pct: number; active?: boolean }[] };
+        const plan = eff.plans?.find((x) => x.key === b.plan_key);
+        if (!plan) throw badRequest('Unknown enrollment plan');
+        Object.assign(sets, { plan_key: plan.key, plan_name: plan.name, program: plan.program, fee_bp: Math.round(plan.fee_pct * 100) });
+      }
+    }
+    if (b.plan_name !== undefined) sets.plan_name = b.plan_name;
+    if (b.program !== undefined) sets.program = b.program;
+    if (b.fee_bp !== undefined) sets.fee_bp = b.fee_bp;
+    if (b.custodial_account !== undefined) sets.custodial_account = b.custodial_account;
+    if (b.include_in_budget !== undefined) sets.include_in_budget = b.include_in_budget;
+    const keys = Object.keys(sets);
+    const r = (await db.query(`UPDATE program_enrollments SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1 RETURNING *`, [eid, ...keys.map((k) => sets[k])])).rows[0];
+    const show = (k: string, v: unknown) => (k === 'fee_bp' ? `fee ${(Number(v) / 100).toFixed(2)}%` : `${k.replace(/_/g, ' ')} ${v ?? '—'}`);
+    await activity(db, p, e.lead_id, 'enrollment', `Enrollment plan edited: ${keys.filter((k) => String(e[k] ?? '') !== String(r[k] ?? '')).map((k) => `${show(k, e[k])} → ${show(k, r[k])}`).join('; ') || 'no change'}`);
+    await audit(db, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'crm.enrollment.edited', targetType: 'program_enrollment', targetId: eid, detail: { fields: keys } });
+    return r;
+  }));
+}));
+
 /** Save the values of the fields the super admin created on the Enrollment tab. An empty value clears the field. */
 clientFileRouter.put('/crm/enrollments/:eid/custom', requirePerm('crm.write'), ah(async (req, res) => {
   const p = P(req); const eid = uuid.parse(req.params.eid);

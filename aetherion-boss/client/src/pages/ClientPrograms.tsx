@@ -284,7 +284,9 @@ function PlansEditor({ doc, onClose, onSaved }: { doc: any; onClose: () => void;
   const upd = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= rows.length) return; const n = [...rows]; [n[i], n[j]] = [n[j], n[i]]; setRows(n); };
   const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'p_$1').slice(0, 50) || 'plan';
-  const add = (program: string) => setRows([...rows, { key: '', name: '', program, term_months: program === 'student_loan' ? '1' : '24', fee_pct: program === 'student_loan' ? '0' : '20', description: '', active: true }]);
+  // a new plan goes to the top of the list, with its name box ready to type in
+  const [focusNew, setFocusNew] = useState(false);
+  const add = (program: string) => { setRows([{ key: '', name: '', program, term_months: program === 'student_loan' ? '1' : '24', fee_pct: program === 'student_loan' ? '0' : '20', description: '', active: true }, ...rows]); setFocusNew(true); };
   const bad = rows.map((r) => (r.name.trim().length < 2 ? 'name' : !(Number(r.term_months) >= 1 && Number(r.term_months) <= 84 && Number.isInteger(Number(r.term_months))) ? 'payments (1–84)' : !(Number(r.fee_pct) >= 0 && Number(r.fee_pct) <= 35) ? 'fee % (0–35)' : ''));
   const save = async () => {
     setBusy(true); setErr(null);
@@ -302,10 +304,12 @@ function PlansEditor({ doc, onClose, onSaved }: { doc: any; onClose: () => void;
     <div className="row between wrap"><b>Base plans — for every user and account</b><span className="row"><button className="btn btn-gold" disabled={busy || bad.some(Boolean)} onClick={save}>{busy ? 'Saving…' : 'Save for everyone'}</button><button className="btn" onClick={onClose}>Close</button></span></div>
     <p className="small muted">Add, rename, reorder (↑ ↓), switch off or delete plans. Picking a plan fills the program, number of payments and fee % on a new enrollment (agents can still adjust them). Every change is versioned in System Designer → Enrollment Plans.</p>
     <ErrorNote error={err} />
+    <div className="row wrap"><b>Add a plan:</b>{Object.entries(PROGRAM_TITLE).map(([k, t]) => <button key={k} className="btn sm btn-gold" onClick={() => add(k)}>+ {t} plan</button>)}</div>
     <div style={{ overflow: 'auto', maxHeight: '50vh' }}><table className="table compact"><thead><tr><th>Order</th><th>Plan name</th><th>Program</th><th className="num">Payments</th><th className="num">Fee %</th><th>Description</th><th>Active</th><th /></tr></thead>
       <tbody>{rows.map((r, i) => <tr key={i} className={r.active ? '' : 'muted'}>
         <td className="nowrap"><button className="btn sm btn-ghost" aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn sm btn-ghost" aria-label={`Move ${r.name} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)}>↓</button></td>
-        <td><input aria-label="Plan name" maxLength={120} value={r.name} onChange={(e) => upd(i, { name: e.target.value })} placeholder="e.g. Student Loans — 6 Monthly Payments" />{bad[i] && <small className="bad-text"> check {bad[i]}</small>}</td>
+        <td><input aria-label="Plan name" maxLength={120} value={r.name} style={{ minWidth: 300 }} autoFocus={focusNew && i === 0} onFocus={() => setFocusNew(false)}
+          onChange={(e) => upd(i, { name: e.target.value })} placeholder="Type the plan name, e.g. Student Loans — 6 Monthly Payments" />{bad[i] && <small className="bad-text"> check {bad[i]}</small>}</td>
         <td><select aria-label="Plan program" value={r.program} onChange={(e) => upd(i, { program: e.target.value })}>{Object.entries(PROGRAM_TITLE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
         <td className="num"><input aria-label="Number of payments" inputMode="numeric" style={{ width: 60 }} value={r.term_months} onChange={(e) => upd(i, { term_months: e.target.value.replace(/\D/g, '') })} /></td>
         <td className="num"><input aria-label="Fee percent" inputMode="decimal" style={{ width: 60 }} value={r.fee_pct} onChange={(e) => upd(i, { fee_pct: e.target.value })} /></td>
@@ -313,7 +317,7 @@ function PlansEditor({ doc, onClose, onSaved }: { doc: any; onClose: () => void;
         <td><input type="checkbox" aria-label={`${r.name} active`} checked={r.active} onChange={(e) => upd(i, { active: e.target.checked })} /></td>
         <td><button className="btn sm btn-ghost" aria-label={`Delete ${r.name}`} onClick={() => { if (window.confirm(`Delete the plan “${r.name || 'new plan'}”? Enrollments already made with it are not changed.`)) setRows(rows.filter((_, j) => j !== i)); }}>Delete</button></td>
       </tr>)}</tbody></table></div>
-    <div className="row wrap">{Object.entries(PROGRAM_TITLE).map(([k, t]) => <button key={k} className="btn sm" onClick={() => add(k)}>+ {t} plan</button>)}</div>
+    {bad.some(Boolean) && <p className="bad-text small">Fill in the highlighted plan (name, payments 1–84, fee 0–35) to save.</p>}
     <Field label="Custodial accounts — one per line"><textarea aria-label="Custodial accounts" rows={3} value={custodial} onChange={(e) => setCustodial(e.target.value)} placeholder="e.g. NMI" /></Field>
   </div>;
 }
@@ -349,7 +353,7 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
   const open = e && ['draft', 'active', 'paused'].includes(e.status);
   const defProgram = file.client.file_type === 'student_loan' ? 'student_loan' : file.client.file_type === 'mca_debt_resolution' ? 'mca_debt_resolution' : 'debt_settlement';
   const [f, setF] = useState<any>(null); const [datesOpen, setDatesOpen] = useState(false); const [reason, setReason] = useState('');
-  const [schedOpen, setSchedOpen] = useState(false);
+  const [schedOpen, setSchedOpen] = useState(false); const [editPlan, setEditPlan] = useState<any>(null);
   const cards = useLoad<any[]>(() => api(`/crm/clients/${leadId}/payment-cards`), [leadId]);
   const banks = useLoad<any[]>(() => api(`/crm/clients/${leadId}/bank-accounts`), [leadId]);
   const start = () => setF({ plan_key: '', program: defProgram, term: '24', fee_pct: '25', start: addMonths(new Date().toISOString().slice(0, 10), 1), deposit: '', include_in_budget: false,
@@ -389,8 +393,9 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
     const deps = file.deposits as any[];
     return <div className="slf-pane">{customizeBar}
       <div className="row between wrap"><div><h4>{e.plan_name ?? PROGRAM_TITLE[e.program]} <Badge tone={e.status === 'active' ? 'ok' : e.status === 'paused' ? 'warn' : 'muted'}>{e.status}</Badge></h4>
-        <p className="muted small">{label(e.program)} · {e.term_months} payments · fee {(e.fee_bp / 100).toFixed(2)}% of each settled debt{e.custodial_account ? ` · custodial account ${e.custodial_account}` : ''}{e.include_in_budget ? ' · included in budget' : ''}{e.custom_dates ? ' · custom dates' : ''}</p></div>
+        <p className="muted small">{label(e.program)} · {e.term_months} payments · fee {(e.fee_bp / 100).toFixed(2)}%{e.program === 'student_loan' ? '' : ' of each settled debt'}{e.custodial_account ? ` · custodial account ${e.custodial_account}` : ''}{e.include_in_budget ? ' · included in budget' : ''}{e.custom_dates ? ' · custom dates' : ''}</p></div>
         {!ro && <div className="row wrap">
+          <button className="btn btn-gold" onClick={() => setEditPlan({ plan_key: e.plan_key ?? '', plan_name: e.plan_name ?? '', program: e.program, fee_pct: (e.fee_bp / 100).toString(), custodial: e.custodial_account ?? '', include_in_budget: !!e.include_in_budget })}>Edit plan</button>
           <button className="btn btn-gold" onClick={() => setSchedOpen(true)}>Change dates &amp; amounts</button>
           {e.status === 'draft' && <button className="btn btn-gold" onClick={() => act('activate', 'activated')}>Activate</button>}
           {e.status === 'active' && <button className="btn" onClick={() => act('pause', 'paused')}>Pause</button>}
@@ -398,6 +403,25 @@ export function EnrollmentPlan({ leadId, file, run }: { leadId: string; file: an
           <input aria-label="Cancellation reason" placeholder="Cancellation reason" value={reason} onChange={(x) => setReason(x.target.value)} />
           <button className="btn btn-warn" disabled={reason.trim().length < 3} onClick={() => act('cancel', 'cancelled', { reason: reason.trim() })}>Cancel enrollment</button></div>}
       </div>
+      {editPlan && <div className="note"><h4>Edit plan</h4><div className="form-grid">
+        <Field label={T('base_plan', 'Select a base plan')}><select aria-label="Base plan for this enrollment" value={editPlan.plan_key} onChange={(x) => { const p = plans.find((y) => y.key === x.target.value);
+          setEditPlan({ ...editPlan, plan_key: x.target.value, ...(p ? { plan_name: p.name, program: p.program, fee_pct: String(p.fee_pct) } : {}) }); }}><option value="">— none —</option>
+          {Object.entries(PROGRAM_TITLE).map(([prog, title]) => { const ps = plans.filter((p) => p.program === prog); return ps.length ? <optgroup key={prog} label={title}>{ps.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</optgroup> : null; })}</select></Field>
+        <Field label="Plan name"><input aria-label="Plan name" maxLength={120} value={editPlan.plan_name} onChange={(x) => setEditPlan({ ...editPlan, plan_name: x.target.value })} /></Field>
+        <Field label="Program"><select aria-label="Program of this enrollment" value={editPlan.program} onChange={(x) => setEditPlan({ ...editPlan, program: x.target.value })}>{Object.entries(PROGRAM_TITLE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+        <Field label={T('fee', 'Fee %')}><input aria-label="Fee percent of this enrollment" inputMode="decimal" value={editPlan.fee_pct} onChange={(x) => setEditPlan({ ...editPlan, fee_pct: x.target.value })} /></Field>
+        <Field label={T('custodial', 'Custodial account')}><select aria-label="Custodial account of this enrollment" value={editPlan.custodial} onChange={(x) => setEditPlan({ ...editPlan, custodial: x.target.value })}><option value="">—</option>
+          {[...new Set([...custodials, ...(editPlan.custodial ? [editPlan.custodial] : [])])].map((c) => <option key={c}>{c}</option>)}</select></Field>
+        <label className="check"><input type="checkbox" checked={editPlan.include_in_budget} onChange={(x) => setEditPlan({ ...editPlan, include_in_budget: x.target.checked })} /> Include in budget</label>
+      </div>
+      <p className="small muted">The number of payments, their dates and amounts change in “Change dates &amp; amounts”.</p>
+      {!(Number(editPlan.fee_pct) >= 0 && Number(editPlan.fee_pct) <= 35) && <p className="bad-text small">Fee %: enter a number from 0 to 35.</p>}
+      <div className="row"><button className="btn btn-gold" disabled={!(Number(editPlan.fee_pct) >= 0 && Number(editPlan.fee_pct) <= 35)} onClick={() => run(async () => {
+        const changed = editPlan.plan_key !== (e.plan_key ?? '');
+        await api(`/crm/enrollments/${e.id}`, { method: 'PATCH', body: { ...(changed ? { plan_key: editPlan.plan_key || null } : {}), plan_name: editPlan.plan_name.trim() || null, program: editPlan.program,
+          fee_bp: Math.round(Number(editPlan.fee_pct) * 100), custodial_account: editPlan.custodial || null, include_in_budget: editPlan.include_in_budget } });
+        setEditPlan(null);
+      }, 'Enrollment plan updated')}>Save plan</button><button className="btn btn-ghost" onClick={() => setEditPlan(null)}>Cancel</button></div></div>}
       {snapshot(Number(e.enrolled_debt_minor), Math.round(Number(e.enrolled_debt_minor) * e.fee_bp / 10000), file.debts.filter((d: any) => ENROLLED.includes(d.status)).reduce((s: number, d: any) => s + Number(d.monthly_payment_minor ?? 0), 0), Number(e.monthly_deposit_minor), e.term_months)}
       <div className="ba-metrics"><div><small>Saved (cleared)</small><b>{money(file.savings.cleared_minor)}</b></div><div><small>Still scheduled</small><b>{money(file.savings.scheduled_minor)}</b></div>
         <div><small>Committed to settlements</small><b>{money(file.savings.committed_minor)}</b></div><div><small>Fees earned</small><b>{money(file.savings.fees_earned_minor)}</b></div></div>

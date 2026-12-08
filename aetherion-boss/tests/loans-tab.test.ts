@@ -134,6 +134,15 @@ describe('Loans tab', () => {
     const today = new Date().toISOString().slice(0, 10);
     const e = (await admin.post(`/api/crm/clients/${lead}/enrollment`).send({ program: 'student_loan', plan_key: 'sl_paid_in_full_test', term_months: 1, first_deposit_date: today, monthly_deposit_minor: 149_900, fee_bp: 0, custodial_account: 'NMI (TEST)' }).expect(201)).body;
     expect(e).toMatchObject({ plan_name: 'Student Loans — Paid in Full (TEST)', term_months: 1, custodial_account: 'NMI (TEST)' });
+    // Edit plan on an open enrollment: switch the base plan (copies name, program, fee), then set fee, name, custodial by hand
+    const sw = (await staff.patch(`/api/crm/enrollments/${e.id}`).send({ plan_key: 'mca_6_months_test' }).expect(200)).body;
+    expect(sw).toMatchObject({ plan_key: 'mca_6_months_test', plan_name: 'MCA Debt Resolution — 6 Months (TEST)', program: 'mca_debt_resolution', fee_bp: 2000 });
+    const hand = (await staff.patch(`/api/crm/enrollments/${e.id}`).send({ program: 'student_loan', fee_bp: 1250, plan_name: 'Custom plan (TEST)', custodial_account: null, include_in_budget: true }).expect(200)).body;
+    expect(hand).toMatchObject({ program: 'student_loan', fee_bp: 1250, plan_name: 'Custom plan (TEST)', custodial_account: null, include_in_budget: true });
+    await staff.patch(`/api/crm/enrollments/${e.id}`).send({ plan_key: 'no_such_plan' }).expect(400);
+    await staff.patch(`/api/crm/enrollments/${e.id}`).send({ fee_bp: 9000 }).expect(400);
+    await staff.post(`/api/crm/enrollments/${e.id}/cancel`).send({ reason: 'test (TEST)' }).expect(200);
+    await staff.patch(`/api/crm/enrollments/${e.id}`).send({ fee_bp: 100 }).expect(409);
     // fields created on the Enrollment tab: values given at creation, changed later, cleared when empty
     const lead2 = await newLead();
     const e2 = (await admin.post(`/api/crm/clients/${lead2}/enrollment`).send({ program: 'student_loan', term_months: 1, first_deposit_date: today, monthly_deposit_minor: 50_000, fee_bp: 0,
