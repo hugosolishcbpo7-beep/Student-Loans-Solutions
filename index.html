@@ -57,13 +57,28 @@
     if (path === "/login" || path === "/index.html" || path === "/404.html") path = "/";
     return url + path + location.search;
   }
-  fetch(base + "boss.json?t=" + Date.now(), { cache: "no-store" })
-    .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
-    .then(function (d) {
-      if (!d || typeof d.url !== "string" || !/^https:\/\/[a-z0-9.-]+$/i.test(d.url)) throw new Error("bad address");
-      location.replace(target(d.url));
-    })
-    .catch(offline);
+  // The address changes when the tunnel is replaced (BOSS's computer replaces a dead one within ~3 minutes and
+  // publishes the new one). Forward only to an address that answers; until then keep checking for the new one.
+  function answers(url) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+    return fetch(url + "/api/health?t=" + Date.now(), { mode: "no-cors", cache: "no-store", signal: ctl ? ctl.signal : undefined })
+      .then(function () { clearTimeout(t); return true; }, function () { clearTimeout(t); return false; });
+  }
+  var started = Date.now();
+  function attempt() {
+    fetch(base + "boss.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
+      .then(function (d) {
+        if (!d || typeof d.url !== "string" || !/^https:\/\/[a-z0-9.-]+$/i.test(d.url)) throw new Error("bad address");
+        return answers(d.url).then(function (ok) { if (ok) location.replace(target(d.url)); else throw new Error("not answering"); });
+      })
+      .catch(function () {
+        document.querySelector("#wait p").textContent = "Reconnecting to BOSS… this page opens it as soon as it is back.";
+        if (Date.now() - started < 10 * 60 * 1000) setTimeout(attempt, 5000); else offline();
+      });
+  }
+  attempt();
 })();
 </script>
 </body>
